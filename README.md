@@ -14,7 +14,7 @@ Linux 用 systemd timer（没有 systemd 就退回 crontab），Windows 用「�
 
 ## 下载与安装
 
-不用编译。到 [Releases](https://github.com/yv927mt6t6-code/qmc-autosign/releases)
+不用编译。到 [Releases](https://github.com/yv927mt6t6-code/qmc-cli/releases)
 下载对应平台的二进制，单个静态文件，目标机器上不需要装 Go。
 下面的下载链接都指向 `releases/latest/download/`，永远是最新版本。
 
@@ -40,8 +40,8 @@ Linux 用 systemd timer（没有 systemd 就退回 crontab），Windows 用「�
 
 ```bash
 # macOS / Linux（把文件名换成你要的那个）
-curl -LO https://github.com/yv927mt6t6-code/qmc-autosign/releases/latest/download/qmc-linux-amd64.tar.gz
-curl -LO https://github.com/yv927mt6t6-code/qmc-autosign/releases/latest/download/SHA256SUMS
+curl -LO https://github.com/yv927mt6t6-code/qmc-cli/releases/latest/download/qmc-linux-amd64.tar.gz
+curl -LO https://github.com/yv927mt6t6-code/qmc-cli/releases/latest/download/SHA256SUMS
 ```
 
 `SHA256SUMS` 里列了六个平台的校验和，只挑你下的那行来验：
@@ -121,7 +121,7 @@ $old = [Environment]::GetEnvironmentVariable("Path", "User")
 
 ```bash
 cd ~/.local/qmc
-curl -sLO https://raw.githubusercontent.com/yv927mt6t6-code/qmc-autosign/main/.env.example
+curl -sLO https://raw.githubusercontent.com/yv927mt6t6-code/qmc-cli/main/.env.example
 mv .env.example .env
 chmod 600 .env
 $EDITOR .env
