@@ -241,6 +241,22 @@ qmc schedule status
 （机器上没有 systemd 就退回 crontab），Windows 用「任务计划程序」，
 其它 POSIX 用 crontab。`qmc schedule print` 看生成的配置内容。
 
+触发时刻有**两个**：上班一个、下班一个。默认按窗口推算（08:15 / 19:20），
+想改就用 `--at`，逗号分隔，一次把两个都写上：
+
+```bash
+qmc schedule install --at 08:15,19:20   # 两个都改
+qmc schedule install --at 08:30,19:20   # 只改上班也行，另一个照抄
+qmc schedule install --at ,18:45        # 只改下班：上班那格留空
+```
+
+时刻会写进 `.env` 的 `QMC_SCHEDULE_AT`，下次不带参数的 `qmc schedule install`
+仍然用这两个时刻，不会退回默认值。`qmc schedule status` / `print` 会显示当前时刻。
+
+> 触发时刻是「唤醒时刻」，不是签到时刻：唤醒后程序在窗口内随机挑一个时刻再提交。
+> 上班触发时刻要比 `MORNING_WINDOW_START` 早一点，提前量不能超过
+> `WINDOW_LEAD_SECONDS`（默认 600 秒）。
+
 装完等窗口到了就会启动签到，推一条通知。日志在 `~/.com.qmc.auto-sign/`，
 `qmc schedule status` 能看到任务状态。
 
@@ -473,6 +489,7 @@ qmc mcp-serve
 
 # 定时任务：安装 / 查看 / 卸载 / 打印配置
 qmc schedule install
+qmc schedule install --at 08:15,19:20   # 改触发时刻（上班,下班），会写进 .env
 qmc schedule status
 qmc schedule uninstall
 qmc schedule print

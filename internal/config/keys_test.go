@@ -27,6 +27,7 @@ func TestEveryReadKeyIsRegistered(t *testing.T) {
 		"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TIANAPI_KEY",
 		"MORNING_WINDOW_START", "MORNING_WINDOW_END", "MORNING_DEADLINE", "MORNING_SLOT_END_HOUR",
 		"EVENING_WINDOW_START", "EVENING_WINDOW_END",
+		"QMC_SCHEDULE_AT",
 		"RANDOM_START_ENABLED", "WINDOW_LEAD_SECONDS",
 		"QMC_APP_ID", "QMC_CLIENT_ID",
 	}
@@ -79,6 +80,10 @@ func TestValidateValue(t *testing.T) {
 		{"MORNING_WINDOW_END", "08:20", true},
 		{"MORNING_WINDOW_END", "08:20:30", true},
 		{"MORNING_WINDOW_END", "25:99", false},
+		{"QMC_SCHEDULE_AT", "08:15,19:20", true},
+		{"QMC_SCHEDULE_AT", "08:15", true},
+		{"QMC_SCHEDULE_AT", "08:15,25:00", false},
+		{"QMC_SCHEDULE_AT", "08:15,,19:20", false},
 		{"QMC_PLACE_NAME", "示例园区", true},
 	}
 	for _, item := range cases {

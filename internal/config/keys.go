@@ -22,6 +22,8 @@ const (
 	KindFloat
 	// KindTime 是「时:分」形式的时间。
 	KindTime
+	// KindTimeList 是逗号分隔的多个「时:分」时刻。
+	KindTimeList
 )
 
 // KeySpec 描述 .env 里允许出现的一个配置项。
@@ -61,6 +63,7 @@ var AllowedKeys = []KeySpec{
 	{Key: "EVENING_WINDOW_END", Group: "时间窗口", Description: "下班卡随机窗口终点", Kind: KindTime, Default: DefaultEveningEnd},
 	{Key: "RANDOM_START_ENABLED", Group: "时间窗口", Description: "是否在窗口内随机等待", Kind: KindBool, Default: DefaultRandomStart},
 	{Key: "WINDOW_LEAD_SECONDS", Group: "时间窗口", Description: "唤醒时刻最多能比窗口早多少秒", Kind: KindInt, Default: DefaultWindowLead},
+	{Key: "QMC_SCHEDULE_AT", Group: "时间窗口", Description: "定时任务的触发时刻，上班、下班各一个，逗号分隔", Kind: KindTimeList, Default: DefaultScheduleAt},
 
 	{Key: "QMC_APP_ID", Group: "接口参数", Description: "App 的 id，一般不用改", Default: api.AttendanceAppID},
 	{Key: "QMC_CLIENT_ID", Group: "接口参数", Description: "客户端 id，一般不用改", Default: api.AttendanceClientID},
@@ -128,6 +131,12 @@ func (s KeySpec) ValidateValue(value string) error {
 	case KindTime:
 		if !isClockValue(value) {
 			return fmt.Errorf("必须是「时:分」形式，例如 08:30")
+		}
+	case KindTimeList:
+		for _, item := range strings.Split(value, ",") {
+			if !isClockValue(strings.TrimSpace(item)) {
+				return fmt.Errorf("每一项都必须是「时:分」形式，用逗号分隔，例如 08:15,19:20")
+			}
 		}
 	}
 	return nil

@@ -204,10 +204,10 @@ func (b *schtasksBackend) Status() int {
 	fmt.Printf("定时任务配置: %s（%s）\n", taskLabel, installedText(code == 0))
 	if code == 0 {
 		fmt.Println("加载状态: 已注册")
-		printTriggers(b.readTriggers())
 	} else {
 		fmt.Println("加载状态: 未注册")
 	}
+	printTriggers(triggerTimes(b.cfg, b.readTriggers()))
 	return 0
 }
 

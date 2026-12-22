@@ -12,6 +12,7 @@ type Options struct {
 	User        string
 	Pass        string
 	At          string
+	ScheduleAt  string
 	Use         string
 	Sets        []string
 	ShowSecrets bool

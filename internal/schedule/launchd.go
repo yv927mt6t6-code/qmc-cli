@@ -187,9 +187,7 @@ func (b *launchdBackend) Status() int {
 	} else {
 		fmt.Println("加载状态: 未加载")
 	}
-	if installed {
-		printTriggers(readLaunchdTriggers(project, target))
-	}
+	printTriggers(triggerTimes(b.cfg, readLaunchdTriggers(project, target)))
 	return 0
 }
 

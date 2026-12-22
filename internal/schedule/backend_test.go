@@ -204,6 +204,23 @@ func TestLaunchdBackendInstallKeepsExistingTimes(t *testing.T) {
 	}
 }
 
+// install --at 改的时刻要写进 plist，两个时刻都在。
+func TestLaunchdBackendInstallUsesConfiguredTimes(t *testing.T) {
+	home := fakeHome(t)
+	project := fakeRuntimeDir(t)
+	runner := &fakeRunner{}
+	cfg := testConfig(project)
+	cfg.ScheduleAt = "07:40,18:50"
+	backend := &launchdBackend{cfg: cfg, run: runner.run}
+
+	captureOutput(t, func() { backend.Install() })
+	triggers := parseLaunchdTriggers(mustRead(t, launchdPlistPath(home)))
+	want := []clock.Clock{{Hour: 7, Minute: 40}, {Hour: 18, Minute: 50}}
+	if len(triggers) != 2 || triggers[0] != want[0] || triggers[1] != want[1] {
+		t.Fatalf("plist 里的触发时刻不对：%v，应为 %v", triggers, want)
+	}
+}
+
 // 卸载要删掉 plist；本来没装过就说明白。
 func TestLaunchdBackendUninstall(t *testing.T) {
 	home := fakeHome(t)
@@ -274,6 +291,19 @@ func TestLaunchdBackendStatus(t *testing.T) {
 	}
 	if !strings.Contains(output, "已加载") {
 		t.Errorf("launchctl 返回 0 时该说已加载：%q", output)
+	}
+}
+
+// print 要能看出当前时刻。
+func TestLaunchdBackendPrintShowsConfiguredTimes(t *testing.T) {
+	fakeHome(t)
+	project := fakeRuntimeDir(t)
+	cfg := testConfig(project)
+	cfg.ScheduleAt = "07:40,18:50"
+	backend := &launchdBackend{cfg: cfg, run: (&fakeRunner{}).run}
+	output := captureOutput(t, func() { backend.Print() })
+	if !strings.Contains(output, "<integer>7</integer>") || !strings.Contains(output, "<integer>18</integer>") {
+		t.Fatalf("print 里没有新时刻：\n%s", output)
 	}
 }
 
@@ -355,6 +385,26 @@ func TestSystemdBackendUninstall(t *testing.T) {
 	}
 }
 
+// install --at 改的时刻要写进 timer 的 OnCalendar，两个时刻都在。
+func TestSystemdBackendInstallUsesConfiguredTimes(t *testing.T) {
+	fakeHome(t)
+	configHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	project := fakeRuntimeDir(t)
+	runner := &fakeRunner{}
+	cfg := testConfig(project)
+	cfg.ScheduleAt = "07:40,18:50"
+	backend := &systemdBackend{cfg: cfg, run: runner.run}
+
+	captureOutput(t, func() { backend.Install() })
+	timer := filepath.Join(configHome, "systemd", "user", systemdUnitName+".timer")
+	triggers := parseSystemdTriggers(mustRead(t, timer))
+	want := []clock.Clock{{Hour: 7, Minute: 40}, {Hour: 18, Minute: 50}}
+	if len(triggers) != 2 || triggers[0] != want[0] || triggers[1] != want[1] {
+		t.Fatalf("timer 里的触发时刻不对：%v，应为 %v", triggers, want)
+	}
+}
+
 // status 要分别报「开机自启」和「加载状态」。
 func TestSystemdBackendStatus(t *testing.T) {
 	fakeHome(t)
@@ -381,6 +431,21 @@ func TestSystemdBackendStatus(t *testing.T) {
 	}
 	if !strings.Contains(output, "已加载") {
 		t.Errorf("该说已加载：%q", output)
+	}
+}
+
+// print 要能看出当前时刻。
+func TestSystemdBackendPrintShowsConfiguredTimes(t *testing.T) {
+	fakeHome(t)
+	configHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	project := fakeRuntimeDir(t)
+	cfg := testConfig(project)
+	cfg.ScheduleAt = "07:40,18:50"
+	backend := &systemdBackend{cfg: cfg, run: (&fakeRunner{}).run}
+	output := captureOutput(t, func() { backend.Print() })
+	if !strings.Contains(output, "OnCalendar=*-*-* 07:40:00") || !strings.Contains(output, "OnCalendar=*-*-* 18:50:00") {
+		t.Fatalf("print 里没有新时刻：\n%s", output)
 	}
 }
 
@@ -455,6 +520,22 @@ func TestCronBackendInstallTwiceKeepsOneBlock(t *testing.T) {
 	}
 }
 
+// install --at 改的时刻要写进 crontab，两行各一个时刻。
+func TestCronBackendInstallUsesConfiguredTimes(t *testing.T) {
+	project := fakeRuntimeDir(t)
+	store := &fakeCrontab{}
+	cfg := testConfig(project)
+	cfg.ScheduleAt = "07:40,18:50"
+	backend := &cronBackend{cfg: cfg, tab: store}
+
+	captureOutput(t, func() { backend.Install() })
+	triggers := parseCronTriggers(store.content)
+	want := []clock.Clock{{Hour: 7, Minute: 40}, {Hour: 18, Minute: 50}}
+	if len(triggers) != 2 || triggers[0] != want[0] || triggers[1] != want[1] {
+		t.Fatalf("crontab 里的触发时刻不对：%v，应为 %v\n%s", triggers, want, store.content)
+	}
+}
+
 // status 要说清装没装。
 func TestCronBackendStatus(t *testing.T) {
 	project := fakeRuntimeDir(t)
@@ -473,6 +554,18 @@ func TestCronBackendStatus(t *testing.T) {
 	}
 	if !strings.Contains(output, "触发时刻: 08:15") {
 		t.Errorf("该打印触发时刻：%q", output)
+	}
+}
+
+// print 要能看出当前时刻：已保存的配置变了，打印的内容也要跟着变。
+func TestCronBackendPrintShowsConfiguredTimes(t *testing.T) {
+	project := fakeRuntimeDir(t)
+	cfg := testConfig(project)
+	cfg.ScheduleAt = "07:40,18:50"
+	backend := &cronBackend{cfg: cfg, tab: &fakeCrontab{}}
+	output := captureOutput(t, func() { backend.Print() })
+	if !strings.Contains(output, "40 7 * * *") || !strings.Contains(output, "50 18 * * *") {
+		t.Fatalf("print 里没有新时刻：\n%s", output)
 	}
 }
 
@@ -498,6 +591,47 @@ func TestSchtasksBackendInstall(t *testing.T) {
 	if !runner.containsArg("/F") {
 		t.Errorf("该带 /F 覆盖同名任务，实际调用：%v", runner.calls)
 	}
+}
+
+// install --at 改的时刻要写进任务定义的 StartBoundary，两个时刻都在。
+func TestSchtasksBackendInstallUsesConfiguredTimes(t *testing.T) {
+	project := fakeRuntimeDir(t)
+	var document string
+	runner := &fakeRunner{}
+	runner.reply = func(args []string) (int, string) {
+		// schtasks /Create /XML <path>：趁临时文件还没被删，把它读出来检查。
+		for index, arg := range args {
+			if arg == "/XML" && index+1 < len(args) {
+				if data, err := os.ReadFile(args[index+1]); err == nil {
+					document = decodeTaskXML(t, data)
+				}
+			}
+		}
+		return 0, ""
+	}
+	cfg := testConfig(project)
+	cfg.ScheduleAt = "07:40,18:50"
+	backend := &schtasksBackend{cfg: cfg, run: runner.run}
+
+	captureOutput(t, func() { backend.Install() })
+	for _, want := range []string{"<StartBoundary>2020-01-01T07:40:00</StartBoundary>", "<StartBoundary>2020-01-01T18:50:00</StartBoundary>"} {
+		if !strings.Contains(document, want) {
+			t.Fatalf("任务定义里缺少 %s:\n%s", want, document)
+		}
+	}
+}
+
+// decodeTaskXML 把 UTF-16（带 BOM）的任务定义解回字符串。
+func decodeTaskXML(t *testing.T, raw []byte) string {
+	t.Helper()
+	if len(raw) < 2 {
+		return ""
+	}
+	units := make([]uint16, 0, (len(raw)-2)/2)
+	for index := 2; index+1 < len(raw); index += 2 {
+		units = append(units, uint16(raw[index])|uint16(raw[index+1])<<8)
+	}
+	return string(utf16.Decode(units))
 }
 
 // 写出去的任务定义得是 UTF-16，读回来内容要对。
@@ -571,6 +705,20 @@ func TestSchtasksBackendStatus(t *testing.T) {
 	output = captureOutput(t, func() { backend.Status() })
 	if !strings.Contains(output, "已注册") {
 		t.Errorf("注册之后该说已注册：%q", output)
+	}
+}
+
+// print 要能看出当前时刻。
+func TestSchtasksBackendPrintShowsConfiguredTimes(t *testing.T) {
+	project := fakeRuntimeDir(t)
+	cfg := testConfig(project)
+	cfg.ScheduleAt = "07:40,18:50"
+	backend := &schtasksBackend{cfg: cfg, run: (&fakeRunner{}).run}
+	output := captureOutput(t, func() { backend.Print() })
+	for _, want := range []string{"2020-01-01T07:40:00", "2020-01-01T18:50:00"} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("print 里缺少 %s", want)
+		}
 	}
 }
 

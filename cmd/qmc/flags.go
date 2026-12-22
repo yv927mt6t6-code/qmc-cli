@@ -63,6 +63,7 @@ type flagSet struct {
 	user        *string
 	pass        *string
 	at          *string
+	scheduleAt  *string
 	use         *string
 	sets        *setValues
 	showSecrets *bool
@@ -108,6 +109,7 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "schedule":
+		set.scheduleAt = flags.String("at", "", "触发时刻，上班、下班各一个，逗号分隔，例如 --at 08:15,19:20")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "configs":
@@ -160,6 +162,9 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.at != nil {
 		options.At = *s.at
+	}
+	if s.scheduleAt != nil {
+		options.ScheduleAt = *s.scheduleAt
 	}
 	if s.use != nil {
 		options.Use = *s.use
