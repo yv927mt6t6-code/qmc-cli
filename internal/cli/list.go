@@ -6,10 +6,10 @@ import (
 	"qmc-attendance/internal/config"
 )
 
-// RunLocations 列出可签到的考勤点（名称 / 圆心 / 允许半径）。
+// RunList 列出可签到的考勤点（名称 / 圆心 / 允许半径）。
 // 考勤点是考勤组下的固定配置，跟当前所在位置无关，所以不挑坐标也能查。
 // 带 --use <地点> 时，顺手把那个点设成默认（写进 .env 的 QMC_PLACE_NAME）。
-func RunLocations(cfg *config.Config, options Options) int {
+func RunList(cfg *config.Config, options Options) int {
 	_, state, err := fetchState(cfg, options)
 	if err != nil {
 		printFetchFailure(cfg, err)
@@ -37,9 +37,9 @@ func RunLocations(cfg *config.Config, options Options) int {
 		return usePlace(cfg, locations, options.Use)
 	}
 	if cfg.PlaceName == "" {
-		fmt.Println("（还没指定考勤点：用 `qmc locations --use <地点>` 选一个，之后签到就用它）")
+		fmt.Println("（还没指定考勤点：用 `qmc list --use <地点>` 选一个，之后签到就用它）")
 	} else {
-		fmt.Println("（换默认点用 `qmc locations --use <地点>`；单次临时换点用 `qmc checkin --at <地点>`）")
+		fmt.Println("（换默认点用 `qmc list --use <地点>`；单次临时换点用 `qmc checkin --at <地点>`）")
 	}
 	return 0
 }

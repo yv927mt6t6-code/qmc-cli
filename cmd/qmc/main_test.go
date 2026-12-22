@@ -73,7 +73,7 @@ func TestCommandUsageListsCommandFlags(t *testing.T) {
 }
 
 // TestUsageHasSingleCommandForLocations 考勤点只能有一个入口：
-// `qmc points` 已改名成 `qmc locations`，老名字不该再出现在用法里。
+// `qmc points` → `qmc locations` → `qmc list`，老名字不该再出现在用法里。
 func TestUsageHasSingleCommandForLocations(t *testing.T) {
 	var builder strings.Builder
 	usageTo(&builder)
@@ -82,10 +82,13 @@ func TestUsageHasSingleCommandForLocations(t *testing.T) {
 		t.Error("usage 里不该再有 qmc get locations（已合并进 qmc points）")
 	}
 	if strings.Contains(text, "qmc points") {
-		t.Error("usage 里不该再有 qmc points（已改名成 qmc locations）")
+		t.Error("usage 里不该再有 qmc points（已改名成 qmc list）")
 	}
-	if !strings.Contains(text, "qmc locations") {
-		t.Error("usage 里应该有 qmc locations")
+	if strings.Contains(text, "qmc locations") {
+		t.Error("usage 里不该再有 qmc locations（已改名成 qmc list）")
+	}
+	if !strings.Contains(text, "qmc list") {
+		t.Error("usage 里应该有 qmc list")
 	}
 }
 
@@ -99,19 +102,22 @@ func TestRemovedCommandsStayRemoved(t *testing.T) {
 }
 
 // TestUsageHasSingleCommandForRecords 今日签到记录只能有一个入口：
-// `qmc query` 已改名成 `qmc check`，老名字不该再出现在用法里。
+// `qmc query` → `qmc check` → `qmc status`，老名字不该再出现在用法里。
 func TestUsageHasSingleCommandForRecords(t *testing.T) {
 	var builder strings.Builder
 	usageTo(&builder)
 	text := builder.String()
 	if strings.Contains(text, "get checkin") {
-		t.Error("usage 里不该再有 qmc get checkin（已合并进 qmc check）")
+		t.Error("usage 里不该再有 qmc get checkin（已合并进 qmc status）")
 	}
 	if strings.Contains(text, "qmc query") {
-		t.Error("usage 里不该再有 qmc query（已改名成 qmc check）")
+		t.Error("usage 里不该再有 qmc query（已改名成 qmc status）")
 	}
-	if !strings.Contains(text, "qmc check ") {
-		t.Error("usage 里应该有 qmc check")
+	if strings.Contains(text, "qmc check ") {
+		t.Error("usage 里不该再有 qmc check（已改名成 qmc status）")
+	}
+	if !strings.Contains(text, "qmc status") {
+		t.Error("usage 里应该有 qmc status")
 	}
 }
 
@@ -156,11 +162,11 @@ func TestParseFlagsHandlesMixedOrder(t *testing.T) {
 var documentedCommands = map[string][]string{
 	"auto":        {"dry-run", "no-delay", "no-probe", "verbose"},
 	"doctor":      {"dry-run", "no-probe", "json", "verbose"},
-	"check":       {"dry-run", "no-probe", "json", "verbose"},
+	"status":      {"dry-run", "no-probe", "json", "verbose"},
 	"notify-test": {"dry-run", "no-probe", "json", "verbose"},
 	"login":       {"user", "phone", "pass", "pass-stdin", "verbose"},
 	"checkin":     {"at", "dry-run", "verbose"},
-	"locations":   {"json", "no-probe", "use", "verbose"},
+	"list":        {"json", "no-probe", "use", "verbose"},
 	"configs":     {"json", "set", "show-secrets", "verbose"},
 	"mcp-serve":   {"verbose"},
 	"schedule":    {"verbose"},
@@ -179,7 +185,7 @@ func TestDocumentedCommandsAcceptTheirFlags(t *testing.T) {
 
 func TestFlagsAreScopedPerCommand(t *testing.T) {
 	// 每个子命令只暴露自己用得到的 flag：
-	// `qmc locations --help` 里不该冒出 `--at` 这种无关参数。
+	// `qmc list --help` 里不该冒出 `--at` 这种无关参数。
 	for command := range documentedCommands {
 		flags, _ := newFlagSet(command)
 		allowed := documentedCommands[command]
@@ -413,8 +419,20 @@ func TestRunUnknownCommandExplains(t *testing.T) {
 			t.Errorf("改过名的老命令该返回 2，实际 %d", code)
 		}
 	})
-	if !strings.Contains(renamed, "改名叫 qmc check 了") {
-		t.Errorf("该告诉用户新名字是 check：%q", renamed)
+	if !strings.Contains(renamed, "改名叫 qmc status 了") {
+		t.Errorf("该告诉用户新名字是 status：%q", renamed)
+	}
+
+	// locations / check 也改过名了，老名字同样要指出新名字。
+	for old, want := range map[string]string{"check": "status", "locations": "list"} {
+		output := captureError(t, func() {
+			if code := run([]string{old}); code != 2 {
+				t.Errorf("改过名的老命令 %s 该返回 2，实际 %d", old, code)
+			}
+		})
+		if !strings.Contains(output, "改名叫 qmc "+want+" 了") {
+			t.Errorf("该告诉用户 %s 的新名字是 %s：%q", old, want, output)
+		}
 	}
 }
 

@@ -96,7 +96,7 @@ func run(args []string) int {
 			NoProbe: options.NoProbe,
 		})
 
-	case "doctor", "check", "notify-test":
+	case "doctor", "status", "notify-test":
 		return cli.RunAction(cfg, command, options)
 
 	case "login":
@@ -105,8 +105,8 @@ func run(args []string) int {
 	case "checkin":
 		return cli.RunCheckin(cfg, options)
 
-	case "locations":
-		return cli.RunLocations(cfg, options)
+	case "list":
+		return cli.RunList(cfg, options)
 
 	case "configs":
 		return cli.RunConfigs(cfg, options, remaining)
@@ -169,8 +169,8 @@ func usageTo(writer io.Writer) {
 
 查询：
   qmc doctor          检查凭据还能不能用
-  qmc check            查今天的签到记录
-  qmc locations        列出可签到的考勤点
+  qmc status           查今天的签到记录
+  qmc list             列出可签到的考勤点
 
 配置：
   qmc configs          看 .env 里的配置项

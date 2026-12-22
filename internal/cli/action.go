@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// RunAction 处理 doctor / check / notify-test。
+// RunAction 处理 doctor / status / notify-test。
 func RunAction(cfg *config.Config, action string, options Options) int {
 	token := cfg.Token
 	valid, reason := auth.TokenIsValid(cfg, token, !options.NoProbe)
@@ -52,8 +52,8 @@ func RunAction(cfg *config.Config, action string, options Options) int {
 		return 0
 	}
 	// 查今天的记录不需要坐标：记录来自考勤组，跟当前在哪没关系。
-	if action == "check" {
-		return runCheck(cfg, token, options)
+	if action == "status" {
+		return runStatus(cfg, token, options)
 	}
 
 	client := api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
@@ -61,8 +61,8 @@ func RunAction(cfg *config.Config, action string, options Options) int {
 	return runNotifyTest(cfg, client, options, token)
 }
 
-// runCheck 打印今天的签到记录。
-func runCheck(cfg *config.Config, token string, options Options) int {
+// runStatus 打印今天的签到记录。
+func runStatus(cfg *config.Config, token string, options Options) int {
 	client := api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
 	result, err := client.QueryClock()
 	if err != nil {

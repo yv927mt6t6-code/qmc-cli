@@ -216,8 +216,8 @@ qmc login
 
 ```bash
 qmc doctor       # 凭据能不能用、接口通不通
-qmc locations    # 列出可签到的考勤点，确认 QMC_PLACE_NAME 写对了
-qmc check        # 今天的签到记录
+qmc list         # 列出可签到的考勤点，确认 QMC_PLACE_NAME 写对了
+qmc status       # 今天的签到记录
 ```
 
 **6. 装定时任务**
@@ -379,7 +379,7 @@ Go 标准布局：`cmd/qmc` 是可执行入口，业务代码放在 `internal/` 
 ```
 cmd/qmc/            CLI 入口：参数解析与子命令分发
 internal/
-  cli/              子命令实现：doctor / check / login / checkin / locations / configs / notify-test
+  cli/              子命令实现：doctor / status / login / checkin / list / configs / notify-test
   flow/             签到主流程：场次判定、提交重试、auto 编排
   api/              考勤接口层：协议常量、AES/RSA/签名、HTTP 客户端、数据模型
   auth/             账号密码登录与 token 续期（seal 登录链、国密）
@@ -398,7 +398,7 @@ internal/
 | 包                   | 职责                                                                                 |
 | ------------------- | ---------------------------------------------------------------------------------- |
 | `cmd/qmc`           | CLI 入口：参数解析与子命令分发                                                                  |
-| `internal/cli`      | `doctor` / `check` / `notify-test` / `login` / `checkin` / `locations` / `configs` |
+| `internal/cli`      | `doctor` / `status` / `notify-test` / `login` / `checkin` / `list` / `configs` |
 | `internal/flow`     | 场次判定、提交与重试、`qmc auto` 主流程编排                                                        |
 | `internal/api`      | 协议常量、AES / RSA / 签名、HTTP 客户端、资料与签到记录模型                                             |
 | `internal/auth`     | 账号密码登录、seal 登录链、国密封装                                                               |
@@ -433,9 +433,9 @@ qmc auto --no-delay     # 跳过随机等待，立刻执行
 
 # 查凭据 / 查今天的签到记录 / 列出可签到的考勤点
 qmc doctor
-qmc check
-qmc locations
-qmc locations --use <地点>   # 选一个考勤点设为默认（写进 .env 的 QMC_PLACE_NAME）
+qmc status
+qmc list
+qmc list --use <地点>   # 选一个考勤点设为默认（写进 .env 的 QMC_PLACE_NAME）
 
 # 看 / 改 .env 里的配置项
 qmc configs
