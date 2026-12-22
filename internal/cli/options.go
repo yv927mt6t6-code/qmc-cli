@@ -1,0 +1,18 @@
+package cli
+
+// Options 是各子命令共用的命令行参数。
+type Options struct {
+	DryRun      bool
+	NoDelay     bool
+	NoProbe     bool
+	PrintOnly   bool
+	JSONOut     bool
+	PassStdin   bool
+	Phone       string
+	User        string
+	Pass        string
+	At          string
+	Use         string
+	Sets        []string
+	ShowSecrets bool
+}

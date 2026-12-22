@@ -1,0 +1,163 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"qmc-attendance/internal/api"
+	"qmc-attendance/internal/auth"
+	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/flow"
+	"qmc-attendance/internal/geo"
+	"qmc-attendance/internal/log"
+	"qmc-attendance/internal/notify"
+	"qmc-attendance/internal/workday"
+	"time"
+)
+
+// RunAction 处理 doctor / check / notify-test。
+func RunAction(cfg *config.Config, action string, options Options) int {
+	token := cfg.Token
+	valid, reason := auth.TokenIsValid(cfg, token, !options.NoProbe)
+	if valid {
+		log.Verbose(fmt.Sprintf("token 检查：%s", reason))
+	}
+	if !valid {
+		if action == "doctor" {
+			printCredentialProblem(cfg, reason)
+			return 1
+		}
+		if auth.HasToken(cfg) {
+			fmt.Printf("token 检查：%s\n", reason)
+		}
+		_, newToken, err := auth.LoginForTokenAndTicket(cfg)
+		if err != nil {
+			if errors.Is(err, auth.ErrNotLoggedIn) {
+				printNotLoggedIn(err.Error())
+				return 1
+			}
+			// auth 包返回的错误自带「登录失败」前缀，这里不要再套一层。
+			fmt.Printf("%v\n", err)
+			return 1
+		}
+		if err := config.SaveValue(cfg, "QMC_ATTENDANCE_TOKEN", newToken); err != nil {
+			fmt.Printf("保存 token 失败: %v\n", err)
+			return 1
+		}
+		token = newToken
+		fmt.Println("已获取新的考勤 token，并写入 .env")
+	}
+	// doctor 只回答「凭据还能不能用」，拿到结论就收工。
+	if action == "doctor" {
+		fmt.Printf("凭据可用：%s\n", reason)
+		return 0
+	}
+	// 查今天的记录不需要坐标：记录来自考勤组，跟当前在哪没关系。
+	if action == "check" {
+		return runCheck(cfg, token, options)
+	}
+
+	client := api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
+	// 只剩 notify-test 了，它自己会查一次状态。
+	return runNotifyTest(cfg, client, options, token)
+}
+
+// runCheck 打印今天的签到记录。
+func runCheck(cfg *config.Config, token string, options Options) int {
+	client := api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
+	result, err := client.QueryClock()
+	if err != nil {
+		printFetchFailure(err)
+		return 1
+	}
+	state, _ := result["result"].(map[string]any)
+	if state == nil {
+		state = map[string]any{}
+	}
+	// 组织 id 从 .env 里读（qmc login 时写入的）；
+	// .env 里没有就退回考勤接口 get/user 带的 companyId（同一个值）。
+	printCheckinRecords(state, cfg.OrgID, options.JSONOut)
+	return 0
+}
+
+// printCheckinRecords 打印今天的签到记录；jsonOut 为真时输出结构化结果。
+func printCheckinRecords(state map[string]any, orgID string, jsonOut bool) {
+	info := api.UserInfoOf(state)
+	profile := api.ParseProfile(info)
+	if orgID != "" {
+		profile.OrgID = orgID
+	}
+	records := api.ParseCheckinRecords(state)
+	if jsonOut {
+		printJSON(map[string]any{"profile": profile, "records": records})
+		return
+	}
+	fmt.Printf("用户 %s 今日签到记录：\n", profile.DisplayName())
+	if profile.OrgID != "" {
+		fmt.Printf("  组织 id： %s\n", profile.OrgID)
+	}
+	if len(records) == 0 {
+		fmt.Println("  （今天还没有签到记录）")
+		return
+	}
+	for _, record := range records {
+		fmt.Printf("  %s  %s  %s", record.Shift, api.OrDash(record.ClockTime), record.State)
+		if record.NormalTime != "" {
+			fmt.Printf("  正常时间 %s", record.NormalTime)
+		}
+		if record.Offset != "" && record.Offset != "与正常时间一致" {
+			fmt.Printf("  · %s", record.Offset)
+		}
+		if record.OutWork {
+			fmt.Print("  · 外勤")
+		}
+		if record.Way != "" {
+			fmt.Printf("  · %s", record.Way)
+		}
+		if record.Address != "" {
+			fmt.Printf("  · %s", record.Address)
+		}
+		fmt.Println()
+	}
+}
+
+// runNotifyTest 发一条示例通知，确认 Telegram 通道是通的。
+// 没有坐标也能跑：照样查一次今日状态，预览里省略坐标与考勤点。
+func runNotifyTest(cfg *config.Config, client *api.AttendanceClient, options Options, token string) int {
+	result, err := client.QueryClock()
+	if err != nil {
+		fmt.Printf("失败: %v\n", err)
+		return 1
+	}
+	state, _ := result["result"].(map[string]any)
+	if state == nil {
+		state = map[string]any{}
+	}
+	// 按名称选考勤点；选不出来时预览里就不带地点。
+	place, _ := api.ResolvePlace(state, cfg.PlaceName)
+	var coords *[2]float64
+	if place != nil {
+		center, _ := geo.PlaceCenter(place)
+		coords = &[2]float64{center[0], center[1]}
+	}
+	slot, reason, _ := flow.DecideSlot(cfg, state, time.Now())
+	offset := float64(0)
+	message := notify.BuildResultMessage(notify.ResultOptions{
+		Title:      "🧪 量子密信通知预览",
+		Reason:     reason,
+		State:      state,
+		Slot:       slot,
+		HasSlot:    true,
+		Place:      place,
+		Coords:     coords,
+		OffsetM:    &offset,
+		WindowDesc: "上班卡窗口 08:05 - 08:20（示例）",
+		Token:      token,
+		DayType:    workday.DayType(cfg),
+	})
+	if !notify.SendTelegram(cfg, message) {
+		fmt.Println("通知发送: 失败（未配置 Telegram 凭据？）")
+		return 1
+	}
+	fmt.Println("通知发送: 成功")
+	return 0
+}

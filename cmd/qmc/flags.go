@@ -1,0 +1,177 @@
+package main
+
+import (
+	"flag"
+	"io"
+
+	"qmc-attendance/internal/cli"
+)
+
+// knownCommands 是全部子命令，顺序按用途分组。
+// main 用它判断子命令是否存在，测试用它跟文档核对。
+var knownCommands = []string{
+	"auto", "checkin",
+	"doctor", "check", "locations",
+	"configs",
+	"login",
+	"notify-test", "schedule", "version",
+	"mcp-serve",
+}
+
+// renamedCommands 记着改过名的老命令：用户敲老名字时直接告诉他新名字。
+var renamedCommands = map[string]string{
+	"query":  "check",
+	"points": "locations",
+}
+
+// removedCommands 记着已经删掉的命令：用户敲老名字时告诉他该用哪个替代。
+var removedCommands = map[string]string{
+	"submit": "签到请用 `qmc checkin`（完整流程用 `qmc auto`）",
+	"probe":  "凭据体检请用 `qmc doctor`",
+}
+
+// commandNotes 是某些子命令需要额外补一句的话。
+var commandNotes = map[string]string{
+	"schedule": "定时任务的后端按操作系统自动选：macOS 用 launchd，Linux 用 systemd timer" +
+		"（机器上没有 systemd 就退回 crontab），Windows 用「任务计划程序」，其它 POSIX 用 crontab。",
+}
+
+// isKnownCommand 报告子命令名是否是受支持的。
+func isKnownCommand(name string) bool {
+	for _, command := range knownCommands {
+		if command == name {
+			return true
+		}
+	}
+	return false
+}
+
+// flagSet 收集各子命令可能用到的 flag 指针。
+// 只给当前子命令注册它真正用得到的 flag，
+// 这样 `qmc locations --help` 里不会再冒出 `--at` 这种无关参数。
+type flagSet struct {
+	dryRun      *bool
+	noDelay     *bool
+	noProbe     *bool
+	printOnly   *bool
+	jsonOut     *bool
+	passStdin   *bool
+	verbose     *bool
+	phone       *string
+	user        *string
+	pass        *string
+	at          *string
+	use         *string
+	sets        *setValues
+	showSecrets *bool
+}
+
+// newFlagSet 按子命令注册 flag。
+func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
+	flags := flag.NewFlagSet("qmc "+command, flag.ContinueOnError)
+	// 标准库默认会把「未知参数」和用法打到 stderr，
+	// 这里关掉，由 main 统一决定打到哪里、用什么格式。
+	flags.SetOutput(io.Discard)
+	flags.Usage = func() {}
+	set := &flagSet{}
+	switch command {
+	case "auto":
+		set.dryRun = flags.Bool("dry-run", false, "走完整流程但不真的签到")
+		set.noDelay = flags.Bool("no-delay", false, "跳过随机等待，立刻执行")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "doctor", "check", "notify-test":
+		set.dryRun = flags.Bool("dry-run", false, "只演练，不真的提交")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "login":
+		set.user = flags.String("user", "", "登录用的手机号（账号；不给就用 .env 里的 QMC_PHONE，再没有就提示输入）")
+		set.phone = flags.String("phone", "", "登录用的手机号（--user 的别名）")
+		set.pass = flags.String("pass", "", "登录密码（会进 shell 历史，不如让程序提示输入）")
+		set.passStdin = flags.Bool("pass-stdin", false, "从标准输入读取密码")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "checkin":
+		set.at = flags.String("at", "", "在哪个考勤点签到")
+		set.dryRun = flags.Bool("dry-run", false, "只演练，不真的提交")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "locations":
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.use = flags.String("use", "", "把某个考勤点设为默认（写进 .env 的 QMC_PLACE_NAME）")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "schedule":
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "configs":
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.showSecrets = flags.Bool("show-secrets", false, "显示敏感项的真实值（默认打码）")
+		set.sets = &setValues{}
+		flags.Var(set.sets, "set", "更新 .env 里的配置项，写法：--set KEY=VALUE（可写多次）")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "mcp-serve":
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	default:
+		// 未知子命令由 main 处理，这里先给一个通用集合。
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+	}
+	return flags, set
+}
+
+// options 把已注册的 flag 收成 cli.Options。
+// 没有注册的 flag 取零值。
+func (s *flagSet) options() cli.Options {
+	options := cli.Options{}
+	if s.dryRun != nil {
+		options.DryRun = *s.dryRun
+	}
+	if s.noDelay != nil {
+		options.NoDelay = *s.noDelay
+	}
+	if s.noProbe != nil {
+		options.NoProbe = *s.noProbe
+	}
+	if s.printOnly != nil {
+		options.PrintOnly = *s.printOnly
+	}
+	if s.jsonOut != nil {
+		options.JSONOut = *s.jsonOut
+	}
+	if s.passStdin != nil {
+		options.PassStdin = *s.passStdin
+	}
+	if s.phone != nil {
+		options.Phone = *s.phone
+	}
+	if s.user != nil {
+		options.User = *s.user
+	}
+	if s.pass != nil {
+		options.Pass = *s.pass
+	}
+	if s.at != nil {
+		options.At = *s.at
+	}
+	if s.use != nil {
+		options.Use = *s.use
+	}
+	if s.sets != nil {
+		options.Sets = s.sets.items
+	}
+	if s.showSecrets != nil {
+		options.ShowSecrets = *s.showSecrets
+	}
+	return options
+}
+
+// verboseEnabled 报告是否要输出更多过程信息。
+func (s *flagSet) verboseEnabled() bool {
+	return s.verbose != nil && *s.verbose
+}

@@ -1,0 +1,331 @@
+package mcp
+
+import (
+	"errors"
+	"fmt"
+	"qmc-attendance/internal/api"
+	"qmc-attendance/internal/auth"
+	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/flow"
+	"qmc-attendance/internal/workday"
+	"strings"
+	"time"
+)
+
+// instructions 是给模型看的服务说明，随 initialize / server/discover 返回。
+const instructions = `量子密信命令行工具的工具集。
+签到走账号密码登录，凭据存在 .env（权限 600）里，token 过期时程序自己续期。
+qmc_checkin 会真的提交考勤记录，执行前最好先问用户一句；
+只想看会打在哪就把 dry_run 设成 true。
+工具结果里不会回显密码与 token。`
+
+// toolDefinition 是一个工具的声明。
+type toolDefinition struct {
+	Name        string
+	Description string
+	Properties  map[string]any
+	Required    []string
+}
+
+// toolDefinitions 列出全部工具。
+func toolDefinitions() []map[string]any {
+	definitions := []toolDefinition{
+		{
+			Name:        "qmc_login",
+			Description: "用手机号和密码登录，拿到考勤 token 并写进 .env。密码会出现在对话记录里，介意的话让用户自己在终端跑 qmc login --pass-stdin。",
+			Properties: map[string]any{
+				"phone": map[string]any{
+					"type":        "string",
+					"description": "登录用的手机号，省略时用 .env 里的 QMC_PHONE",
+				},
+				"password": map[string]any{
+					"type":        "string",
+					"description": "登录密码，省略时用 .env 里的 QMC_PASSWORD",
+				},
+			},
+		},
+		{
+			Name:        "qmc_status",
+			Description: "看今天的签到记录、当前该打哪个场次，以及凭据是否可用。只读，不会签到。",
+			Properties:  map[string]any{},
+		},
+		{
+			Name:        "qmc_checkin",
+			Description: "在考勤点签到。会真的提交考勤记录，除非把 dry_run 设成 true。",
+			Properties: map[string]any{
+				"place": map[string]any{
+					"type":        "string",
+					"description": "考勤点名称，省略时用 .env 里的 QMC_PLACE_NAME；名字可以只写一部分",
+				},
+				"dry_run": map[string]any{
+					"type":        "boolean",
+					"description": "只演练不提交，默认 false",
+				},
+			},
+		},
+		{
+			Name:        "qmc_locations",
+			Description: "列出可签到的考勤点，含名称、中心经纬度与允许半径。只读。",
+			Properties:  map[string]any{},
+		},
+		{
+			Name:        "qmc_configs_get",
+			Description: "查看 .env 里的配置项与当前值。密码、token 这类敏感项会打码。",
+			Properties:  map[string]any{},
+		},
+		{
+			Name:        "qmc_configs_set",
+			Description: "修改 .env 里的一个配置项。只认清单里的名字，值会先按类型校验。",
+			Properties: map[string]any{
+				"key": map[string]any{
+					"type":        "string",
+					"description": "配置项名字，例如 QMC_PLACE_NAME",
+				},
+				"value": map[string]any{
+					"type":        "string",
+					"description": "要写入的值",
+				},
+			},
+			Required: []string{"key", "value"},
+		},
+	}
+	result := make([]map[string]any, 0, len(definitions))
+	for _, item := range definitions {
+		schema := map[string]any{
+			"type":       "object",
+			"properties": item.Properties,
+		}
+		if len(item.Required) > 0 {
+			schema["required"] = item.Required
+		}
+		result = append(result, map[string]any{
+			"name":        item.Name,
+			"description": item.Description,
+			"inputSchema": schema,
+		})
+	}
+	return result
+}
+
+// callTool 执行一个工具，返回给模型的文本，以及是不是错误。
+func (s *Server) callTool(name string, arguments map[string]any) (string, bool) {
+	switch name {
+	case "qmc_login":
+		return s.toolLogin(arguments)
+	case "qmc_status":
+		return s.toolStatus()
+	case "qmc_checkin":
+		return s.toolCheckin(arguments)
+	case "qmc_locations":
+		return s.toolLocations()
+	case "qmc_configs_get":
+		return s.toolConfigsGet()
+	case "qmc_configs_set":
+		return s.toolConfigsSet(arguments)
+	default:
+		return fmt.Sprintf("没有这个工具：%s", name), true
+	}
+}
+
+// toolLogin 用账号密码登录，把凭据写进 .env。
+// 结果里不回显密码与 token。
+func (s *Server) toolLogin(arguments map[string]any) (string, bool) {
+	phone := strings.TrimSpace(argString(arguments, "phone"))
+	if phone == "" {
+		phone = s.cfg.Phone
+	}
+	password := argString(arguments, "password")
+	if password == "" {
+		password = s.cfg.Password
+	}
+	if phone == "" || password == "" {
+		return "还缺登录凭据：请给出手机号与密码，或让用户在 .env 里填好 QMC_PHONE 与 QMC_PASSWORD。", true
+	}
+	s.cfg.Phone = phone
+	s.cfg.Password = password
+	token, err := auth.LoginForToken(s.cfg)
+	if err != nil {
+		message := fmt.Sprintf("登录失败: %v", err)
+		if errors.Is(err, auth.ErrWrongPassword) {
+			message += "（密码可能被粘贴时串进了多余字符，让用户核对一下再传）"
+		}
+		return message, true
+	}
+	// 登录成功才写 .env：失败时别把错的密码留在文件里，
+	// 不然定时任务会一直拿这个错密码去续期。
+	if err := config.SaveValue(s.cfg, "QMC_PHONE", phone); err != nil {
+		return fmt.Sprintf("保存手机号失败: %v", err), true
+	}
+	if err := config.SaveValue(s.cfg, "QMC_PASSWORD", password); err != nil {
+		return fmt.Sprintf("保存密码失败: %v", err), true
+	}
+	if err := config.SaveValue(s.cfg, "QMC_ATTENDANCE_TOKEN", token); err != nil {
+		return fmt.Sprintf("保存 token 失败: %v", err), true
+	}
+	if s.cfg.OrgID != "" {
+		return fmt.Sprintf("已登录，手机号 %s，组织 id %s，账号密码与考勤 token 都已写进 %s。", phone, s.cfg.OrgID, s.cfg.EnvFile), false
+	}
+	return fmt.Sprintf("已登录，手机号 %s，账号密码与考勤 token 都已写进 %s。", phone, s.cfg.EnvFile), false
+}
+
+// todayState 取可用 token 并查回今日状态。三个只读工具都要先做这一步。
+// 失败时返回的错误已经带好措辞，调用方直接回给模型。
+func (s *Server) todayState() (string, map[string]any, error) {
+	token, err := auth.EnsureToken(s.cfg, true)
+	if err != nil {
+		return "", nil, fmt.Errorf("拿不到可用的考勤 token: %v", err)
+	}
+	state, err := flow.QueryState(api.NewAttendanceClient(s.cfg.Referer, token, flow.APITimeout))
+	if err != nil {
+		return "", nil, fmt.Errorf("查今日状态失败: %v", err)
+	}
+	return token, state, nil
+}
+
+// toolStatus 报告今日记录、当前场次与凭据状态。
+func (s *Server) toolStatus() (string, bool) {
+	_, state, err := s.todayState()
+	if err != nil {
+		return err.Error(), true
+	}
+	parsed := api.ParseAttendanceState(state)
+	lines := []string{fmt.Sprintf("用户：%s", parsed.Profile.DisplayName())}
+	if dayType := workday.DayType(s.cfg); dayType != "" {
+		lines = append(lines, fmt.Sprintf("今天：%s", dayType))
+	}
+	records := api.ParseCheckinRecords(state)
+	if len(records) == 0 {
+		lines = append(lines, "今天还没有签到记录")
+	}
+	for _, record := range records {
+		status := "未签到"
+		if record.Clocked {
+			status = record.State
+		}
+		line := fmt.Sprintf("  %s %s %s", record.Shift, api.OrDash(record.ClockTime), status)
+		if record.Address != "" {
+			line += " · " + record.Address
+		}
+		lines = append(lines, line)
+	}
+	if slot, reason, shouldRun := flow.DecideSlot(s.cfg, state, time.Now()); shouldRun {
+		lines = append(lines, fmt.Sprintf("当前该打：%s（%s）", slotName(slot), reason))
+	} else {
+		lines = append(lines, fmt.Sprintf("现在不该签到：%s", reason))
+	}
+	return strings.Join(lines, "\n"), false
+}
+
+// toolCheckin 打一次卡。
+func (s *Server) toolCheckin(arguments map[string]any) (string, bool) {
+	token, state, err := s.todayState()
+	if err != nil {
+		return err.Error(), true
+	}
+	result, err := flow.Checkin(s.cfg, token, state, flow.CheckinOptions{
+		PlaceName: strings.TrimSpace(argString(arguments, "place")),
+		DryRun:    argBool(arguments, "dry_run"),
+	})
+	if err != nil {
+		return fmt.Sprintf("签到失败: %v", err), true
+	}
+	lines := []string{}
+	if result.DryRun {
+		lines = append(lines, fmt.Sprintf("演练：%s 将会在 %s 签到（未提交）。", result.UserName, result.PlaceName))
+	} else {
+		lines = append(lines, fmt.Sprintf("%s 在 %s 签到成功。", result.UserName, result.PlaceName))
+	}
+	lines = append(lines, fmt.Sprintf("  %s", result.Detail))
+	lines = append(lines, fmt.Sprintf("  提交坐标：%.6f, %.6f（偏移 %.1fm）", result.Lng, result.Lat, result.OffsetM))
+	if result.HasRecord {
+		lines = append(lines, fmt.Sprintf("  签到时间：%s", result.Record.ClockTime))
+		lines = append(lines, fmt.Sprintf("  状态：%s", result.Record.State))
+		if result.Record.Address != "" {
+			lines = append(lines, fmt.Sprintf("  签到地点：%s", result.Record.Address))
+		}
+	}
+	return strings.Join(lines, "\n"), false
+}
+
+// toolLocations 列出考勤点。
+func (s *Server) toolLocations() (string, bool) {
+	_, state, err := s.todayState()
+	if err != nil {
+		return err.Error(), true
+	}
+	parsed := api.ParseAttendanceState(state)
+	if len(parsed.Locations) == 0 {
+		return "接口没有返回考勤点列表", true
+	}
+	lines := []string{fmt.Sprintf("用户 %s 可签到的考勤点（共 %d 个）：", parsed.Profile.DisplayName(), len(parsed.Locations))}
+	for index, item := range parsed.Locations {
+		line := fmt.Sprintf("%d. %s（%.6f, %.6f，允许半径 %dm）", index+1, item.Name, item.Lng, item.Lat, item.Range)
+		if item.Name == s.cfg.PlaceName {
+			line += " ← 当前默认"
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n"), false
+}
+
+// toolConfigsGet 列出配置项与当前值，敏感项打码。
+func (s *Server) toolConfigsGet() (string, bool) {
+	lines := []string{fmt.Sprintf("配置文件：%s", s.cfg.EnvFile)}
+	group := ""
+	for _, spec := range config.AllowedKeys {
+		if spec.Group != group {
+			group = spec.Group
+			lines = append(lines, "", group+"：")
+		}
+		value, _ := s.cfg.FileValue(spec.Key)
+		line := fmt.Sprintf("  %s = %s", spec.Key, spec.Mask(value))
+		if defaultText := spec.DefaultText(); defaultText != "" && value == "" {
+			line += fmt.Sprintf("（默认 %s）", defaultText)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n"), false
+}
+
+// toolConfigsSet 改一个配置项。
+func (s *Server) toolConfigsSet(arguments map[string]any) (string, bool) {
+	key := strings.TrimSpace(argString(arguments, "key"))
+	value := argString(arguments, "value")
+	spec, ok := config.FindKey(key)
+	if !ok {
+		return fmt.Sprintf("未知的配置项：%s。可用的配置项见 qmc_configs_get。", key), true
+	}
+	if err := spec.ValidateValue(value); err != nil {
+		return fmt.Sprintf("%s 的值不合法：%v", spec.Key, err), true
+	}
+	if err := config.SaveValue(s.cfg, spec.Key, value); err != nil {
+		return fmt.Sprintf("写入 .env 失败: %v", err), true
+	}
+	return fmt.Sprintf("已更新 %s，已写进 %s。", spec.Key, s.cfg.EnvFile), false
+}
+
+// argString 取一个字符串参数。
+func argString(arguments map[string]any, key string) string {
+	if arguments == nil {
+		return ""
+	}
+	value, _ := arguments[key].(string)
+	return value
+}
+
+// argBool 取一个布尔参数。
+func argBool(arguments map[string]any, key string) bool {
+	if arguments == nil {
+		return false
+	}
+	value, _ := arguments[key].(bool)
+	return value
+}
+
+// slotName 把场次代码翻成中文名。
+func slotName(slot int) string {
+	if slot == api.ShiftOffDuty {
+		return "下班卡"
+	}
+	return "上班卡"
+}

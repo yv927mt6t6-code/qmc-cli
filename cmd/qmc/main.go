@@ -1,0 +1,225 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"qmc-attendance/internal/cli"
+	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/flow"
+	"qmc-attendance/internal/log"
+	"qmc-attendance/internal/schedule"
+)
+
+// 以下三个变量在构建时由 Makefile 通过 -ldflags -X 注入；
+// 直接 `go build` 时保持 dev/unknown。
+var (
+	version   = "dev"
+	commit    = "unknown"
+	buildTime = "unknown"
+)
+
+// errHelp 表示用户要的是帮助信息（--help / -h），不是参数错误。
+var errHelp = errors.New("用户要看帮助")
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+// run 是真正的入口逻辑，返回退出码。
+// 从 main 里拆出来是为了能测：main 直接 os.Exit 的话，测试没法调它。
+func run(args []string) int {
+	if len(args) == 0 {
+		usage()
+		return 2
+	}
+	command := args[0]
+
+	// --help / -h / help 都算「我要看用法」，成功返回。
+	if command == "--help" || command == "-h" || command == "help" {
+		usage()
+		return 0
+	}
+
+	// 版本信息不依赖 .env，放在配置加载之前。
+	if command == "version" {
+		fmt.Printf("qmc %s\ncommit: %s\nbuilt:  %s\n", version, commit, buildTime)
+		return 0
+	}
+
+	// 子命令写错时明确说错在哪，别只丢一份用法让人自己找。
+	if !isKnownCommand(command) {
+		fmt.Fprintf(os.Stderr, "未知子命令：%s\n", command)
+		switch {
+		case renamedCommands[command] != "":
+			renamed := renamedCommands[command]
+			fmt.Fprintf(os.Stderr, "它已经改名叫 qmc %s 了\n", renamed)
+		case removedCommands[command] != "":
+			removed := removedCommands[command]
+			fmt.Fprintf(os.Stderr, "它已经去掉了，%s\n", removed)
+		default:
+			fmt.Fprintln(os.Stderr, "可用子命令见 qmc --help")
+		}
+		usageTo(os.Stderr)
+		return 2
+	}
+
+	flags, set := newFlagSet(command)
+	positional, err := parseFlags(flags, normalizeSetArgs(args[1:]))
+	if err != nil {
+		if errors.Is(err, errHelp) {
+			commandUsageTo(os.Stdout, command, flags)
+			return 0
+		}
+		fmt.Fprintf(os.Stderr, "参数错误：%v\n", err)
+		commandUsageTo(os.Stderr, command, flags)
+		return 2
+	}
+	log.VerboseEnabled = set.verboseEnabled()
+
+	options := set.options()
+	remaining := positional
+
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Printf("加载配置失败: %v\n", err)
+		return 1
+	}
+
+	switch command {
+	case "auto":
+		return flow.RunAuto(cfg, flow.AutoOptions{
+			DryRun:  options.DryRun,
+			NoDelay: options.NoDelay,
+			NoProbe: options.NoProbe,
+		})
+
+	case "doctor", "check", "notify-test":
+		return cli.RunAction(cfg, command, options)
+
+	case "login":
+		return cli.RunLogin(cfg, options)
+
+	case "checkin":
+		return cli.RunCheckin(cfg, options)
+
+	case "locations":
+		return cli.RunLocations(cfg, options)
+
+	case "configs":
+		return cli.RunConfigs(cfg, options, remaining)
+
+	case "mcp-serve":
+		return cli.RunMCPServe(cfg, version)
+
+	case "schedule":
+		action := ""
+		if len(remaining) > 0 {
+			action = remaining[0]
+		}
+		return schedule.Command(cfg, action)
+
+	default:
+		usage()
+		return 2
+	}
+}
+
+// parseFlags 解析命令行参数，支持「子命令 位置参数 --flag」这种混排。
+// 标准库 flag 遇到第一个非 flag 参数就停止，所以这里逐轮解析：
+// 每轮取走一个位置参数，再继续解析剩下的部分。
+func parseFlags(flags *flag.FlagSet, args []string) ([]string, error) {
+	positional := []string{}
+	for {
+		if err := flags.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, errHelp
+			}
+			return nil, err
+		}
+		rest := flags.Args()
+		if len(rest) == 0 {
+			return positional, nil
+		}
+		positional = append(positional, rest[0])
+		args = rest[1:]
+	}
+}
+
+// usage 打印常用子命令。
+func usage() {
+	usageTo(os.Stdout)
+}
+
+// usageTo 把用法写到指定的 writer，方便测试检查内容。
+func usageTo(writer io.Writer) {
+	fmt.Fprintln(writer, `量子密信命令行工具
+
+用法：
+  qmc --help              看这份用法
+  qmc help                同上
+
+签到：
+  qmc auto             完整流程（定时任务用的就是它）
+  qmc auto --dry-run   走完整流程但不真的签到
+  qmc auto --no-delay  跳过随机等待，立刻执行
+  qmc checkin --at 地点 在指定考勤点签到
+
+查询：
+  qmc doctor          检查凭据还能不能用
+  qmc check            查今天的签到记录
+  qmc locations        列出可签到的考勤点
+
+配置：
+  qmc configs          看 .env 里的配置项
+  qmc configs --set KEY=VALUE  改一项配置
+
+登录与凭据：
+  qmc login                            用 .env 里的账号密码登录（没写就提示输入）
+  qmc login --user 手机号              提示输入密码（不回显，推荐）
+  qmc login --user 手机号 --pass 密码   密码写在命令行上（会进 shell 历史）
+
+其他：
+  qmc notify-test      发一条测试通知
+  qmc mcp-serve        以 MCP 服务的方式跑起来（stdio，供大模型调用）
+  qmc version          查看版本`)
+	fmt.Fprintln(writer, scheduleUsageLine())
+}
+
+// scheduleUsageLine 返回 qmc schedule 在用法里占的那一行。
+// 定时任务的后端按操作系统不同，用法里要说清本机用的是哪个，
+// 免得用户照着别的平台的说明白折腾。
+func scheduleUsageLine() string {
+	return fmt.Sprintf(`
+定时任务：
+  qmc schedule install|status|uninstall|print
+                      定时任务（本机后端：%s）`, schedule.BackendName())
+}
+
+// commandUsageTo 打印某个子命令的参数说明，格式跟主用法一致（中文）。
+func commandUsageTo(writer io.Writer, command string, flags *flag.FlagSet) {
+	fmt.Fprintf(writer, "qmc %s 的参数：\n\n", command)
+	flags.VisitAll(func(item *flag.Flag) {
+		if isBoolFlag(item) || item.DefValue == "" {
+			fmt.Fprintf(writer, "  --%-12s %s\n", item.Name, item.Usage)
+			return
+		}
+		fmt.Fprintf(writer, "  --%-12s %s（默认 %s）\n", item.Name, item.Usage, item.DefValue)
+	})
+	if note, ok := commandNotes[command]; ok {
+		fmt.Fprintf(writer, "\n%s\n", note)
+	}
+	fmt.Fprintf(writer, "\n用法：qmc %s [参数]\n", command)
+}
+
+// isBoolFlag 报告这个 flag 是不是布尔开关（开关没有「默认值」这回事）。
+func isBoolFlag(item *flag.Flag) bool {
+	getter, ok := item.Value.(flag.Getter)
+	if !ok {
+		return false
+	}
+	_, isBool := getter.Get().(bool)
+	return isBool
+}

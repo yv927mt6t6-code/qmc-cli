@@ -1,0 +1,246 @@
+package schedule
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"qmc-attendance/internal/clock"
+	"qmc-attendance/internal/config"
+	"strconv"
+	"strings"
+)
+
+// crontab 里本工具自用的块用注释包起来：
+// 装的时候整块替换，卸的时候整块删掉，不碰用户自己写的其它任务。
+const (
+	cronBlockStart = "# >>> " + cronTaskName + " >>>"
+	cronBlockEnd   = "# <<< " + cronTaskName + " <<<"
+)
+
+// buildCronEntries 生成 crontab 里的任务行：每天固定两个时刻各跑一次。
+func buildCronEntries(triggers []clock.Clock, projectDir, logDir string) []string {
+	command := fmt.Sprintf("cd %s && %s auto >> %s 2>> %s",
+		shellQuote(projectDir),
+		shellQuote(runtimeBinary(projectDir)),
+		shellQuote(filepath.Join(logDir, "cron.out.log")),
+		shellQuote(filepath.Join(logDir, "cron.err.log")),
+	)
+	entries := make([]string, 0, len(triggers))
+	for _, item := range triggers {
+		entries = append(entries, fmt.Sprintf("%d %d * * * %s", item.Minute, item.Hour, command))
+	}
+	return entries
+}
+
+// buildCronBlock 生成带标记的 crontab 块。
+func buildCronBlock(triggers []clock.Clock, projectDir, logDir string) string {
+	var builder strings.Builder
+	builder.WriteString(cronBlockStart + "\n")
+	for _, entry := range buildCronEntries(triggers, projectDir, logDir) {
+		builder.WriteString(entry + "\n")
+	}
+	builder.WriteString(cronBlockEnd + "\n")
+	return builder.String()
+}
+
+// cronBlockBoundsNamed 找出指定名字的块在文本里的起止位置；找不到返回 found=false。
+func cronBlockBoundsNamed(content, name string) (int, int, bool) {
+	markerStart := "# >>> " + name + " >>>"
+	markerEnd := "# <<< " + name + " <<<"
+	start := strings.Index(content, markerStart)
+	if start < 0 {
+		return 0, 0, false
+	}
+	rest := content[start+len(markerStart):]
+	offset := strings.Index(rest, markerEnd)
+	if offset < 0 {
+		return 0, 0, false
+	}
+	return start, start + len(markerStart) + offset + len(markerEnd), true
+}
+
+// cronBlockBounds 找出本工具当前块的起止位置；找不到返回 found=false。
+func cronBlockBounds(content string) (int, int, bool) {
+	return cronBlockBoundsNamed(content, cronTaskName)
+}
+
+// upsertCronBlock 把本工具的块换成新的；原来没有就追加到末尾。
+func upsertCronBlock(content, block string) string {
+	start, end, found := cronBlockBounds(content)
+	if !found {
+		if strings.TrimSpace(content) == "" {
+			return block
+		}
+		return strings.TrimRight(content, "\n") + "\n\n" + block
+	}
+	return strings.TrimRight(content[:start], "\n") + "\n" + block + strings.TrimLeft(content[end:], "\n")
+}
+
+// removeCronBlockNamed 把指定名字的块删掉；本来就没有就原样返回。
+func removeCronBlockNamed(content, name string) string {
+	start, end, found := cronBlockBoundsNamed(content, name)
+	if !found {
+		return content
+	}
+	rest := strings.TrimLeft(content[end:], "\n")
+	head := strings.TrimRight(content[:start], "\n")
+	if rest == "" {
+		return head + "\n"
+	}
+	if head == "" {
+		return rest
+	}
+	return head + "\n\n" + rest
+}
+
+// removeLegacyCronBlocks 把改名前留下的旧块从 crontab 内容里删掉。
+// 不清掉的话 crontab 里会同时留着新旧两段，一天打两次卡。
+func removeLegacyCronBlocks(content string) string {
+	for _, name := range legacyCronTaskNames {
+		content = removeCronBlockNamed(content, name)
+	}
+	return content
+}
+
+// removeCronBlock 把本工具当前的块删掉；本来就没有就原样返回。
+func removeCronBlock(content string) string {
+	return removeCronBlockNamed(content, cronTaskName)
+}
+
+// parseCronTriggers 从 crontab 内容里读回本工具的触发时刻。
+func parseCronTriggers(content string) []clock.Clock {
+	start, end, found := cronBlockBounds(content)
+	if !found {
+		return nil
+	}
+	var triggers []clock.Clock
+	for _, line := range strings.Split(content[start:end], "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		minute, errMinute := strconv.Atoi(fields[0])
+		hour, errHour := strconv.Atoi(fields[1])
+		if errMinute != nil || errHour != nil {
+			continue
+		}
+		triggers = append(triggers, clock.Clock{Hour: hour, Minute: minute})
+	}
+	return triggers
+}
+
+// crontabStore 读写当前用户的 crontab。
+type crontabStore interface {
+	// List 返回当前 crontab 的内容；一条任务都没有时返回空串。
+	List() (string, error)
+	// Save 把内容写回当前用户的 crontab。
+	Save(content string) error
+}
+
+// missingCrontab 是「这台机器上没有 crontab」的占位实现。
+type missingCrontab struct{}
+
+// List 返回错误。
+func (missingCrontab) List() (string, error) {
+	return "", errors.New("当前平台没有 crontab")
+}
+
+// Save 返回错误。
+func (missingCrontab) Save(string) error {
+	return errors.New("当前平台没有 crontab")
+}
+
+// cronBackend 用 crontab 管定时任务：
+// 自己那段用注释标记包起来，装卸都只动这一段，不碰用户自己写的其它任务。
+type cronBackend struct {
+	cfg *config.Config
+	tab crontabStore
+}
+
+// Name 返回后端名。
+func (b *cronBackend) Name() string { return "crontab" }
+
+// store 返回读写 crontab 的实现；没注入时返回会报错的占位实现。
+func (b *cronBackend) store() crontabStore {
+	if b.tab != nil {
+		return b.tab
+	}
+	return missingCrontab{}
+}
+
+// Install 把本工具的任务写进 crontab。
+func (b *cronBackend) Install() int {
+	project := b.cfg.ProjectDir
+	if err := checkRuntimeDir(project); err != nil {
+		fmt.Printf("%v\n", err)
+		return 1
+	}
+	current, err := b.store().List()
+	if err != nil {
+		fmt.Printf("读取 crontab 失败: %v\n", err)
+		return 1
+	}
+	current = removeLegacyCronBlocks(current)
+	triggers := triggerTimes(b.cfg, parseCronTriggers(current))
+	block := buildCronBlock(triggers, project, b.cfg.LogDir)
+	if err := b.store().Save(upsertCronBlock(current, block)); err != nil {
+		fmt.Printf("写入 crontab 失败: %v\n", err)
+		return 1
+	}
+	fmt.Println("已安装定时任务（crontab）")
+	printTriggers(triggers)
+	fmt.Printf("  运行目录: %s\n", project)
+	return 0
+}
+
+// Uninstall 把本工具的那段从 crontab 里删掉。
+func (b *cronBackend) Uninstall() int {
+	current, err := b.store().List()
+	if err != nil {
+		fmt.Printf("读取 crontab 失败: %v\n", err)
+		return 1
+	}
+	cleaned := removeCronBlock(removeLegacyCronBlocks(current))
+	if cleaned == current {
+		fmt.Println("本来就没有安装")
+		return 0
+	}
+	if err := b.store().Save(cleaned); err != nil {
+		fmt.Printf("写入 crontab 失败: %v\n", err)
+		return 1
+	}
+	fmt.Println("已移除定时任务（crontab）")
+	return 0
+}
+
+// Status 打印安装状态。
+func (b *cronBackend) Status() int {
+	current, err := b.store().List()
+	if err != nil {
+		fmt.Printf("读取 crontab 失败: %v\n", err)
+		return 1
+	}
+	_, _, found := cronBlockBounds(current)
+	fmt.Printf("运行目录: %s\n", b.cfg.ProjectDir)
+	fmt.Printf("定时任务配置: crontab（%s）\n", installedText(found))
+	if found {
+		printTriggers(parseCronTriggers(current))
+	}
+	return 0
+}
+
+// Print 打印定时任务的配置内容，不动系统。
+func (b *cronBackend) Print() int {
+	project := b.cfg.ProjectDir
+	current, err := b.store().List()
+	if err != nil {
+		current = ""
+	}
+	triggers := triggerTimes(b.cfg, parseCronTriggers(current))
+	fmt.Print(buildCronBlock(triggers, project, b.cfg.LogDir))
+	return 0
+}

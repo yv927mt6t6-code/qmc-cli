@@ -1,0 +1,236 @@
+package schedule
+
+import (
+	"fmt"
+	"howett.net/plist"
+	"os"
+	"path/filepath"
+	"qmc-attendance/internal/clock"
+	"qmc-attendance/internal/config"
+)
+
+// launchdCalendarItem 是 StartCalendarInterval 里的一项。
+type launchdCalendarItem struct {
+	Hour   int `plist:"Hour"`
+	Minute int `plist:"Minute"`
+}
+
+// launchdPlist 是 launchd 定时任务配置的完整结构。
+// 字段顺序就是 plist 里键的顺序，改动会让已装的任务与仓库里的样例对不上。
+type launchdPlist struct {
+	EnvironmentVariables   map[string]string     `plist:"EnvironmentVariables"`
+	Label                  string                `plist:"Label"`
+	LimitLoadToSessionType string                `plist:"LimitLoadToSessionType"`
+	ProcessType            string                `plist:"ProcessType"`
+	ProgramArguments       []string              `plist:"ProgramArguments"`
+	StandardErrorPath      string                `plist:"StandardErrorPath"`
+	StandardOutPath        string                `plist:"StandardOutPath"`
+	StartCalendarInterval  []launchdCalendarItem `plist:"StartCalendarInterval"`
+	WorkingDirectory       string                `plist:"WorkingDirectory"`
+}
+
+// launchdBackend 用 launchd 管定时任务：配置写在
+// ~/Library/LaunchAgents/com.qmc.auto-sign.plist。
+type launchdBackend struct {
+	cfg *config.Config
+	run commandRunner
+}
+
+// launchdPlistPath 返回 launchd 任务的安装路径。
+func launchdPlistPath(home string) string {
+	return filepath.Join(home, "Library", "LaunchAgents", taskLabel+".plist")
+}
+
+// buildLaunchdPlist 生成 launchd 定时任务配置（XML 格式）。
+// 二进制固定取运行目录下的 qmc：不能用 os.Executable()，
+// 否则 go run 或在源码目录里跑会把临时路径写进 plist，定时任务就指向错的地方。
+func buildLaunchdPlist(projectDir, logDir string, triggers []clock.Clock) (string, error) {
+	items := make([]launchdCalendarItem, 0, len(triggers))
+	for _, item := range triggers {
+		items = append(items, launchdCalendarItem{Hour: item.Hour, Minute: item.Minute})
+	}
+	document := launchdPlist{
+		EnvironmentVariables: map[string]string{
+			"PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+		},
+		Label:                  taskLabel,
+		LimitLoadToSessionType: "Aqua",
+		ProcessType:            "Interactive",
+		ProgramArguments:       []string{runtimeBinary(projectDir), "auto"},
+		StandardErrorPath:      filepath.Join(logDir, "launchd.err.log"),
+		StandardOutPath:        filepath.Join(logDir, "launchd.out.log"),
+		StartCalendarInterval:  items,
+		WorkingDirectory:       projectDir,
+	}
+	data, err := plist.MarshalIndent(document, plist.XMLFormat, "\t")
+	if err != nil {
+		return "", fmt.Errorf("生成 plist 失败: %w", err)
+	}
+	return string(data), nil
+}
+
+// parseLaunchdTriggers 解析 plist 里的触发时刻；解析不了返回空。
+func parseLaunchdTriggers(data []byte) []clock.Clock {
+	var document launchdPlist
+	if _, err := plist.Unmarshal(data, &document); err != nil {
+		return nil
+	}
+	triggers := make([]clock.Clock, 0, len(document.StartCalendarInterval))
+	for _, item := range document.StartCalendarInterval {
+		triggers = append(triggers, clock.Clock{Hour: item.Hour, Minute: item.Minute})
+	}
+	return triggers
+}
+
+// Name 返回后端名。
+func (b *launchdBackend) Name() string { return "launchd" }
+
+// runner 返回执行 launchctl 的函数；没注入时返回会报错的空实现。
+func (b *launchdBackend) runner() commandRunner {
+	if b.run != nil {
+		return b.run
+	}
+	return missingRunner("launchctl")
+}
+
+// Install 写入 plist 并让 launchd 重新加载。
+func (b *launchdBackend) Install() int {
+	project := b.cfg.ProjectDir
+	if err := checkRuntimeDir(project); err != nil {
+		fmt.Printf("%v\n", err)
+		return 1
+	}
+	home := homeDir()
+	if home == "" {
+		fmt.Println("取不到用户目录")
+		return 1
+	}
+	target := launchdPlistPath(home)
+	triggers := triggerTimes(b.cfg, readLaunchdTriggers(project, target))
+	blob, err := buildLaunchdPlist(project, b.cfg.LogDir, triggers)
+	if err != nil {
+		fmt.Printf("%v\n", err)
+		return 1
+	}
+	if err := writeLaunchdPlist(blob, project, target); err != nil {
+		fmt.Printf("%v\n", err)
+		return 1
+	}
+	uid := os.Getuid()
+	b.runner()("bootout", fmt.Sprintf("gui/%d/%s", uid, taskLabel))
+	code, output := b.runner()("bootstrap", fmt.Sprintf("gui/%d", uid), target)
+	if code != 0 {
+		fmt.Printf("加载失败: %s\n", output)
+		return 1
+	}
+	fmt.Printf("已安装定时任务 → %s\n", target)
+	printTriggers(triggers)
+	fmt.Printf("  运行目录: %s\n", project)
+	b.removeLegacyJobs(home, project)
+	return 0
+}
+
+// Uninstall 卸载 launchd 任务并删除 plist。
+func (b *launchdBackend) Uninstall() int {
+	home := homeDir()
+	if home == "" {
+		fmt.Println("取不到用户目录")
+		return 1
+	}
+	target := launchdPlistPath(home)
+	uid := os.Getuid()
+	b.runner()("bootout", fmt.Sprintf("gui/%d/%s", uid, taskLabel))
+	b.removeLegacyJobs(home, b.cfg.ProjectDir)
+	if !fileExists(target) {
+		fmt.Println("本来就没有安装")
+		return 0
+	}
+	if err := os.Remove(target); err != nil {
+		fmt.Printf("移除失败: %v\n", err)
+		return 1
+	}
+	fmt.Printf("已移除 %s\n", target)
+	return 0
+}
+
+// removeLegacyJobs 卸载并删掉改名前留下的旧任务。
+// 不清掉的话 launchd 里会同时挂着新旧两个任务，一天打两次卡。
+func (b *launchdBackend) removeLegacyJobs(home, project string) {
+	uid := os.Getuid()
+	dirs := []string{filepath.Join(home, "Library", "LaunchAgents")}
+	if project != "" {
+		dirs = append(dirs, project)
+	}
+	for _, dir := range dirs {
+		for _, label := range findLegacyPlistLabels(dir) {
+			b.runner()("bootout", fmt.Sprintf("gui/%d/%s", uid, label))
+			path := filepath.Join(dir, label+".plist")
+			if err := os.Remove(path); err != nil {
+				fmt.Printf("清理旧任务 %s 失败: %v\n", path, err)
+				continue
+			}
+			fmt.Printf("已清理旧任务: %s\n", path)
+		}
+	}
+}
+
+// Status 打印安装与加载状态。
+func (b *launchdBackend) Status() int {
+	project := b.cfg.ProjectDir
+	target := launchdPlistPath(homeDir())
+	installed := fileExists(target)
+	code, _ := b.runner()("list", taskLabel)
+	fmt.Printf("运行目录: %s\n", project)
+	fmt.Printf("定时任务配置: %s（%s）\n", target, installedText(installed))
+	if code == 0 {
+		fmt.Println("加载状态: 已加载")
+	} else {
+		fmt.Println("加载状态: 未加载")
+	}
+	if installed {
+		printTriggers(readLaunchdTriggers(project, target))
+	}
+	return 0
+}
+
+// Print 打印定时任务的配置内容，不动系统。
+func (b *launchdBackend) Print() int {
+	project := b.cfg.ProjectDir
+	triggers := triggerTimes(b.cfg, readLaunchdTriggers(project, launchdPlistPath(homeDir())))
+	blob, err := buildLaunchdPlist(project, b.cfg.LogDir, triggers)
+	if err != nil {
+		fmt.Printf("%v\n", err)
+		return 1
+	}
+	fmt.Print(blob)
+	return 0
+}
+
+// readLaunchdTriggers 读回已装任务的触发时刻：
+// 先看运行目录里的副本，再看 LaunchAgents 里生效的那份。
+func readLaunchdTriggers(project, target string) []clock.Clock {
+	for _, path := range []string{filepath.Join(project, taskLabel+".plist"), target} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if triggers := parseLaunchdTriggers(data); len(triggers) > 0 {
+			return triggers
+		}
+	}
+	return nil
+}
+
+// writeLaunchdPlist 把 plist 写进运行目录和 LaunchAgents 目录。
+func writeLaunchdPlist(blob, project, target string) error {
+	if err := os.WriteFile(filepath.Join(project, taskLabel+".plist"), []byte(blob), 0o644); err != nil {
+		return fmt.Errorf("写入项目 plist 失败: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return fmt.Errorf("创建 LaunchAgents 目录失败: %w", err)
+	}
+	if err := os.WriteFile(target, []byte(blob), 0o644); err != nil {
+		return fmt.Errorf("安装 plist 失败: %w", err)
+	}
+	return nil
+}

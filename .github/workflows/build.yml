@@ -1,0 +1,184 @@
+# 交叉编译 qmc 的六个平台产物：
+#   darwin / linux / windows × amd64 / arm64
+#
+# 触发时机：
+#   - 推 main 或打 v* 标签：跑检查 + 构建；打标签时额外发 Release
+#   - 提 PR：只跑检查 + 构建，不发 Release
+#   - 手动触发（workflow_dispatch）
+#
+# 产物：
+#   每个平台一个 artifact（qmc-<os>-<arch>），另有合并包 qmc-binaries
+#   打 v* 标签时把六个二进制 + SHA256SUMS 挂到 GitHub Release 上
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: 格式 / 静态检查 / 测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt 检查
+        run: make fmt-check
+
+      - name: go vet
+        run: make vet
+
+      - name: 单元测试
+        run: make test
+
+      # 换时区再跑一遍：判定场次这类逻辑要是写死了 time.Now()，
+      # 换个时区或换个钟点就会挂（CI 是 UTC，本机通常是 Asia/Shanghai）。
+      - name: 换时区跑测试
+        run: TZ=UTC go test -count=1 ./...
+
+      - name: 竞态检测
+        run: make race
+
+  build:
+    name: ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # 复用 Makefile 的交叉编译目标：ldflags、GOEXPERIMENT、.exe 后缀都在那边
+      - name: 交叉编译
+        run: make build-${{ matrix.goos }}-${{ matrix.goarch }}
+
+      - name: 体积检查
+        run: make size-check-dist
+
+      - name: 冒烟测试
+        # 只有本机架构（linux/amd64）能直接跑起来
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: |
+          ./dist/qmc-linux-amd64 version
+          ./dist/qmc-linux-amd64 --help
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: qmc-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/qmc-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goos == 'windows' && '.exe' || '' }}
+          if-no-files-found: error
+
+  package:
+    name: 打包
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: qmc-*
+          path: dist
+          merge-multiple: true
+
+      # 每个平台再打一个 tar.gz：用 tar 解包不会带上 macOS 的 quarantine 标记，
+      # 从终端解下来就能直接跑，不会弹「无法验证开发者」。
+      # artifact 往返会丢掉可执行位，打包前先 chmod +x，
+      # 否则解出来的二进制跑起来是 permission denied。
+      - name: 打成 tar.gz
+        run: |
+          cd dist
+          for file in qmc-*; do
+            case "$file" in
+              *.tar.gz|SHA256SUMS) continue ;;
+            esac
+            chmod +x "$file"
+            # 包里的文件统一叫 qmc（Windows 是 qmc.exe），解出来就能直接用
+            name=qmc
+            case "$file" in
+              *.exe) name=qmc.exe ;;
+            esac
+            rm -rf staging
+            mkdir -p staging
+            cp "$file" "staging/$name"
+            tar -czf "$file.tar.gz" -C staging "$name"
+          done
+          rm -rf staging
+          ls -l
+
+      - name: 汇总校验和
+        run: |
+          cd dist
+          # 只覆盖真正发布出去的产物（tar.gz 包）
+          sha256sum *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: qmc-binaries
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: 发 Release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # gh 要认得出仓库：有 git 目录最省事，没有就用 GH_REPO 指定。
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: qmc-binaries
+          path: dist
+
+      - name: 创建 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # 只发布 tar.gz 包：解出来的二进制带可执行位，
+          # 裸二进制从浏览器下下来是 644，用户还得自己 chmod。
+          # 先删旧 Release 再建，资产集合才是精确的（重跑时不会留下上一版的残留）。
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS \
+            --title "$TAG" --generate-notes

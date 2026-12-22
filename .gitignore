@@ -1,0 +1,57 @@
+# 环境变量与密钥
+.env
+.env.local
+
+# 抓包文件：含真实 CAS 票 / JWT（有效期 365 天），禁止入库
+*.har
+
+# 第三方 App 安装包：体积大且非本项目代码
+*.ipa
+
+# Go 构建产物
+/qmc
+/qmc-attendance
+/dist/
+
+# Go 通用产物
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.a
+*.o
+*.obj
+*.test
+*.prof
+*.out
+coverage.txt
+coverage.html
+/bin/
+/vendor/
+cgo-*
+
+# Go 工具链与工作区
+go.work
+go.work.sum
+*.orig
+
+# IDE
+.idea/
+.vscode/
+.vs/
+*.iml
+*.ipr
+*.iws
+*.swp
+*.swo
+*~
+.history/
+.fleet/
+
+# 操作系统
+.DS_Store
+Thumbs.db
+desktop.ini
+.Spotlight-V100
+.Trashes

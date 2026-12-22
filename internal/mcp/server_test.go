@@ -1,0 +1,241 @@
+package mcp
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"qmc-attendance/internal/config"
+	"strings"
+	"testing"
+)
+
+// newTestServer 造一个带临时 .env 的服务。
+func newTestServer(t *testing.T, content string) *Server {
+	t.Helper()
+	envFile := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(envFile, []byte(content), 0o600); err != nil {
+		t.Fatalf("写入测试 .env 失败: %v", err)
+	}
+	cfg, err := config.LoadFrom(envFile)
+	if err != nil {
+		t.Fatalf("loadConfigFrom: %v", err)
+	}
+	return NewServer(cfg, "qmc", "test")
+}
+
+// run 喂给服务几行请求，返回解析好的响应。
+func run(t *testing.T, server *Server, lines ...string) []map[string]any {
+	t.Helper()
+	input := strings.Join(lines, "\n") + "\n"
+	var output strings.Builder
+	if err := server.Serve(strings.NewReader(input), &output); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	results := []map[string]any{}
+	for _, line := range strings.Split(strings.TrimSpace(output.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		item := map[string]any{}
+		if err := json.Unmarshal([]byte(line), &item); err != nil {
+			t.Fatalf("响应该是合法 JSON：%v（%q）", err, line)
+		}
+		results = append(results, item)
+	}
+	return results
+}
+
+// 老客户端走 initialize 握手：要回协议版本、能力与身份。
+func TestInitializeHandshake(t *testing.T) {
+	server := newTestServer(t, "")
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
+	if len(results) != 1 {
+		t.Fatalf("该回一条响应，实际 %d 条", len(results))
+	}
+	result, ok := results[0]["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("该有 result：%v", results[0])
+	}
+	if result["protocolVersion"] != "2025-06-18" {
+		t.Errorf("该回客户端要的版本，实际 %v", result["protocolVersion"])
+	}
+	if _, ok := result["capabilities"]; !ok {
+		t.Error("该回 capabilities")
+	}
+	info, ok := result["serverInfo"].(map[string]any)
+	if !ok || info["name"] != "qmc" {
+		t.Errorf("该回 serverInfo，实际 %v", result["serverInfo"])
+	}
+}
+
+// 新客户端走 server/discover：要列出支持的协议版本。
+func TestServerDiscover(t *testing.T) {
+	server := newTestServer(t, "")
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`)
+	result, ok := results[0]["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("该有 result：%v", results[0])
+	}
+	versions, ok := result["supportedVersions"].([]any)
+	if !ok || len(versions) == 0 {
+		t.Fatalf("该列出支持的版本，实际 %v", result["supportedVersions"])
+	}
+	if result["resultType"] != "complete" {
+		t.Errorf("新版协议该带 resultType，实际 %v", result["resultType"])
+	}
+}
+
+// 不支持的协议版本要报错，不能装作没事。
+func TestUnsupportedVersionIsRejected(t *testing.T) {
+	server := newTestServer(t, "")
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"1999-01-01"}}}`)
+	if _, ok := results[0]["error"]; !ok {
+		t.Errorf("该回错误，实际 %v", results[0])
+	}
+}
+
+// tools/list 要列出全部工具，每个都得有描述与入参 schema。
+func TestToolsList(t *testing.T) {
+	server := newTestServer(t, "")
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	result, ok := results[0]["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("该有 result：%v", results[0])
+	}
+	tools, ok := result["tools"].([]any)
+	if !ok || len(tools) == 0 {
+		t.Fatalf("该列出工具，实际 %v", result["tools"])
+	}
+	names := map[string]bool{}
+	for _, item := range tools {
+		tool, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		names[tool["name"].(string)] = true
+		if tool["description"] == "" {
+			t.Errorf("%v 该有说明", tool["name"])
+		}
+		if _, ok := tool["inputSchema"]; !ok {
+			t.Errorf("%v 该有 inputSchema", tool["name"])
+		}
+	}
+	for _, want := range []string{"qmc_login", "qmc_status", "qmc_checkin", "qmc_locations", "qmc_configs_get", "qmc_configs_set"} {
+		if !names[want] {
+			t.Errorf("工具清单里少了 %s", want)
+		}
+	}
+}
+
+// 不认识的方法要回 Method not found。
+func TestUnknownMethod(t *testing.T) {
+	server := newTestServer(t, "")
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"nope"}`)
+	failure, ok := results[0]["error"].(map[string]any)
+	if !ok {
+		t.Fatalf("该回错误，实际 %v", results[0])
+	}
+	if failure["code"].(float64) != float64(codeMethodNotFound) {
+		t.Errorf("该是 Method not found，实际 %v", failure["code"])
+	}
+}
+
+// 通知没有 id，不该回响应。
+func TestNotificationGetsNoResponse(t *testing.T) {
+	server := newTestServer(t, "")
+	results := run(t, server, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	if len(results) != 0 {
+		t.Errorf("通知不该有响应，实际 %d 条", len(results))
+	}
+}
+
+// 解析不了的 JSON 要回错误，但服务要接着跑下一条。
+func TestParseErrorDoesNotStopServer(t *testing.T) {
+	server := newTestServer(t, "")
+	results := run(t, server,
+		`{"jsonrpc":"2.0",`,
+		`{"jsonrpc":"2.0","id":2,"method":"ping"}`,
+	)
+	if len(results) != 2 {
+		t.Fatalf("该回两条，实际 %d 条", len(results))
+	}
+	if _, ok := results[0]["error"]; !ok {
+		t.Errorf("第一条该是解析错误，实际 %v", results[0])
+	}
+	if _, ok := results[1]["result"]; !ok {
+		t.Errorf("第二条该正常，实际 %v", results[1])
+	}
+}
+
+// 工具调用失败要在结果里标 isError，让模型看得见。
+func TestUnknownToolIsReportedAsError(t *testing.T) {
+	server := newTestServer(t, "")
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_nope","arguments":{}}}`)
+	result, ok := results[0]["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("该有 result：%v", results[0])
+	}
+	if result["isError"] != true {
+		t.Errorf("该标 isError，实际 %v", result["isError"])
+	}
+}
+
+// qmc_configs_set 要真的写进 .env。
+func TestConfigsSetWritesEnv(t *testing.T) {
+	server := newTestServer(t, "QMC_PLACE_NAME=旧点位\n")
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs_set","arguments":{"key":"QMC_PLACE_NAME","value":"新园区"}}}`)
+	result, ok := results[0]["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("该有 result：%v", results[0])
+	}
+	if result["isError"] != false {
+		t.Fatalf("不该是错误：%v", result)
+	}
+	data, err := os.ReadFile(server.cfg.EnvFile)
+	if err != nil {
+		t.Fatalf("读取 .env 失败: %v", err)
+	}
+	if !strings.Contains(string(data), "QMC_PLACE_NAME=新园区") {
+		t.Errorf(".env 里该写新值：\n%s", data)
+	}
+}
+
+// 清单外的键要拒绝，不能写进 .env。
+func TestConfigsSetRejectsUnknownKey(t *testing.T) {
+	server := newTestServer(t, "QMC_PLACE_NAME=旧点位\n")
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs_set","arguments":{"key":"QMC_NOPE","value":"1"}}}`)
+	result := results[0]["result"].(map[string]any)
+	if result["isError"] != true {
+		t.Errorf("该报错，实际 %v", result)
+	}
+	data, _ := os.ReadFile(server.cfg.EnvFile)
+	if strings.Contains(string(data), "QMC_NOPE") {
+		t.Errorf("不该写进 .env：\n%s", data)
+	}
+}
+
+// 敏感项要打码，不能明文出现在结果里。
+func TestConfigsGetMasksSecrets(t *testing.T) {
+	server := newTestServer(t, "QMC_PASSWORD=secret-value\n")
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs_get","arguments":{}}}`)
+	result := results[0]["result"].(map[string]any)
+	content := result["content"].([]any)[0].(map[string]any)["text"].(string)
+	if strings.Contains(content, "secret-value") {
+		t.Errorf("密码不该明文出现：%q", content)
+	}
+	if !strings.Contains(content, config.MaskedValue) {
+		t.Errorf("该打码：%q", content)
+	}
+}
+
+// 登录缺凭据时要说明缺什么，不能真去撞接口。
+func TestLoginWithoutCredentialsExplains(t *testing.T) {
+	server := newTestServer(t, "")
+	text, isError := server.callTool("qmc_login", map[string]any{})
+	if !isError {
+		t.Error("缺凭据该是错误")
+	}
+	if !strings.Contains(text, "QMC_PHONE") || !strings.Contains(text, "QMC_PASSWORD") {
+		t.Errorf("该说明缺哪两项：%q", text)
+	}
+}
