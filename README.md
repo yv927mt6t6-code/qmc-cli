@@ -145,7 +145,7 @@ ln -sfn ~/.local/qmc/qmc ~/.local/bin/qmc
 qmc version        # 打印版本和 commit，确认跑的是哪个
 ```
 
-`qmc version` 会输出 `qmc v1.0.0` 和编译进去的 commit 号，跟 Release 对得上就说明装对了。
+`qmc version` 会输出 `qmc v1.1.0` 和编译进去的 commit 号，跟 Release 对得上就说明装对了。
 
 > 用 Homebrew 装的话，二进制已经在 PATH 里，这一步改成一个软链接
 > （让定时任务指向运行目录里的那份）：
@@ -336,7 +336,7 @@ make fuzz                  # 差分 fuzz：随机输入与旧实现（godotenv /
 make build-all && make size-check-dist
 
 # 打标签发 Release
-git tag v1.0.0 && git push origin v1.0.0
+git tag v1.1.0 && git push origin v1.1.0
 ```
 
 Release 页面下载对应平台的 `.tar.gz` 包即可，不用自己编译。
