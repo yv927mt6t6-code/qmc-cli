@@ -1,16 +1,37 @@
-# 量子密信命令行工具 · Go 版
+# 量子密信命令行工具
 
-定时任务唤醒后，程序调考勤接口完成签到，再推一条 Telegram 通知。
-整条链路都是 HTTP 调用，不涉及 App 界面操作。
+量子密信是移动端为主的通信与办公平台，官方提供的是手机 App，
+**没有提供任何命令行操作方式**。这个项目补的正是官方没有覆盖的那一块：
+让同一个账号、同一个平台，除了能在手机上用，也能在终端、脚本、CI
+和定时任务里用。
 
-macOS、Linux、Windows 都能跑。定时任务按平台换后端：macOS 用 launchd，
-Linux 用 systemd timer（没有 systemd 就退回 crontab），Windows 用「任务计划程序」，
-其它 POSIX 用 crontab。
+本项目是个人自用工具，与量子密信及其开发方没有任何隶属、授权或合作关系。
+协议与交互是独立分析得到的，只用于个人自用（见
+[「关于这个项目」](#关于这个项目)）。
 
-- 使用说明：[`docs/使用说明.md`](docs/使用说明.md)
-- 协议细节：[`docs/量子密信接口文档.md`](docs/量子密信接口文档.md)
+目前这个命令行客户端落地的主要能力是**考勤签到**：登录、查状态、列考勤点、
+在指定考勤点签到、装定时任务、管配置、推通知，另外还能以 MCP 服务的形式
+接进大模型客户端。考勤是这个客户端的第一块拼图，不是它的全部。
 
 代码全是 Go，编译产物是单个二进制 `qmc`，拷到别的机器上配好 `.env` 就能跑。
+macOS、Linux、Windows 都能跑；定时任务按平台换后端（macOS 用 launchd，
+Linux 用 systemd timer，没有 systemd 就退回 crontab，Windows 用「任务计划程序」，
+其它 POSIX 用 crontab）。
+
+- 使用手册：[`docs/使用说明.md`](docs/使用说明.md)
+- 接口与协议记录：[`docs/量子密信接口文档.md`](docs/量子密信接口文档.md)
+
+## 关于这个项目
+
+- **不是官方产品**。本项目与量子密信及其开发方没有任何隶属、授权或合作关系，
+  不代表官方。它不包含量子密信的代码或受其保护的素材，
+  协议与交互是自行分析得到的。
+- **个人自用**。使用者须遵守自己所在单位的规定与相关法律，
+  并自行承担使用后果。
+- **不用于破坏**。严禁用于破坏、干扰或攻击服务，严禁批量或高频压测，
+  严禁越权访问他人数据，严禁绕过他人的授权。
+- 服务端接口随时可能变更，工具因此可能失效；软件按「现状」提供，
+  不保证可用性或连续性。
 
 ## 下载与安装
 
@@ -135,7 +156,6 @@ xattr -dr com.apple.quarantine ~/.local/qmc
 > 签发 Developer ID 证书并做公证。本工具是命令行程序，不做公证也完全能用，
 > 上面的 `xattr` 一条命令就够。
 
-```bash
 **2. 放好二进制**
 
 二进制放哪都行：定时任务执行的就是这一份。`.env` 的位置是固定的
@@ -153,15 +173,16 @@ ln -sfn ~/.local/qmc/qmc ~/.local/bin/qmc
 qmc version        # 打印版本和 commit，确认跑的是哪个
 ```
 
-`qmc version` 会输出 `qmc v1.2.0` 和编译进去的 commit 号，跟 Release 对得上就说明装对了。
+`qmc version` 会打印版本号（`git describe` 的结果，形如 `qmc v1.2.3`）
+和编译进去的 commit 号，跟 Release 对得上就说明装对了。
 
 > 用 Homebrew 装的话，二进制已经在 PATH 里，这一步不用改：
 > 定时任务执行的就是 `/opt/homebrew/bin/qmc` 那份。
 >
 > `.env` 放在 `~/.config/qmc` 里（见下面第 3 步）。
 
-Windows 上不用装，直接把 `qmc-windows-amd64.exe` 放进一个固定目录（比如 `C:\Tools\qmc`），
-再把那个目录加进系统 PATH：
+Windows 上不用装，直接把 `qmc-windows-amd64.exe` 放进一个固定目录
+（比如 `C:\Tools\qmc`），再把那个目录加进系统 PATH：
 
 ```powershell
 # 解包（Windows 10 1803 以后自带 tar，更老的话用 7-Zip）
@@ -237,11 +258,8 @@ qmc schedule install
 qmc schedule status
 ```
 
-后端按平台自动选：macOS 用 launchd，Linux 用 systemd 用户级 timer
-（机器上没有 systemd 就退回 crontab），Windows 用「任务计划程序」，
-其它 POSIX 用 crontab。`qmc schedule print` 看生成的配置内容。
-
-触发时刻有**两个**：上班一个、下班一个。默认按窗口推算（08:15 / 19:20），
+触发时刻有**两个**：上班一个、下班一个。默认按窗口推算
+（上班窗口起点前 3 分钟、下班窗口起点，即 08:15 / 19:20），
 想改就用 `--at`，逗号分隔，一次把两个都写上：
 
 ```bash
@@ -267,50 +285,231 @@ qmc schedule install --at ,18:45        # 只改下班：上班那格留空
 
 见 [构建](#构建) 一节。
 
-## 签到时间窗口
+## 快速上手
+
+登录一次、确认能连上、看清可用的考勤点，之后就能用：
+
+```bash
+qmc login                        # 登录，拿到考勤 token
+qmc doctor                       # 凭据能不能用、接口通不通
+qmc list                         # 我能在哪签到
+qmc status                       # 今天打了没
+qmc checkin --at 星海广场         # 在指定考勤点签到
+qmc auto                         # 完整流程，定时任务调用的就是它
+qmc schedule install             # 装定时任务，到点自动签到
+```
+
+手动跑 `qmc auto` / `qmc checkin` 会真的提交考勤记录，
+调试时加 `--dry-run` 只演练不提交。
+
+## 命令参考
+
+| 命令 | 作用 |
+| --- | --- |
+| `qmc --help` / `qmc help` | 看用法 |
+| `qmc <子命令> --help` | 看某个子命令支持哪些参数 |
+| `qmc version` | 看编译进去的版本信息 |
+| `qmc login` | 用 `.env` 里的账号密码登录（没写就提示输入） |
+| `qmc login --user <手机号>` | 指定账号，交互式输密码（不回显），推荐 |
+| `qmc login --user <手机号> --pass-stdin` | 密码从标准输入读，不进 shell 历史 |
+| `qmc login --user <手机号> --pass <密码>` | 密码写在命令行上（会进 shell 历史） |
+| `qmc doctor` | 检查凭据还能不能用（token 是否有效、接口探不探得通） |
+| `qmc status` | 查今天的签到记录 |
+| `qmc list` | 列出可签到的考勤点 |
+| `qmc list --use <地点>` | 选一个考勤点设为默认（写进 `.env` 的 `QMC_PLACE_NAME`） |
+| `qmc checkin --at <地点>` | 在指定考勤点签到 |
+| `qmc configs` | 看 `.env` 里的配置项与当前值 |
+| `qmc configs --set KEY=VALUE` | 改一项配置（只认清单里的名字） |
+| `qmc auto` | 完整流程（定时任务用的就是它） |
+| `qmc schedule install` | 安装定时任务（后端按平台自动选） |
+| `qmc schedule install --at 08:15,19:20` | 改触发时刻（上班、下班），写进 `.env` |
+| `qmc schedule status` | 看定时任务状态 |
+| `qmc schedule uninstall` | 卸载定时任务 |
+| `qmc schedule print` | 打印定时任务配置 |
+| `qmc notify-test` | 发一条测试通知（会真的发出去） |
+| `qmc mcp-serve` | 以 MCP 服务的方式跑起来（stdio），供大模型调用 |
+
+常用参数：
+
+| 参数 | 支持的命令 | 作用 |
+| --- | --- | --- |
+| `--dry-run` | `auto` / `checkin` / `doctor` / `status` / `notify-test` | 只演练，不真的提交 |
+| `--no-delay` | `auto` | 跳过随机等待，立刻执行 |
+| `--no-probe` | `auto` / `doctor` / `status` / `notify-test` / `list` | 不探测 token 可用性，直接用现成的 |
+| `--json` | `doctor` / `status` / `notify-test` / `list` / `configs` | 以 JSON 输出，便于脚本消费 |
+| `--verbose` | 除 `version` 外的全部子命令 | 输出更多过程信息 |
+| `--show-secrets` | `configs` | 显示敏感项的真实值（默认打码） |
+
+`qmc --help` 与 `qmc <子命令> --help` 返回 0，
+拼错子命令或参数返回 2，并在 stderr 上说明原因。
+
+### 改过名的命令
+
+早期版本用过的命令名已经改了。敲旧名字会提示新名字，并以退出码 2 退出：
+
+| 旧命令 | 现在是 |
+| --- | --- |
+| `qmc check` | `qmc status` |
+| `qmc locations` | `qmc list` |
+| `qmc query` | `qmc status` |
+| `qmc points` | `qmc list` |
+
+另外 `qmc submit`（签到）与 `qmc probe`（凭据体检）已经去掉，
+分别用 `qmc checkin` 和 `qmc doctor`。
+
+> 没登录过时，命令直接提示「未登录」：`.env` 里没有考勤 token、也没有账号密码时，
+> 打印「未登录」并给出 `qmc login --user <你的手机号>`，不会甩一堆接口错误。
+
+## 签到怎么工作
+
+### 签到时间窗口
 
 定时任务唤醒后，程序在随机窗口内摇一个时刻再签到，避免每天落在同一个分钟。
 
-
-| 场次  | 触发时刻（定时任务） | 随机窗口          | 上限（`.env` 可改）                                 |
-| --- | ---------- | ------------- | --------------------------------------------- |
-| 上班卡 | 08:15      | 08:18 – 08:25 | `MORNING_WINDOW_START` / `MORNING_WINDOW_END` |
-| 下班卡 | 19:20      | 19:20 – 20:30 | `EVENING_WINDOW_START` / `EVENING_WINDOW_END` |
-
+| 场次 | 触发时刻（定时任务） | 随机窗口 | 上限（`.env` 可改） |
+| --- | --- | --- | --- |
+| 上班卡 | 08:15 | 08:18 – 08:25 | `MORNING_WINDOW_START` / `MORNING_WINDOW_END` |
+| 下班卡 | 19:20 | 19:20 – 20:30 | `EVENING_WINDOW_START` / `EVENING_WINDOW_END` |
 
 上班卡另有 08:30 截止时间（`MORNING_DEADLINE`）。过了这个点就放弃，并推一条提示，
 用来挡掉睡过头之后的补跑。
 
 窗口内每秒概率相同，每次运行重摇一次。`RANDOM_START_ENABLED=0` 关闭随机等待。
 
+> 表里的时刻是 `.env.example` 里带的示例值，程序内置的兜底默认是
+> 上班 08:05 – 08:20、下班 19:20 – 20:30（`.env` 里没写、写空值或写坏了
+> 就用内置值）。改窗口不用重装定时任务。
+>
 > 定时任务的触发时刻可以比窗口起点早（上班就是 08:15 触发、08:18 才开始摇），
 > 程序会等到窗口里再摇。这个提前量不能超过 `WINDOW_LEAD_SECONDS`（默认 600 秒），
 > 超过就认为不是这一轮，直接立即执行，手动运行时不会挂住半个钟头。
 
-## 签到坐标随机化
+非工作日（周末与法定节假日）会跳过签到。填了 `TIANAPI_KEY` 走天行数据判断，
+没填就退回本地的「周一至周五 = 工作日」兜底表。
+
+### 签到坐标随机化
 
 `clock/query` 返回考勤组下的全部考勤点（`userInfo.groupPlaceList[]`）。
 程序按名称选出目标点（`.env` 的 `QMC_PLACE_NAME`，先精确后模糊匹配 `placeName`），
 拿它的 `lng`/`lat` 作圆心、`placeRange`（单位：米）作半径，在圆内取一个随机经纬度提交。
 
-
-| 项       | 值                                             |
-| ------- | --------------------------------------------- |
-| 圆心      | 目标考勤点的 `lng` / `lat`                          |
-| 半径      | 目标考勤点的 `placeRange`，单位米                       |
-| 偏移比例    | 圆环 `[0.15·R, 0.75·R]`，按**面积**均匀采样             |
-| 角度      | 方位角 0–360°（0 = 正北）                            |
+| 项 | 值 |
+| --- | --- |
+| 圆心 | 目标考勤点的 `lng` / `lat` |
+| 半径 | 目标考勤点的 `placeRange`，单位米 |
+| 偏移比例 | 圆环 `[0.15·R, ratio·R]`，按**面积**均匀采样，`ratio` 默认 0.75 |
+| 角度 | 方位角 0–360°（0 = 正北） |
 | 距离/落点计算 | WGS84 椭球测地线精确解（`github.com/tidwall/geodesic`） |
-| 关闭开关    | `QMC_LOCATION_JITTER=0`（直接用考勤点中心）             |
-| 指定考勤点   | `QMC_PLACE_NAME`，留空 = 考勤组下只有一个点时直接用它          |
+| 关闭开关 | `QMC_LOCATION_JITTER=0`（直接用考勤点中心） |
+| 指定考勤点 | `QMC_PLACE_NAME`，留空 = 考勤组下只有一个点时直接用它 |
 
+偏移比例由 `QMC_LOCATION_JITTER_RATIO` 调（默认 0.75，程序内部上下限 0.15 / 0.9）。
+半径是硬边界：实测 100m 放行、105m 被判「外勤打卡未被允许」，
+所以偏移上限默认留到 0.75，不贴边。
 
 取出的点先过两道校验再提交：本地半径校验（测地线距离 ≤ `placeRange`），
 服务端圈内核对（调 `getMatchNode` 用候选坐标反查地址，地址要仍指向目标考勤点）。
 任一不通过就重摇，最多 5 次；全失败退回考勤点中心。
 
-半径是硬边界：实测 100m 放行、105m 被判「外勤打卡未被允许」，
-所以偏移上限默认留到 0.75，不贴边。同一用户 5 秒内不能连续提交两次。
+提交本身也会重试（最多 3 次）：被判「外勤」就把坐标往圆心收一半再试，
+撞上服务端「N 秒内不能再次打卡」的限流就等 8 秒再试。
+
+### 定时任务
+
+四个后端共用一套子命令（`install` / `uninstall` / `status` / `print`），
+后端按平台自动选，`qmc --help` 里写明本机用的是哪个：
+
+| 平台 | 后端 | 装在哪 |
+| --- | --- | --- |
+| macOS | launchd | `~/Library/LaunchAgents/com.qmc.auto-sign.plist` |
+| Linux（有 systemd） | systemd 用户级 timer | `~/.config/systemd/user/qmc-auto-sign.{service,timer}` |
+| Linux（无 systemd） | crontab | crontab 里 `# >>> qmc-auto-sign >>>` 标记的那一段 |
+| Windows | 任务计划程序 | 任务名 `com.qmc.auto-sign` |
+| 其它 POSIX | crontab | 同上 |
+
+`install` 会先卸载旧任务再装新的，触发时刻沿用现有配置
+（读运行目录里的 plist / unit / crontab 块），不改 `.env`；
+只有显式给了 `--at` 才改时刻。改完触发时刻要重新加载：
+launchd 用 `launchctl bootout` + `bootstrap`，
+systemd 用 `systemctl --user daemon-reload` + `enable --now`，
+或者直接重跑一次 `qmc schedule install`。
+
+定时任务的运行目录是程序所在目录（符号链接会解析成真实路径），
+定时任务执行的就是那一份二进制。日志在 `~/.com.qmc.auto-sign/sign.log`。
+
+macOS 上装完可以立刻验证一次定时环境（会真的走一遍完整流程，
+注意当天是否已经签过到）：
+
+```bash
+# 立即触发定时任务
+launchctl kickstart -k gui/$(id -u)/com.qmc.auto-sign
+
+# 看任务状态与最近的日志
+launchctl print gui/$(id -u)/com.qmc.auto-sign
+tail -50 ~/.com.qmc.auto-sign/sign.log
+```
+
+### 通知
+
+填了 `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHAT_ID` 才会推通知，
+内容里带签到时间、地点、场次、离考勤点中心的距离与失败原因。
+`qmc notify-test` 会真发一条 Telegram（别拿它做冒烟测试）。
+
+## 配置
+
+凭据和可调参数都在 `~/.config/qmc/.env`
+（Windows 是 `C:\Users\<用户>\.config\qmc\.env`），模板见 `.env.example`：
+
+| 分组 | 配置项 |
+| --- | --- |
+| 账号与登录 | `QMC_PHONE`、`QMC_PASSWORD`、`QMC_ATTENDANCE_TOKEN`、`QMC_ORG_ID`、`QMC_ATTENDANCE_REFERER` |
+| 签到点与坐标 | `QMC_PLACE_NAME`、`QMC_LOCATION_JITTER`、`QMC_LOCATION_JITTER_RATIO` |
+| 通知 | `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`TIANAPI_KEY` |
+| 时间窗口 | `MORNING_WINDOW_START`、`MORNING_WINDOW_END`、`MORNING_DEADLINE`、`MORNING_SLOT_END_HOUR`、`EVENING_WINDOW_START`、`EVENING_WINDOW_END`、`RANDOM_START_ENABLED`、`WINDOW_LEAD_SECONDS`、`QMC_SCHEDULE_AT` |
+| 接口参数 | `QMC_APP_ID`、`QMC_CLIENT_ID` |
+
+`.env` 里允许出现的配置项是固定的一份清单，登记在 `internal/config` 里。
+`qmc configs` 把清单列全：清单里有、`.env` 里没写的，值留空，程序内置的默认值另列一栏。
+`qmc configs --set KEY=VALUE` 改值，只认清单里的名字，写错的键会被拒绝；
+值先按类型校验（开关、时间、数字）再落盘。密码与 token 默认打码，
+加 `--show-secrets` 才显示明文。
+
+程序内置的默认值只在 `internal/config/defaults.go` 定义一处，`.env` 里写空值等同于没写。
+
+凭据只写 `.env`（权限 600），代码、文档、定时任务配置里不出现真实值。
+
+`.env` 的位置是固定的：`~/.config/qmc/.env`
+（Windows 是 `C:\Users\<用户>\.config\qmc\.env`）。
+不管在哪个目录敲 `qmc`，读的都是同一份，不会在别处生成副本。
+要用别的位置，显式指定：
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `QMC_PROJECT_DIR` | 运行目录（`.env` 默认在它下面） |
+| `QMC_ENV_FILE` | 直接指定 `.env` 的完整路径 |
+
+## 接到大模型
+
+`qmc mcp-serve` 把签到能力暴露成 MCP 服务（stdio），
+Claude Desktop、Cursor 这类客户端可以直接调用：
+
+```json
+{
+  "mcpServers": {
+    "qmc": {
+      "command": "qmc",
+      "args": ["mcp-serve"]
+    }
+  }
+}
+```
+
+工具：`qmc_login`、`qmc_status`、`qmc_checkin`、`qmc_locations`、
+`qmc_configs_get`、`qmc_configs_set`。
+服务读的是同一份 `.env`，token 过期时程序自己续期。
+`qmc_checkin` 会真的提交考勤记录，除非把 `dry_run` 设成 true。
+
+细节见 [`docs/使用说明.md`](docs/使用说明.md) 第 4.10 节。
 
 ## 构建
 
@@ -335,13 +534,21 @@ make fuzz                  # 差分 fuzz：随机输入与旧实现（godotenv /
 `dist/SHA256SUMS`。版本号默认取 `git describe`，需要固定版本时用
 `make build VERSION=1.0.0` 覆盖。
 
+命令行敲 `qmc` 要能直接调到 Go 版二进制：
+
+```bash
+make link                # 编译 + 装到运行目录 + 链到 ~/.local/bin
+which -a qmc             # 只应有一条，指向运行目录
+qmc version              # 打印编译进去的 commit，用来确认在跑哪个程序
+```
+
 ## CI（GitHub Actions）
 
 `.github/workflows/build.yml` 在推 `main`、提 PR、打 `v*` 标签时跑：
 
 | 阶段 | 做什么 |
 | --- | --- |
-| `check` | `gofmt` 检查、`go vet`、`go test`、竞态检测 |
+| `check` | `gofmt` 检查、`go vet`、`go test`、换时区再跑一遍测试、竞态检测 |
 | `build` | 交叉编译六个平台，逐个查体积，linux/amd64 额外跑一次 `qmc version` 冒烟 |
 | `package` | 汇总六个产物，生成 `SHA256SUMS`，打成 `qmc-binaries` artifact |
 | `release` | 只在打 `v*` 标签时跑，把六个二进制和 `SHA256SUMS` 挂到 GitHub Release，发完自动触发 `homebrew.yml` 更新 Formula |
@@ -357,7 +564,7 @@ make fuzz                  # 差分 fuzz：随机输入与旧实现（godotenv /
 make build-all && make size-check-dist
 
 # 打标签发 Release
-git tag v1.2.0 && git push origin v1.2.0
+git tag v1.2.3 && git push origin v1.2.3
 ```
 
 Release 页面下载对应平台的 `.tar.gz` 包即可，不用自己编译。
@@ -365,14 +572,12 @@ Homebrew 的 Formula 由 `homebrew.yml` 在 Release 发布后自动更新，不�
 
 ## 依赖
 
-
-| 模块                            | 版本      | 用途                           |
-| ----------------------------- | ------- | ---------------------------- |
-| `github.com/emmansun/gmsm`    | v0.45.6 | 国密 SM3 / SM4                 |
-| `github.com/tidwall/geodesic` | v1.52.4 | 大地线测地计算（考勤点半径换算）             |
-| `howett.net/plist`            | v1.0.1  | 生成 launchd 配置                |
-| `github.com/joho/godotenv`    | v1.5.1  | 仅测试用：当 `.env` 解析器的差分基准，不进二进制 |
-
+| 模块 | 版本 | 用途 |
+| --- | --- | --- |
+| `github.com/emmansun/gmsm` | v0.45.6 | 国密 SM3 / SM4 |
+| `github.com/tidwall/geodesic` | v1.52.4 | 大地线测地计算（考勤点半径换算） |
+| `howett.net/plist` | v1.0.1 | 生成 launchd 配置 |
+| `github.com/joho/godotenv` | v1.5.1 | 仅测试用：当 `.env` 解析器的差分基准，不进二进制 |
 
 生产路径只依赖前三个模块。`.env` 解析和文本扫描是自带的实现，
 二进制里不带正则引擎（`regexp/syntax` 约 250 KB）。
@@ -391,21 +596,19 @@ go list -m -u all        # 方括号里是各模块可用的新版本
 
 `qmc` 是 6.5 MiB 左右的单文件二进制（darwin/arm64）。体积构成：
 
-
-| 组成                                                  | 大小        | 说明                                        |
-| --------------------------------------------------- | --------- | ----------------------------------------- |
-| Go 运行时                                              | \~2.6 MiB | 其中大部分是栈回溯表（`runtime.pclntab`），随链接进来的函数数增长 |
-| 类型 / 函数 / 字符串元数据                                    | \~1.2 MiB | 链接进来的每个类型都要带元数据，跑不掉                       |
-| `crypto/tls` + `crypto/x509` + `net/http` + `http2` | \~0.9 MiB | 要走 HTTPS，这部分省不掉                           |
-| `encoding/json`                                     | \~75 KiB  | 考勤接口的报文格式                                 |
-| `x/text`、`x/net`                                    | \~0.2 MiB | `net/http` 自带的 IDNA / Unicode 规范化         |
-| 本项目代码                                               | \~129 KiB | 业务逻辑占 1.9%                                |
-
+| 组成 | 大小 | 说明 |
+| --- | --- | --- |
+| Go 运行时 | \~2.6 MiB | 其中大部分是栈回溯表（`runtime.pclntab`），随链接进来的函数数增长 |
+| 类型 / 函数 / 字符串元数据 | \~1.2 MiB | 链接进来的每个类型都要带元数据，跑不掉 |
+| `crypto/tls` + `crypto/x509` + `net/http` + `http2` | \~0.9 MiB | 要走 HTTPS，这部分省不掉 |
+| `encoding/json` | \~75 KiB | 考勤接口的报文格式 |
+| `x/text`、`x/net` | \~0.2 MiB | `net/http` 自带的 IDNA / Unicode 规范化 |
+| 本项目代码 | \~129 KiB | 业务逻辑占 1.9% |
 
 `make size-check` 在超过体积上限时失败，避免二进制以后再膨胀。上限分架构：
-arm64 是 `MAX_SIZE`（默认 7.0 MB），amd64 多带一套汇编实现，用
-`MAX_SIZE_AMD64`（默认 7.9 MB）。`-s -w` 已经砍掉 3.1 MB 的 DWARF
-调试信息与符号表（不砍是 9.6 MiB）。
+arm64 是 `MAX_SIZE`（默认 `7000000` 字节，约 6.7 MiB），amd64 多带一套汇编实现，
+用 `MAX_SIZE_AMD64`（默认 `7900000` 字节，约 7.5 MiB）。
+`-s -w` 已经砍掉 3.1 MB 的 DWARF 调试信息与符号表（不砍是 9.6 MiB）。
 
 Go 1.25 之后 `encoding/json` 的默认实现换成了 `json/v2`，光这一项多 400 多 KB。
 Makefile 用 `GOEXPERIMENT=nojsonv2` 关掉它（换回行为一致的 v1 实现），
@@ -430,160 +633,33 @@ internal/
   notify/           Telegram 通知
   clock/            「时:分」时刻解析与比较
   geo/              测地线距离、圆内随机取点与校验
+  mcp/              MCP 服务：JSON-RPC 协议层与暴露给大模型的签到工具
   textscan/         轻量文本扫描（查参数、抠属性），不依赖正则
   log/              日志输出（标准输出 + ~/.com.qmc.auto-sign/sign.log）
+  taskid/           工具的统一标识：任务名、短名、日志目录名
+  netguard/         单元测试用的网络挡板（测试期间禁止访问外网）
 ```
 
-
-| 包                   | 职责                                                                                 |
-| ------------------- | ---------------------------------------------------------------------------------- |
-| `cmd/qmc`           | CLI 入口：参数解析与子命令分发                                                                  |
-| `internal/cli`      | `doctor` / `status` / `notify-test` / `login` / `checkin` / `list` / `configs` |
-| `internal/flow`     | 场次判定、提交与重试、`qmc auto` 主流程编排                                                        |
-| `internal/api`      | 协议常量、AES / RSA / 签名、HTTP 客户端、资料与签到记录模型                                             |
-| `internal/auth`     | 账号密码登录、seal 登录链、国密封装                                                               |
-| `internal/config`   | `.env` 读写（自动保持 600 权限）与配置项清单                                                       |
-| `internal/schedule` | 定时任务：配置生成（plist / unit / crontab / XML）与各平台装卸                                      |
-| `internal/workday`  | 节假日判断、随机时刻规划                                                                       |
-| `internal/notify`   | Telegram 通知                                                                        |
-| `internal/clock`    | 「时:分」时刻解析与比较                                                                       |
-| `internal/geo`      | 测地线距离、圆内随机取点与合法性校验                                                                 |
-| `internal/textscan` | 查 URL 参数、抠 HTML 属性值的轻量扫描                                                           |
-| `internal/log`      | 日志输出（标准输出 + `~/.com.qmc.auto-sign/sign.log`）                                       |
-| `internal/taskid`   | 工具的统一标识：任务名、短名与日志目录名                                                               |
-| `*_test.go`         | 单元测试，按包分文件                                                                         |
-| `Makefile`          | 构建脚本：交叉编译、部署、检查                                                                    |
-
-
-## 常用命令
-
-```bash
-# 看用法
-qmc --help
-qmc auto --help         # 看某个子命令支持哪些参数
-
-# 登录并刷新考勤 token
-qmc login --user <your-phone>              # 提示输入密码（不回显），密码不进 shell 历史
-qmc login --user <your-phone> --pass-stdin   # 密码从标准输入读，不进 shell 历史
-
-# 完整流程，定时任务调用的就是它
-qmc auto
-qmc auto --dry-run      # 走完整流程，但不提交
-qmc auto --no-delay     # 跳过随机等待，立刻执行
-
-# 查凭据 / 查今天的签到记录 / 列出可签到的考勤点
-qmc doctor
-qmc status
-qmc list
-qmc list --use <地点>   # 选一个考勤点设为默认（写进 .env 的 QMC_PLACE_NAME）
-
-# 看 / 改 .env 里的配置项
-qmc configs
-qmc configs --set QMC_PLACE_NAME <地点>
-
-# 在指定考勤点签到（--dry-run 只演练不提交）
-qmc checkin --at <地点>
-
-# 以 MCP 服务的方式跑起来，供大模型调用（stdio）
-qmc mcp-serve
-
-# 定时任务：安装 / 查看 / 卸载 / 打印配置
-qmc schedule install
-qmc schedule install --at 08:15,19:20   # 改触发时刻（上班,下班），会写进 .env
-qmc schedule status
-qmc schedule uninstall
-qmc schedule print
-
-# 版本
-qmc version
-
-# 立即触发定时任务，验证定时环境（macOS）
-launchctl kickstart -k gui/$(id -u)/com.qmc.auto-sign
-
-# 查看任务状态 / 日志（macOS）
-launchctl print gui/$(id -u)/com.qmc.auto-sign
-tail -50 ~/.com.qmc.auto-sign/sign.log
-```
-
-`qmc schedule` 的后端按平台自动选，`qmc --help` 里写明本机用的是哪个：
-
-
-| 平台               | 后端                | 装在哪                                                    |
-| ---------------- | ----------------- | ------------------------------------------------------ |
-| macOS            | launchd           | `~/Library/LaunchAgents/com.qmc.auto-sign.plist`       |
-| Linux（有 systemd） | systemd 用户级 timer | `~/.config/systemd/user/qmc-auto-sign.{service,timer}` |
-| Linux（无 systemd） | crontab           | crontab 里 `# >>> qmc-auto-sign >>>` 标记的那一段             |
-| Windows          | 任务计划程序            | 任务名 `com.qmc.auto-sign`                                |
-| 其它 POSIX         | crontab           | 同上                                                     |
-
-
-四个后端共用一套子命令，`install` / `uninstall` / `status` / `print` 行为一致。
-
-完整命令清单见 [`docs/使用说明.md`](docs/使用说明.md) 第 7 节；
-每个子命令支持哪些参数用 `qmc <子命令> --help` 查看。
-`qmc --help` 与 `qmc <子命令> --help` 返回 0，
-拼错子命令或参数返回 2，并在 stderr 上说明原因。
-
-> 没登录过时，命令直接提示「未登录」：`.env` 里没有考勤 token、也没有账号密码时，
-> 打印「未登录」并给出 `qmc login --user <你的手机号>`，不会甩一堆接口错误。
-
-## 配置
-
-凭据和可调参数都在 `~/.config/qmc/.env`
-（Windows 是 `C:\Users\<用户>\.config\qmc\.env`），模板见 `.env.example`：
-
-
-| 分组  | 配置项                                                                                                                                                     |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 通知  | `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`                                                                                                                 |
-| 节假日 | `TIANAPI_KEY`                                                                                                                                           |
-| 时间  | `MORNING_WINDOW_START`、`MORNING_WINDOW_END`、`MORNING_DEADLINE`、`EVENING_WINDOW_START`、`EVENING_WINDOW_END`、`RANDOM_START_ENABLED`、`WINDOW_LEAD_SECONDS` |
-| 位置  | `QMC_LOCATION_JITTER`、`QMC_LOCATION_JITTER_RATIO`、`QMC_PLACE_NAME`                                                                                      |
-| 凭据  | `QMC_ATTENDANCE_TOKEN`、`QMC_PHONE`、`QMC_PASSWORD`                                                                                                       |
-
-
-`.env` 里允许出现的配置项是固定的一份清单，登记在 `internal/config` 里。
-`qmc configs` 把清单列全：清单里有、`.env` 里没写的，值留空，程序内置的默认值另列一栏。
-`qmc configs --set KEY=VALUE` 改值，只认清单里的名字，写错的键会被拒绝；
-值先按类型校验（开关、时间、数字）再落盘。密码与 token 默认打码，
-加 `--show-secrets` 才显示明文。
-
-程序内置的默认值只在 `internal/config/defaults.go` 定义一处，`.env` 里写空值等同于没写。
-
-凭据只写 `.env`（权限 600），代码、文档、定时任务配置里不出现真实值。
-
-`.env` 的位置是固定的：`~/.config/qmc/.env`
-（Windows 是 `C:\Users\<用户>\.config\qmc\.env`）。
-不管在哪个目录敲 `qmc`，读的都是同一份，不会在别处生成副本。
-要用别的位置，显式指定：
-
-
-| 环境变量              | 作用                        |
-| ----------------- | ------------------------- |
-| `QMC_PROJECT_DIR` | 运行目录（`.env` 默认在它下面）     |
-| `QMC_ENV_FILE`    | 直接指定 `.env` 的完整路径         |
-
-
-## 接到大模型
-
-`qmc mcp-serve` 把签到能力暴露成 MCP 服务（stdio），Claude Desktop、Cursor 这类客户端可以直接调用。
-
-```json
-{
-  "mcpServers": {
-    "qmc": {
-      "command": "qmc",
-      "args": ["mcp-serve"]
-    }
-  }
-}
-```
-
-工具：`qmc_login`、`qmc_status`、`qmc_checkin`、`qmc_locations`、`qmc_configs_get`、`qmc_configs_set`。
-服务读的是同一份 `.env`，token 过期时程序自己续期。
-`qmc_checkin` 会真的提交考勤记录，除非把 `dry_run` 设成 true。
-
-细节见 [`docs/使用说明.md`](docs/使用说明.md) 第 4.10 节。
+| 包 | 职责 |
+| --- | --- |
+| `cmd/qmc` | CLI 入口：参数解析与子命令分发 |
+| `internal/cli` | `doctor` / `status` / `notify-test` / `login` / `checkin` / `list` / `configs` |
+| `internal/flow` | 场次判定、提交与重试、`qmc auto` 主流程编排 |
+| `internal/api` | 协议常量、AES / RSA / 签名、HTTP 客户端、资料与签到记录模型 |
+| `internal/auth` | 账号密码登录、seal 登录链、国密封装 |
+| `internal/config` | `.env` 读写（自动保持 600 权限）与配置项清单 |
+| `internal/schedule` | 定时任务：配置生成（plist / unit / crontab / XML）与各平台装卸 |
+| `internal/workday` | 节假日判断、随机时刻规划 |
+| `internal/notify` | Telegram 通知 |
+| `internal/clock` | 「时:分」时刻解析与比较 |
+| `internal/geo` | 测地线距离、圆内随机取点与合法性校验 |
+| `internal/mcp` | MCP 服务与暴露给大模型的签到工具 |
+| `internal/textscan` | 查 URL 参数、抠 HTML 属性值的轻量扫描 |
+| `internal/log` | 日志输出（标准输出 + `~/.com.qmc.auto-sign/sign.log`） |
+| `internal/taskid` | 工具的统一标识：任务名、短名与日志目录名 |
+| `internal/netguard` | 单元测试用的网络挡板 |
+| `*_test.go` | 单元测试，按包分文件 |
+| `Makefile` | 构建脚本：交叉编译、部署、检查 |
 
 ## 部署到定时任务
 
@@ -603,26 +679,12 @@ cd /path/to/qmc
 ./qmc schedule install                                    # 2. 重装定时任务（指向新二进制）
 ```
 
-`schedule install` 先卸载旧任务再加载新的，触发时刻沿用现有配置
-（读运行目录里的 plist / unit / crontab 块），不改 `.env`。
+## 文档
 
-> 定时任务按平台换后端：`qmc schedule install` 在 macOS 上写 launchd plist，
-> 在 Linux 上写 systemd 用户级 timer（没有 systemd 就写 crontab），
-> 在 Windows 上注册「任务计划程序」的任务，其它 POSIX 写 crontab。
-> 子命令与输出格式一致，`qmc --help` 里写明本机后端。
-
-> Linux 上用 systemd timer 时，`systemctl --user` 需要一个用户会话总线。
-> 服务器或容器里没登录过，先 `loginctl enable-linger <用户名>`。
-
-## 把 `qmc` 放进 PATH
-
-命令行敲 `qmc` 要能直接调到 Go 版二进制：
-
-```bash
-make link                # 编译 + 装到运行目录 + 链到 ~/.local/bin
-which -a qmc             # 只应有一条，指向运行目录
-qmc version              # 打印编译进去的 commit，用来确认在跑哪个程序
-```
+- [`docs/使用说明.md`](docs/使用说明.md) —— 使用手册：安装、配置、日常使用、排障，
+  第 7 节是子命令速查表。
+- [`docs/量子密信接口文档.md`](docs/量子密信接口文档.md) —— 接口与协议记录：
+  域名、鉴权体系、登录链、考勤接口字段与加密方式，附实测结论。
 
 ## 开发约定
 
