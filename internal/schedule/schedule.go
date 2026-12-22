@@ -23,11 +23,12 @@ import (
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/taskid"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
 // Usage 是 qmc schedule 的用法说明。
-const Usage = "用法：qmc schedule install|status|uninstall|print"
+const Usage = "用法：qmc schedule install|status|uninstall|print [--at 上班时刻,下班时刻]"
 
 // taskLabel 是定时任务的统一标识：launchd 的 plist 名、systemd 的 unit 前缀、
 // 任务计划程序的任务名都用它。名字都从 internal/taskid 来，别处再抄一份。
@@ -55,13 +56,32 @@ type backend interface {
 	Print() int
 }
 
+// Options 是 qmc schedule 的参数。
+type Options struct {
+	// At 是用户在命令行上给的触发时刻（逗号分隔的「时:分」）；没给就是空串。
+	At string
+}
+
 // Command 处理 qmc schedule 的各个子命令。
-func Command(cfg *config.Config, action string) int {
+func Command(cfg *config.Config, action string, options Options) int {
 	switch action {
 	case "install", "uninstall", "status", "print":
 	default:
 		fmt.Println(Usage)
 		return 2
+	}
+	// install 之外的子命令不给 --at：改时刻要重新装卸才有意义。
+	if action != "install" && strings.TrimSpace(options.At) != "" {
+		fmt.Println("--at 只用于 qmc schedule install")
+		fmt.Println(Usage)
+		return 2
+	}
+	// 时刻写进 .env 得赶在 newBackend 之前：后端装任务时会读它。
+	if action == "install" && strings.TrimSpace(options.At) != "" {
+		if err := saveScheduleAt(cfg, options.At); err != nil {
+			fmt.Printf("%v\n", err)
+			return 2
+		}
 	}
 	be := newBackend(cfg)
 	switch action {
@@ -95,9 +115,14 @@ func BackendName() string {
 	}
 }
 
-// triggerTimes 决定触发时刻：沿用已经装好的配置，
-// 没装过就按上班窗口起点往前推 3 分钟。
+// triggerTimes 决定触发时刻，优先级从高到低：
+// .env 里的 QMC_SCHEDULE_AT → 已经装好的配置 → 按窗口推算的默认值。
 func triggerTimes(cfg *config.Config, existing []clock.Clock) []clock.Clock {
+	if len(cfg.ScheduleAt) > 0 {
+		if parsed := parseScheduleAt(cfg.ScheduleAt); len(parsed) == 2 {
+			return parsed
+		}
+	}
 	if len(existing) > 0 {
 		return existing
 	}
@@ -107,6 +132,101 @@ func triggerTimes(cfg *config.Config, existing []clock.Clock) []clock.Clock {
 	return []clock.Clock{
 		{Hour: morning.Hour, Minute: morning.Minute},
 		{Hour: evening.Hour, Minute: evening.Minute},
+	}
+}
+
+// ParseScheduleAt 解析「上班,下班」两个时刻：逗号分隔，只给一个时另一个用空位。
+// 返回的切片固定两项，第二项的 Has 值为 false 表示用户没给。
+// 格式不对时返回错误，错误信息用中文说清正确写法。
+func ParseScheduleAt(raw string) ([2]ScheduledTime, error) {
+	var result [2]ScheduledTime
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return result, fmt.Errorf("触发时刻不能为空，应写成 --at 08:15,19:20")
+	}
+	if strings.Count(text, ",") >= 2 {
+		return result, fmt.Errorf("触发时刻只能写两个（上班、下班），应写成 --at 08:15,19:20")
+	}
+	for index, item := range strings.Split(text, ",") {
+		// 允许留空：只改一个时刻时，另一个写成空位（例如 ",19:20"）。
+		if strings.TrimSpace(item) == "" {
+			continue
+		}
+		parsed, err := ParseTrigger(item)
+		if err != nil {
+			return result, err
+		}
+		result[index] = ScheduledTime{Clock: parsed, Given: true}
+	}
+	if !result[0].Given && !result[1].Given {
+		return result, fmt.Errorf("触发时刻不能为空，应写成 --at 08:15,19:20")
+	}
+	if !result[0].Given || !result[1].Given {
+		return result, nil
+	}
+	return result, nil
+}
+
+// ScheduledTime 是一个触发时刻，Given 表示用户这次有没有点名改它。
+type ScheduledTime struct {
+	clock.Clock
+	Given bool
+}
+
+// ParseTrigger 解析单个「时:分」，小时 0-23、分钟 0-59，其余都算错。
+func ParseTrigger(raw string) (clock.Clock, error) {
+	text := strings.TrimSpace(raw)
+	parts := strings.Split(text, ":")
+	if len(parts) != 2 {
+		return clock.Clock{}, fmt.Errorf("触发时刻 %q 格式不对，应写成 HH:MM（例如 08:15）", raw)
+	}
+	hour, errHour := strconv.Atoi(parts[0])
+	minute, errMinute := strconv.Atoi(parts[1])
+	if errHour != nil || errMinute != nil {
+		return clock.Clock{}, fmt.Errorf("触发时刻 %q 格式不对，应写成 HH:MM（例如 08:15）", raw)
+	}
+	if hour < 0 || hour > 23 || minute < 0 || minute > 59 {
+		return clock.Clock{}, fmt.Errorf("触发时刻 %q 超出范围，小时要在 0-23、分钟要在 0-59", raw)
+	}
+	return clock.Clock{Hour: hour, Minute: minute}, nil
+}
+
+// parseScheduleAt 把 .env 里的 QMC_SCHEDULE_AT 读成两个时刻；不合法返回 nil。
+func parseScheduleAt(raw string) []clock.Clock {
+	parsed, err := ParseScheduleAt(raw)
+	if err != nil || !parsed[0].Given || !parsed[1].Given {
+		return nil
+	}
+	return []clock.Clock{parsed[0].Clock, parsed[1].Clock}
+}
+
+// saveScheduleAt 校验并保存触发时刻：只给一个时另一个沿用当前值。
+func saveScheduleAt(cfg *config.Config, raw string) error {
+	parsed, err := ParseScheduleAt(raw)
+	if err != nil {
+		return err
+	}
+	current := currentScheduleAt(cfg)
+	if !parsed[0].Given {
+		parsed[0] = current[0]
+	}
+	if !parsed[1].Given {
+		parsed[1] = current[1]
+	}
+	value := fmt.Sprintf("%s,%s", parsed[0].String(), parsed[1].String())
+	if err := config.SaveValue(cfg, "QMC_SCHEDULE_AT", value); err != nil {
+		return err
+	}
+	cfg.ScheduleAt = value
+	return nil
+}
+
+// currentScheduleAt 返回现在生效的两个触发时刻：优先 .env，其次按窗口推算。
+func currentScheduleAt(cfg *config.Config) [2]ScheduledTime {
+	times := triggerTimes(cfg, nil)
+	return [2]ScheduledTime{
+		{Clock: times[0], Given: true},
+		{Clock: times[1], Given: true},
 	}
 }
 

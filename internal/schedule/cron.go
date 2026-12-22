@@ -227,9 +227,7 @@ func (b *cronBackend) Status() int {
 	_, _, found := cronBlockBounds(current)
 	fmt.Printf("运行目录: %s\n", b.cfg.ProjectDir)
 	fmt.Printf("定时任务配置: crontab（%s）\n", installedText(found))
-	if found {
-		printTriggers(parseCronTriggers(current))
-	}
+	printTriggers(triggerTimes(b.cfg, parseCronTriggers(current)))
 	return 0
 }
 

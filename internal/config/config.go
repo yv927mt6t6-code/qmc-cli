@@ -25,6 +25,7 @@ type Config struct {
 	MorningSlotEndHour int
 	EveningStart       string
 	EveningEnd         string
+	ScheduleAt         string
 	RandomStart        bool
 	WindowLead         int
 	LocationJitter     bool
@@ -115,6 +116,7 @@ func LoadFrom(envFile string) (*Config, error) {
 		MorningSlotEndHour: envInt(values, "MORNING_SLOT_END_HOUR", DefaultMorningSlotEndHour),
 		EveningStart:       envDefault(values, "EVENING_WINDOW_START", DefaultEveningStart),
 		EveningEnd:         envDefault(values, "EVENING_WINDOW_END", DefaultEveningEnd),
+		ScheduleAt:         envDefault(values, "QMC_SCHEDULE_AT", ""),
 		RandomStart:        randomStart,
 		WindowLead:         envInt(values, "WINDOW_LEAD_SECONDS", DefaultWindowLead),
 		LocationJitter:     locationJitter,
@@ -134,6 +136,12 @@ func LoadFrom(envFile string) (*Config, error) {
 func (c *Config) Get(key string) string { return c.values[key] }
 
 func (c *Config) Set(key, value string) {
+	if c.values == nil {
+		c.values = map[string]string{}
+	}
+	if c.fileValues == nil {
+		c.fileValues = map[string]string{}
+	}
 	c.values[key] = value
 	c.fileValues[key] = value
 }

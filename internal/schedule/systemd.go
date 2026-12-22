@@ -204,9 +204,7 @@ func (b *systemdBackend) Status() int {
 	} else {
 		fmt.Println("加载状态: 未加载")
 	}
-	if installed {
-		printTriggers(readSystemdTriggers(timer))
-	}
+	printTriggers(triggerTimes(b.cfg, readSystemdTriggers(timer)))
 	return 0
 }
 

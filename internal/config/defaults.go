@@ -14,6 +14,10 @@ const (
 	DefaultEveningEnd      = "20:30"
 )
 
+// DefaultScheduleAt 是定时任务的默认触发时刻：上班、下班各一个。
+// 上班按窗口起点往前推 3 分钟，给程序留出等待窗口的余量。
+const DefaultScheduleAt = "08:15,19:20"
+
 // 数字与开关类的默认值。
 const (
 	DefaultMorningSlotEndHour = 12
