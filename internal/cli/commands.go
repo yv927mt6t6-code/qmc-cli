@@ -187,7 +187,7 @@ func printCheckinFailure(err error) {
 	case errors.Is(err, flow.ErrNoLocations):
 		fmt.Println("接口没有返回考勤点列表，无法签到")
 	case errors.Is(err, flow.ErrNoPlace):
-		fmt.Println("找不到考勤点：用 --at 指定，或在 .env 里设置 QMC_PLACE_NAME；`qmc locations` 能看列表")
+		fmt.Println("找不到考勤点：用 --at 指定，或在 .env 里设置 QMC_PLACE_NAME；`qmc list` 能看列表")
 	case errors.Is(err, flow.ErrNoSlot):
 		fmt.Printf("现在不该签到：%v\n", err)
 	default:

@@ -11,7 +11,7 @@ import (
 // main 用它判断子命令是否存在，测试用它跟文档核对。
 var knownCommands = []string{
 	"auto", "checkin",
-	"doctor", "check", "locations",
+	"doctor", "status", "list",
 	"configs",
 	"login",
 	"notify-test", "schedule", "version",
@@ -20,8 +20,10 @@ var knownCommands = []string{
 
 // renamedCommands 记着改过名的老命令：用户敲老名字时直接告诉他新名字。
 var renamedCommands = map[string]string{
-	"query":  "check",
-	"points": "locations",
+	"query":     "status",
+	"points":    "list",
+	"check":     "status",
+	"locations": "list",
 }
 
 // removedCommands 记着已经删掉的命令：用户敲老名字时告诉他该用哪个替代。
@@ -48,7 +50,7 @@ func isKnownCommand(name string) bool {
 
 // flagSet 收集各子命令可能用到的 flag 指针。
 // 只给当前子命令注册它真正用得到的 flag，
-// 这样 `qmc locations --help` 里不会再冒出 `--at` 这种无关参数。
+// 这样 `qmc list --help` 里不会再冒出 `--at` 这种无关参数。
 type flagSet struct {
 	dryRun      *bool
 	noDelay     *bool
@@ -81,7 +83,7 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
-	case "doctor", "check", "notify-test":
+	case "doctor", "status", "notify-test":
 		set.dryRun = flags.Bool("dry-run", false, "只演练，不真的提交")
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
@@ -99,7 +101,7 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.dryRun = flags.Bool("dry-run", false, "只演练，不真的提交")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
-	case "locations":
+	case "list":
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.use = flags.String("use", "", "把某个考勤点设为默认（写进 .env 的 QMC_PLACE_NAME）")

@@ -52,7 +52,7 @@
 
 | 包 | 职责 |
 |---|---|
-| `internal/cli` | 子命令实现（doctor / check / notify-test / login / checkin / locations / configs） |
+| `internal/cli` | 子命令实现（doctor / status / notify-test / login / checkin / list / configs） |
 | `internal/mcp` | MCP 服务：JSON-RPC 协议层与暴露给大模型的签到工具 |
 | `internal/flow` | 签到主流程：场次判定、提交重试、`auto` 编排 |
 | `internal/api` | 协议常量、加密签名、HTTP 客户端、数据模型与解析 |
@@ -150,6 +150,6 @@
 - 跑签到流程用 `RANDOM_START_ENABLED=0` 或 `--no-delay` 跳过随机等待，避免测试时干等；调试用 `--dry-run`。
 - **手动运行会真实签到**，注意当天是否已签到：
   `qmc auto` / `qmc checkin` 不带 `--dry-run` 会真的提交考勤记录。
-  要验证命令能不能跑，只跑只读命令（`qmc doctor` / `qmc check` / `qmc locations`）
+  要验证命令能不能跑，只跑只读命令（`qmc doctor` / `qmc status` / `qmc list`）
   或加 `--dry-run`（`qmc auto` / `qmc checkin`）；
   `qmc notify-test` 会真发 Telegram，`qmc login` 连续失败可能锁定账号，这两个别用来做冒烟测试。
