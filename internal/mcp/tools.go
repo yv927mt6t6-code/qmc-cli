@@ -64,29 +64,23 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 		{
-			Name:        "qmc_locations",
+			Name:        "qmc_list",
 			Description: "列出可签到的考勤点，含名称、中心经纬度与允许半径。只读。",
 			Properties:  map[string]any{},
 		},
 		{
-			Name:        "qmc_configs_get",
-			Description: "查看 .env 里的配置项与当前值。密码、token 这类敏感项会打码。",
-			Properties:  map[string]any{},
-		},
-		{
-			Name:        "qmc_configs_set",
-			Description: "修改 .env 里的一个配置项。只认清单里的名字，值会先按类型校验。",
+			Name:        "qmc_configs",
+			Description: "不带参数时查看 .env 里的配置项与当前值（密码、token 这类敏感项会打码）；同时给出 key 与 value 时改为修改 .env 里的一个配置项，只认清单里的名字，值会先按类型校验。",
 			Properties: map[string]any{
 				"key": map[string]any{
 					"type":        "string",
-					"description": "配置项名字，例如 QMC_PLACE_NAME",
+					"description": "配置项名字，例如 QMC_PLACE_NAME。省略时只看配置项，不修改",
 				},
 				"value": map[string]any{
 					"type":        "string",
-					"description": "要写入的值",
+					"description": "要写入的值。与 key 一起给出才会修改配置项",
 				},
 			},
-			Required: []string{"key", "value"},
 		},
 	}
 	result := make([]map[string]any, 0, len(definitions))
@@ -107,6 +101,14 @@ func toolDefinitions() []map[string]any {
 	return result
 }
 
+// retiredTools 记着已经改过名的旧工具名：
+// 老客户端还按旧名调用时，告诉他该换哪个名字。
+var retiredTools = map[string]string{
+	"qmc_locations":   "qmc_list",
+	"qmc_configs_get": "qmc_configs",
+	"qmc_configs_set": "qmc_configs",
+}
+
 // callTool 执行一个工具，返回给模型的文本，以及是不是错误。
 func (s *Server) callTool(name string, arguments map[string]any) (string, bool) {
 	switch name {
@@ -116,13 +118,14 @@ func (s *Server) callTool(name string, arguments map[string]any) (string, bool) 
 		return s.toolStatus()
 	case "qmc_checkin":
 		return s.toolCheckin(arguments)
-	case "qmc_locations":
-		return s.toolLocations()
-	case "qmc_configs_get":
-		return s.toolConfigsGet()
-	case "qmc_configs_set":
-		return s.toolConfigsSet(arguments)
+	case "qmc_list":
+		return s.toolList()
+	case "qmc_configs":
+		return s.toolConfigs(arguments)
 	default:
+		if fresh, ok := retiredTools[name]; ok {
+			return fmt.Sprintf("没有这个工具：%s，已改名为 %s，请改用 %s。", name, fresh, fresh), true
+		}
 		return fmt.Sprintf("没有这个工具：%s", name), true
 	}
 }
@@ -247,8 +250,8 @@ func (s *Server) toolCheckin(arguments map[string]any) (string, bool) {
 	return strings.Join(lines, "\n"), false
 }
 
-// toolLocations 列出考勤点。
-func (s *Server) toolLocations() (string, bool) {
+// toolList 列出考勤点。
+func (s *Server) toolList() (string, bool) {
 	_, state, err := s.todayState()
 	if err != nil {
 		return err.Error(), true
@@ -268,8 +271,8 @@ func (s *Server) toolLocations() (string, bool) {
 	return strings.Join(lines, "\n"), false
 }
 
-// toolConfigsGet 列出配置项与当前值，敏感项打码。
-func (s *Server) toolConfigsGet() (string, bool) {
+// toolConfigsList 列出配置项与当前值，敏感项打码。
+func (s *Server) toolConfigsList() (string, bool) {
 	lines := []string{fmt.Sprintf("配置文件：%s", s.cfg.EnvFile)}
 	group := ""
 	for _, spec := range config.AllowedKeys {
@@ -287,13 +290,24 @@ func (s *Server) toolConfigsGet() (string, bool) {
 	return strings.Join(lines, "\n"), false
 }
 
-// toolConfigsSet 改一个配置项。
-func (s *Server) toolConfigsSet(arguments map[string]any) (string, bool) {
-	key := strings.TrimSpace(argString(arguments, "key"))
-	value := argString(arguments, "value")
+// toolConfigs 处理配置项：不给 key 与 value 时列出配置项，
+// 给了 key 与 value 时改一项。两样只给一样会报错。
+func (s *Server) toolConfigs(arguments map[string]any) (string, bool) {
+	key, hasKey := stringArg(arguments, "key")
+	value, hasValue := stringArg(arguments, "value")
+	if !hasKey && !hasValue {
+		return s.toolConfigsList()
+	}
+	if hasKey != hasValue {
+		return "key 与 value 要么都给，要么都不给：都不给是列出配置项，都给是修改一项。", true
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "key 不能为空。要改哪一项就写它的名字，例如 QMC_PLACE_NAME。", true
+	}
 	spec, ok := config.FindKey(key)
 	if !ok {
-		return fmt.Sprintf("未知的配置项：%s。可用的配置项见 qmc_configs_get。", key), true
+		return fmt.Sprintf("未知的配置项：%s。可用的配置项见 qmc_configs（不带参数时列出）。", key), true
 	}
 	if err := spec.ValidateValue(value); err != nil {
 		return fmt.Sprintf("%s 的值不合法：%v", spec.Key, err), true
@@ -306,11 +320,18 @@ func (s *Server) toolConfigsSet(arguments map[string]any) (string, bool) {
 
 // argString 取一个字符串参数。
 func argString(arguments map[string]any, key string) string {
-	if arguments == nil {
-		return ""
-	}
-	value, _ := arguments[key].(string)
+	value, _ := stringArg(arguments, key)
 	return value
+}
+
+// stringArg 取一个字符串参数，顺带报告这个参数有没有给。
+// 值不是字符串（比如 null）当作没给。
+func stringArg(arguments map[string]any, key string) (string, bool) {
+	if arguments == nil {
+		return "", false
+	}
+	value, ok := arguments[key].(string)
+	return value, ok
 }
 
 // argBool 取一个布尔参数。
