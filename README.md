@@ -350,16 +350,26 @@ Homebrew 的 Formula 由 `homebrew.yml` 在 Release 发布后自动更新，不�
 ## 依赖
 
 
-| 模块                            | 用途                           |
-| ----------------------------- | ---------------------------- |
-| `github.com/emmansun/gmsm`    | 国密 SM3 / SM4                 |
-| `github.com/tidwall/geodesic` | 大地线测地计算（考勤点半径换算）             |
-| `howett.net/plist`            | 生成 launchd 配置                |
-| `github.com/joho/godotenv`    | 仅测试用：当 `.env` 解析器的差分基准，不进二进制 |
+| 模块                            | 版本      | 用途                           |
+| ----------------------------- | ------- | ---------------------------- |
+| `github.com/emmansun/gmsm`    | v0.45.6 | 国密 SM3 / SM4                 |
+| `github.com/tidwall/geodesic` | v1.52.4 | 大地线测地计算（考勤点半径换算）             |
+| `howett.net/plist`            | v1.0.1  | 生成 launchd 配置                |
+| `github.com/joho/godotenv`    | v1.5.1  | 仅测试用：当 `.env` 解析器的差分基准，不进二进制 |
 
 
 生产路径只依赖前三个模块。`.env` 解析和文本扫描是自带的实现，
 二进制里不带正则引擎（`regexp/syntax` 约 250 KB）。
+
+上表版本都是各自主线上已发布的**最新正式版**（2026-12-22 核对）。
+`godotenv` 上游最新的 `v1.6.0-pre.*` 是预发布版，按「只用正式版」的
+约定不引入。要看有没有更新的正式版，跑：
+
+```sh
+go list -m -u all        # 方括号里是各模块可用的新版本
+```
+
+升完记得 `go mod tidy`，`go.mod` / `go.sum` 必须保持 tidy 后的干净状态。
 
 ## 产物体积
 
