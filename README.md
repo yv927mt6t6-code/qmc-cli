@@ -30,6 +30,16 @@ qmc version        # 打印版本和 commit
 > `brew trust` 是 Homebrew 7 新增的要求：非官方的 tap 必须先信任才能装，
 > 所有第三方 tap 都是这样，不是本项目特有的。
 
+升级到新版本：
+
+```bash
+brew update && brew upgrade qmc
+```
+
+> 这个 tap 是把本仓库克隆到本地用的，Homebrew 不会在 `brew info` / `brew upgrade`
+> 之前自动拉取它。所以新版本发布后，Formula 其实已经更新了，但本地克隆还是旧的，
+> `brew info qmc` 会显示旧版本 —— 先跑一次 `brew update` 就能看到新版本。
+
 `qmc` 需要一个 `.env` 配置文件，Homebrew 不管这个。程序固定在
 `~/.config/qmc/.env` 找它（Windows 是 `C:\Users\<用户>\.config\qmc\.env`），
 放好就能用：
@@ -321,7 +331,7 @@ make fuzz                  # 差分 fuzz：随机输入与旧实现（godotenv /
 | `release` | 只在打 `v*` 标签时跑，把六个二进制和 `SHA256SUMS` 挂到 GitHub Release，发完自动触发 `homebrew.yml` 更新 Formula |
 
 打完标签不用管 Homebrew：Release 发出来后 CI 会自动更新 `Formula/qmc.rb`
-里的版本号和六个平台的 sha256，`brew upgrade` 就能拿到新版。
+里的版本号和六个平台的 sha256，`brew update && brew upgrade qmc` 就能拿到新版。
 
 六个平台是 darwin / linux / windows × amd64 / arm64，产物是静态单文件，
 不依赖目标机器上装 Go。哪个平台编译失败，只有那一个矩阵项挂掉。
