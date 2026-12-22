@@ -23,31 +23,34 @@ func printJSON(value any) {
 // 一条凭据都没有时按「未登录」处理，告诉用户去跑 qmc login。
 func printCredentialProblem(cfg *config.Config, reason string) {
 	if !auth.HasToken(cfg) {
-		printNotLoggedIn("配置里还没有考勤 token。")
+		printNotLoggedIn(cfg, "配置里还没有考勤 token。")
 		return
 	}
 	fmt.Printf("token 检查：%s\n", reason)
 	if !auth.HasCredential(cfg) {
 		fmt.Println("没有可用的登录凭据（.env 里需要 QMC_PHONE 与 QMC_PASSWORD）。")
+		fmt.Printf("配置文件：%s\n", cfg.EnvFile)
 		fmt.Println("先登录一次：qmc login --user <你的手机号>")
 	}
 }
 
 // printNotLoggedIn 提示还没登录，并给出登录命令。
 // detail 说明为什么判定为「未登录」，为空时用默认说法。
-func printNotLoggedIn(detail string) {
+// .env 的位置是固定的，把路径一并打出来，省得用户猜该往哪放。
+func printNotLoggedIn(cfg *config.Config, detail string) {
 	if detail == "" {
 		detail = "配置里还没有考勤 token。"
 	}
 	fmt.Printf("未登录：%s\n", detail)
+	fmt.Printf("配置文件：%s\n", cfg.EnvFile)
 	fmt.Println("先登录一次：qmc login --user <你的手机号>")
 	fmt.Println("（密码建议用 --pass-stdin 从标准输入读，别写进命令行）")
 }
 
 // printFetchFailure 打印取状态失败的错误；一条凭据都没有时给登录指引。
-func printFetchFailure(err error) {
+func printFetchFailure(cfg *config.Config, err error) {
 	if errors.Is(err, auth.ErrNotLoggedIn) {
-		printNotLoggedIn(err.Error())
+		printNotLoggedIn(cfg, err.Error())
 		return
 	}
 	fmt.Printf("失败: %v\n", err)

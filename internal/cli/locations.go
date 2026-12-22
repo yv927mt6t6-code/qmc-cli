@@ -12,7 +12,7 @@ import (
 func RunLocations(cfg *config.Config, options Options) int {
 	_, state, err := fetchState(cfg, options)
 	if err != nil {
-		printFetchFailure(err)
+		printFetchFailure(cfg, err)
 		return 1
 	}
 	parsed := api.ParseAttendanceState(state)

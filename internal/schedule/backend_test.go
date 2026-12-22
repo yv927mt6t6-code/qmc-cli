@@ -122,7 +122,10 @@ func captureOutput(t *testing.T, fn func()) string {
 // testConfig 造一份带窗口时间的配置。
 func testConfig(project string) *config.Config {
 	return &config.Config{
-		ProjectDir:   project,
+		ProjectDir: project,
+		// .env 有固定位置（~/.config/qmc/.env），跟运行目录不是一回事。
+		// 测试里就放在运行目录，省事。
+		EnvFile:      filepath.Join(project, ".env"),
 		LogDir:       filepath.Join(project, "logs"),
 		MorningStart: "08:18",
 		EveningStart: "19:20",

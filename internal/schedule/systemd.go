@@ -106,7 +106,7 @@ func (b *systemdBackend) runner() commandRunner {
 // Install 写入 unit 文件并让 systemd 启用 timer。
 func (b *systemdBackend) Install() int {
 	project := b.cfg.ProjectDir
-	if err := checkRuntimeDir(project); err != nil {
+	if err := checkRuntimeDir(project, b.cfg.EnvFile); err != nil {
 		fmt.Printf("%v\n", err)
 		return 1
 	}

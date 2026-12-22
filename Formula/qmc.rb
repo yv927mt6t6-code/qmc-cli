@@ -50,8 +50,9 @@ class Qmc < Formula
         brew trust yv927mt6t6-code/qmc
 
       qmc 需要一个 .env 配置文件（手机号、密码、考勤点名称）。
-      它不在 Homebrew 的安装目录里 —— 请自己建一个运行目录，
-      把 .env 和 qmc 放在同一个目录，程序的定时任务会指向那里：
+      程序固定读 ~/.config/qmc/.env
+      （Windows 是 C:\Users\<用户>\.config\qmc\.env），
+      Homebrew 的安装目录里放不了它：
 
         mkdir -p ~/.config/qmc
         curl -sLO https://raw.githubusercontent.com/yv927mt6t6-code/qmc-cli/main/.env.example
@@ -59,10 +60,10 @@ class Qmc < Formula
         chmod 600 ~/.config/qmc/.env
         $EDITOR ~/.config/qmc/.env
 
-      然后把二进制也放进那个目录，再装定时任务：
+      登录一次拿到考勤 token，再装定时任务：
 
-        ln -sf $(which qmc) ~/.config/qmc/qmc
-        cd ~/.config/qmc && qmc schedule install
+        qmc login
+        qmc schedule install
 
       详细说明见 https://github.com/yv927mt6t6-code/qmc-cli#下载与安装
     EOS

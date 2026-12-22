@@ -130,14 +130,16 @@ func runtimeBinary(projectDir string) string {
 
 // checkRuntimeDir 检查运行目录里该有的东西在不在。
 // 缺了就别装：装出来的任务指向不存在的文件，比不装还糟。
-func checkRuntimeDir(projectDir string) error {
+//
+// 二进制在运行目录里，.env 在它固定的位置（~/.config/qmc/.env）——
+// 两者不是同一个目录，所以要分开检查。
+func checkRuntimeDir(projectDir, envFile string) error {
 	binary := runtimeBinary(projectDir)
 	if info, err := os.Stat(binary); err != nil || info.IsDir() {
 		return fmt.Errorf("运行目录里没有 %s：请先在该目录放好编译产物（make install）", binary)
 	}
-	envFile := filepath.Join(projectDir, ".env")
 	if _, err := os.Stat(envFile); err != nil {
-		return fmt.Errorf("运行目录里没有 %s：定时任务需要在运行目录里执行，请在部署目录里跑（make deploy）", envFile)
+		return fmt.Errorf("找不到配置文件 %s：定时任务要读它，先把 .env 放过去（cp .env.example %s）", envFile, envFile)
 	}
 	return nil
 }

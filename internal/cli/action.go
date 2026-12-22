@@ -32,7 +32,7 @@ func RunAction(cfg *config.Config, action string, options Options) int {
 		_, newToken, err := auth.LoginForTokenAndTicket(cfg)
 		if err != nil {
 			if errors.Is(err, auth.ErrNotLoggedIn) {
-				printNotLoggedIn(err.Error())
+				printNotLoggedIn(cfg, err.Error())
 				return 1
 			}
 			// auth 包返回的错误自带「登录失败」前缀，这里不要再套一层。
@@ -66,7 +66,7 @@ func runCheck(cfg *config.Config, token string, options Options) int {
 	client := api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
 	result, err := client.QueryClock()
 	if err != nil {
-		printFetchFailure(err)
+		printFetchFailure(cfg, err)
 		return 1
 	}
 	state, _ := result["result"].(map[string]any)

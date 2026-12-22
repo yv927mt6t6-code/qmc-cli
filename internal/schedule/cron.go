@@ -175,7 +175,7 @@ func (b *cronBackend) store() crontabStore {
 // Install 把本工具的任务写进 crontab。
 func (b *cronBackend) Install() int {
 	project := b.cfg.ProjectDir
-	if err := checkRuntimeDir(project); err != nil {
+	if err := checkRuntimeDir(project, b.cfg.EnvFile); err != nil {
 		fmt.Printf("%v\n", err)
 		return 1
 	}

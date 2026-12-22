@@ -136,7 +136,7 @@ func (b *schtasksBackend) runner() commandRunner {
 // Install 写好任务定义并注册到任务计划程序。
 func (b *schtasksBackend) Install() int {
 	project := b.cfg.ProjectDir
-	if err := checkRuntimeDir(project); err != nil {
+	if err := checkRuntimeDir(project, b.cfg.EnvFile); err != nil {
 		fmt.Printf("%v\n", err)
 		return 1
 	}

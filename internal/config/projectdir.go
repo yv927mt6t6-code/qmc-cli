@@ -5,27 +5,31 @@ import (
 	"path/filepath"
 )
 
-// resolveProjectDir 决定去哪个目录找 .env：
+// resolveProjectDir 决定定时任务的运行目录：程序自己所在目录。
 //
-// 1. 当前目录里有 .env 就用当前目录 —— 在项目里改代码时最常见；
-// 2. 否则用程序自己所在目录 —— 把 qmc 链进 PATH 后，在任何目录下
-// 敲 qmc 都能读到运行目录里的凭据；
-// 3. 都没有就用当前目录，报错时路径才对得上。
-//
-// QMC_PROJECT_DIR 仍然优先于以上三条。
+// 符号链接会先解析成真实路径，链到 PATH 的 qmc 会指回它真正的部署目录，
+// 定时任务执行的就是那份二进制。取不到程序路径就用当前目录。
 func resolveProjectDir() string {
-	return resolveProjectDirIn(currentDir(), executableDir())
+	if dir := executableDir(); dir != "" {
+		return dir
+	}
+	return currentDir()
 }
 
-// resolveProjectDirIn 是 resolveProjectDir 的可测版本。
-func resolveProjectDirIn(cwd, exeDir string) string {
-	if hasEnvFile(cwd) {
-		return cwd
+// defaultEnvFile 返回 .env 的固定位置：用户主目录下的 .config/qmc/.env。
+//
+//	macOS / Linux    ~/.config/qmc/.env
+//	Windows          C:\Users\<用户>\.config\qmc\.env
+//
+// 固定位置的好处是不管在哪个目录敲 qmc，读的凭据、写的 token、
+// 定时任务执行时找的 .env 都是同一份文件。换个终端、换台机器，
+// 登录状态不会莫名其妙丢。取不到用户目录就退回当前目录。
+func defaultEnvFile() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(currentDir(), ".env")
 	}
-	if exeDir != "" && hasEnvFile(exeDir) {
-		return exeDir
-	}
-	return cwd
+	return filepath.Join(home, ".config", "qmc", ".env")
 }
 
 // executableDir 返回程序所在目录。符号链接会先解析成真实路径，
@@ -39,13 +43,4 @@ func executableDir() string {
 		exe = resolved
 	}
 	return filepath.Dir(exe)
-}
-
-// hasEnvFile 判断目录下有没有 .env。
-func hasEnvFile(dir string) bool {
-	if dir == "" {
-		return false
-	}
-	info, err := os.Stat(filepath.Join(dir, ".env"))
-	return err == nil && !info.IsDir()
 }

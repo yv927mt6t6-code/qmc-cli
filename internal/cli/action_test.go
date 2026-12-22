@@ -34,7 +34,7 @@ func captureStdout(t *testing.T, fn func()) string {
 // 没有 token 时必须提示「未登录」，并把用户引到 qmc login。
 func TestNotLoggedInTellsUserToLogin(t *testing.T) {
 	output := captureStdout(t, func() {
-		printNotLoggedIn("配置里还没有考勤 token。")
+		printNotLoggedIn(&config.Config{}, "配置里还没有考勤 token。")
 	})
 	if !strings.Contains(output, "未登录") {
 		t.Errorf("输出里应有「未登录」：%q", output)
@@ -47,14 +47,14 @@ func TestNotLoggedInTellsUserToLogin(t *testing.T) {
 // 取状态失败时，只有「未登录」才换成登录指引，其他错误照原样打印。
 func TestPrintFetchFailureBranchesOnNotLoggedIn(t *testing.T) {
 	notLoggedIn := captureStdout(t, func() {
-		printFetchFailure(fmt.Errorf("换 token 失败: %w", auth.ErrNotLoggedIn))
+		printFetchFailure(&config.Config{}, fmt.Errorf("换 token 失败: %w", auth.ErrNotLoggedIn))
 	})
 	if !strings.Contains(notLoggedIn, "未登录") || !strings.Contains(notLoggedIn, "qmc login") {
 		t.Errorf("未登录错误应给出登录指引：%q", notLoggedIn)
 	}
 
 	plain := captureStdout(t, func() {
-		printFetchFailure(errors.New("网络不通"))
+		printFetchFailure(&config.Config{}, errors.New("网络不通"))
 	})
 	if !strings.Contains(plain, "网络不通") {
 		t.Errorf("普通错误应原样打印：%q", plain)

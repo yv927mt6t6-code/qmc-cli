@@ -30,26 +30,23 @@ qmc version        # 打印版本和 commit
 > `brew trust` 是 Homebrew 7 新增的要求：非官方的 tap 必须先信任才能装，
 > 所有第三方 tap 都是这样，不是本项目特有的。
 
-`qmc` 需要一个 `.env` 配置文件，Homebrew 不管这个。程序要的是
-一个「运行目录」—— `.env` 和 `qmc` 放在同一个目录，定时任务会指向它：
+`qmc` 需要一个 `.env` 配置文件，Homebrew 不管这个。程序固定在
+`~/.config/qmc/.env` 找它（Windows 是 `C:\Users\<用户>\.config\qmc\.env`），
+放好就能用：
 
 ```bash
-# 建运行目录，把 .env 放进去
+# 建配置目录，把 .env 放进去
 mkdir -p ~/.config/qmc
-cd ~/.config/qmc
 curl -sLO https://raw.githubusercontent.com/yv927mt6t6-code/qmc-cli/main/.env.example
-mv .env.example .env
-chmod 600 .env
-$EDITOR .env          # 至少填 QMC_PHONE / QMC_PASSWORD / QMC_PLACE_NAME
-
-# 运行目录里也要有一份 qmc（软链接到 Homebrew 装的那份）
-ln -sf $(which qmc) ~/.config/qmc/qmc
+mv .env.example ~/.config/qmc/.env
+chmod 600 ~/.config/qmc/.env
+$EDITOR ~/.config/qmc/.env   # 至少填 QMC_PHONE / QMC_PASSWORD / QMC_PLACE_NAME
 
 # 登录一次，拿到考勤 token
 qmc login
 
-# 装定时任务
-cd ~/.config/qmc && qmc schedule install
+# 装定时任务（跑的就是 Homebrew 装的那份二进制）
+qmc schedule install
 ```
 
 `brew info qmc` 里也有同样的提示。
@@ -131,10 +128,11 @@ xattr -dr com.apple.quarantine ~/.local/qmc
 ```bash
 **2. 放好二进制**
 
-二进制和 `.env` 放同一个目录，这个目录就是「运行目录」，定时任务会指向它。
+二进制放哪都行：定时任务执行的就是这一份。`.env` 的位置是固定的
+`~/.config/qmc/.env`（Windows 是 `C:\Users\<用户>\.config\qmc\.env`）。
 
 ```bash
-# macOS / Linux：解包到运行目录
+# macOS / Linux：解包到一个固定目录
 mkdir -p ~/.local/qmc
 tar -xzf qmc-linux-amd64.tar.gz -C ~/.local/qmc
 
@@ -147,15 +145,10 @@ qmc version        # 打印版本和 commit，确认跑的是哪个
 
 `qmc version` 会输出 `qmc v1.1.0` 和编译进去的 commit 号，跟 Release 对得上就说明装对了。
 
-> 用 Homebrew 装的话，二进制已经在 PATH 里，这一步改成一个软链接
-> （让定时任务指向运行目录里的那份）：
+> 用 Homebrew 装的话，二进制已经在 PATH 里，这一步不用改：
+> 定时任务执行的就是 `/opt/homebrew/bin/qmc` 那份。
 >
-> ```bash
-> mkdir -p ~/.config/qmc
-> ln -sf $(which qmc) ~/.config/qmc/qmc
-> ```
->
-> `.env` 也要放在 `~/.config/qmc` 里（见下面第 3 步）。
+> `.env` 放在 `~/.config/qmc` 里（见下面第 3 步）。
 
 Windows 上不用装，直接把 `qmc-windows-amd64.exe` 放进一个固定目录（比如 `C:\Tools\qmc`），
 再把那个目录加进系统 PATH：
@@ -177,20 +170,19 @@ $old = [Environment]::GetEnvironmentVariable("Path", "User")
 
 **3. 配置 `.env`**
 
-`.env` 放哪都行，只要程序找得到（当前目录 → 二进制所在目录 → 当前目录）。
-放在运行目录里最省事：
+`.env` 的位置是固定的：`~/.config/qmc/.env`
+（Windows 是 `C:\Users\<用户>\.config\qmc\.env`）。
+不管在哪个目录敲 `qmc`，读的都是这一份：
 
 ```bash
-cd ~/.local/qmc
+mkdir -p ~/.config/qmc
 curl -sLO https://raw.githubusercontent.com/yv927mt6t6-code/qmc-cli/main/.env.example
-mv .env.example .env
-chmod 600 .env
-$EDITOR .env
+mv .env.example ~/.config/qmc/.env
+chmod 600 ~/.config/qmc/.env
+$EDITOR ~/.config/qmc/.env
 ```
 
-> 用 Homebrew 装的话，把上面第一行换成 `cd ~/.config/qmc`。
-> 程序会先找当前目录，再找二进制所在目录 —— Homebrew 装的话二进制在
-> `/opt/homebrew/bin`，那里不该放 `.env`，所以还是放到运行目录里。
+> Windows 上是 `C:\Users\<你的用户名>\.config\qmc\.env`。
 
 最少要填三项：`QMC_PHONE`（登录手机号）、`QMC_PASSWORD`（账号密码）、
 `QMC_PLACE_NAME`（考勤点名称）。通知和节假日判断可以不填，
@@ -496,7 +488,8 @@ tail -50 ~/.com.qmc.auto-sign/sign.log
 
 ## 配置
 
-凭据和可调参数都在项目根目录的 `.env`，模板见 `.env.example`：
+凭据和可调参数都在 `~/.config/qmc/.env`
+（Windows 是 `C:\Users\<用户>\.config\qmc\.env`），模板见 `.env.example`：
 
 
 | 分组  | 配置项                                                                                                                                                     |
@@ -518,15 +511,16 @@ tail -50 ~/.com.qmc.auto-sign/sign.log
 
 凭据只写 `.env`（权限 600），代码、文档、定时任务配置里不出现真实值。
 
-`.env` 的查找顺序：当前目录有 `.env` 就用它，没有就找程序所在目录，两处都没有则回落到当前目录。
-把 `qmc` 链进 PATH 后，在哪个目录敲 `qmc` 都读到运行目录里的凭据，
-不会在别处生成副本。要用别的位置，显式指定：
+`.env` 的位置是固定的：`~/.config/qmc/.env`
+（Windows 是 `C:\Users\<用户>\.config\qmc\.env`）。
+不管在哪个目录敲 `qmc`，读的都是同一份，不会在别处生成副本。
+要用别的位置，显式指定：
 
 
-| 环境变量              | 作用                  |
-| ----------------- | ------------------- |
-| `QMC_PROJECT_DIR` | 项目目录（`.env` 默认在它下面） |
-| `QMC_ENV_FILE`    | 直接指定 `.env` 的完整路径   |
+| 环境变量              | 作用                        |
+| ----------------- | ------------------------- |
+| `QMC_PROJECT_DIR` | 运行目录（`.env` 默认在它下面）     |
+| `QMC_ENV_FILE`    | 直接指定 `.env` 的完整路径         |
 
 
 ## 接到大模型
@@ -552,7 +546,8 @@ tail -50 ~/.com.qmc.auto-sign/sign.log
 
 ## 部署到定时任务
 
-源码在 worktree，运行目录是 `~/Projects/python/test`（`.env` 和日志都在那）。
+源码在 worktree，二进制部署在 `~/Projects/python/test`；
+`.env` 在 `~/.config/qmc/.env`，日志在 `~/.com.qmc.auto-sign`。
 改完代码按这个顺序更新：
 
 ```bash

@@ -163,7 +163,7 @@ func printProfile(profile api.UserProfile) {
 func RunCheckin(cfg *config.Config, options Options) int {
 	token, state, err := fetchState(cfg, options)
 	if err != nil {
-		printFetchFailure(err)
+		printFetchFailure(cfg, err)
 		return 1
 	}
 	result, err := flow.Checkin(cfg, token, state, flow.CheckinOptions{PlaceName: options.At, DryRun: options.DryRun})

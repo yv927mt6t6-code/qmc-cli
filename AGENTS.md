@@ -39,7 +39,8 @@
 - 窗口常量写在 `.env`，改窗口无需重载定时任务。
 - plist 有三份需保持一致：工作区（版本源）、`~/Library/LaunchAgents/`（生效）、部署目录
   （`make install` 的 `DEPLOY_DIR`，默认 `$(HOME)/Projects/python/test`）。
-- 部署目录里只放编译产物 `qmc` 与 `.env`，源码在 worktree；改完代码用 `make install`（编译到部署目录）或 `make deploy`（顺带重装定时任务）。
+- 部署目录里只放编译产物 `qmc`，源码在 worktree；改完代码用 `make install`（编译到部署目录）或 `make deploy`（顺带重装定时任务）。
+  `.env` 不在部署目录：它固定在 `~/.config/qmc/.env`（Windows 是 `C:\Users\<用户>\.config\qmc\.env`）。
 - PATH 里的 `qmc` 是指向部署目录二进制的符号链接（`make link` 建到 `~/.local/bin`）。
   不要往 PATH 里装同名的 `qmc`（旧的 Python 包 `qmc-attendance` 已卸载），
   否则敲 `qmc` 会跑到别的实现上，参数跟文档对不上。用 `qmc version` 的 commit 号确认版本。
@@ -98,9 +99,13 @@
   程序要读的新配置项必须先登记，`qmc configs` 的展示与 `--set` 都以它为准。
 - **程序内置的默认值只在 `internal/config/defaults.go` 定义一处**：`.env` 里没写、写空值、
   或者写坏了不能解析，都用这里的值。别在别的包里再抄一份时间或数字当兜底。
-- `.env` 的查找顺序固定在 `internal/config/projectdir.go`：当前目录 → 程序所在目录 → 当前目录；
-  `QMC_PROJECT_DIR` / `QMC_ENV_FILE` 可显式覆盖。改这个顺序要同步改
+- `.env` 的位置固定在 `internal/config/projectdir.go`：用户主目录下的 `.config/qmc/.env`
+  （Windows 是 `C:\Users\<用户>\.config\qmc\.env`），不管在哪个目录敲 `qmc` 都读这一份。
+  `QMC_PROJECT_DIR` / `QMC_ENV_FILE` 可显式覆盖。改这个规则要同步改
   `internal/config/projectdir_test.go`。
+- **定时任务的运行目录是程序所在目录**（`resolveProjectDir()`，符号链接会解析成真实路径），
+  定时任务执行的就是那份二进制；`.env` 在固定位置，两处不是同一个目录，
+  所以 `internal/schedule` 的 `checkRuntimeDir()` 要分别检查二进制与 `cfg.EnvFile`。
 - **生产代码不要引入正则**：`.env` 解析在 `internal/config/dotenv.go`，文本扫描在 `internal/textscan`；
   `regexp` 会把 `regexp/syntax` 拖进二进制（实测约 250 KB）。改这两处前先看
   `internal/config/dotenv_test.go` 和 `internal/textscan/textscan_test.go`，它们拿旧实现当基准做差分比对。

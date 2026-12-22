@@ -96,7 +96,7 @@ func (b *launchdBackend) runner() commandRunner {
 // Install 写入 plist 并让 launchd 重新加载。
 func (b *launchdBackend) Install() int {
 	project := b.cfg.ProjectDir
-	if err := checkRuntimeDir(project); err != nil {
+	if err := checkRuntimeDir(project, b.cfg.EnvFile); err != nil {
 		fmt.Printf("%v\n", err)
 		return 1
 	}
@@ -223,8 +223,12 @@ func readLaunchdTriggers(project, target string) []clock.Clock {
 
 // writeLaunchdPlist 把 plist 写进运行目录和 LaunchAgents 目录。
 func writeLaunchdPlist(blob, project, target string) error {
+	// 项目目录里留一份副本，方便对着看触发时刻。
+	// Homebrew 装的二进制在 /opt/homebrew/bin，那儿用户写不了 ——
+	// 写不进去就提醒一句，别把安装整个卡住：生效的是 LaunchAgents 那份。
 	if err := os.WriteFile(filepath.Join(project, taskLabel+".plist"), []byte(blob), 0o644); err != nil {
-		return fmt.Errorf("写入项目 plist 失败: %w", err)
+		fmt.Printf("提示：运行目录 %s 里写不了 %s（%v），生效的是 %s 那份\n",
+			project, taskLabel+".plist", err, target)
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return fmt.Errorf("创建 LaunchAgents 目录失败: %w", err)

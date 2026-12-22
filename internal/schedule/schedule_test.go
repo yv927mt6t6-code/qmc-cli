@@ -57,7 +57,8 @@ func TestShiftClockWrapsAround(t *testing.T) {
 // 运行目录里缺二进制或缺 .env 都要拦下来：装出来的任务指向不存在的文件更糟。
 func TestCheckRuntimeDir(t *testing.T) {
 	dir := t.TempDir()
-	if err := checkRuntimeDir(dir); err == nil {
+	envFile := filepath.Join(t.TempDir(), ".env")
+	if err := checkRuntimeDir(dir, envFile); err == nil {
 		t.Error("缺二进制时该报错")
 	}
 
@@ -65,13 +66,13 @@ func TestCheckRuntimeDir(t *testing.T) {
 	if err := os.WriteFile(binary, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkRuntimeDir(dir); err == nil {
+	if err := checkRuntimeDir(dir, envFile); err == nil {
 		t.Error("缺 .env 时该报错")
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("QMC_TOKEN=x\n"), 0o600); err != nil {
+	if err := os.WriteFile(envFile, []byte("QMC_TOKEN=x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkRuntimeDir(dir); err != nil {
+	if err := checkRuntimeDir(dir, envFile); err != nil {
 		t.Errorf("二进制与 .env 都在时不该报错：%v", err)
 	}
 }
@@ -79,12 +80,29 @@ func TestCheckRuntimeDir(t *testing.T) {
 // 缺 .env 时的提示要说清在哪儿缺，别让人猜。
 func TestCheckRuntimeDirNamesTheMissingFile(t *testing.T) {
 	dir := t.TempDir()
-	err := checkRuntimeDir(dir)
+	envFile := filepath.Join(t.TempDir(), ".env")
+	err := checkRuntimeDir(dir, envFile)
 	if err == nil {
 		t.Fatal("该报错")
 	}
 	if !strings.Contains(err.Error(), "qmc") {
 		t.Errorf("提示里该点名二进制：%v", err)
+	}
+}
+
+// .env 不在运行目录里（固定位置在别处）时，提示要点名那个真实路径。
+func TestCheckRuntimeDirNamesTheEnvFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "qmc"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	envFile := filepath.Join(t.TempDir(), ".env")
+	err := checkRuntimeDir(dir, envFile)
+	if err == nil {
+		t.Fatal("该报错")
+	}
+	if !strings.Contains(err.Error(), envFile) {
+		t.Errorf("提示里该点名配置文件 %s：%v", envFile, err)
 	}
 }
 

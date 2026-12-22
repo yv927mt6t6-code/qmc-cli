@@ -40,8 +40,7 @@ type Config struct {
 }
 
 func Load() (*Config, error) {
-	projectDir := envOr("QMC_PROJECT_DIR", resolveProjectDir())
-	envFile := envOr("QMC_ENV_FILE", filepath.Join(projectDir, ".env"))
+	projectDir, envFile := resolvePaths()
 	logDir := envOr("QMC_LOG_DIR", defaultLogDir())
 	cfg, err := LoadFrom(envFile)
 	if err != nil {
@@ -50,6 +49,31 @@ func Load() (*Config, error) {
 	cfg.ProjectDir = projectDir
 	cfg.LogDir = logDir
 	return cfg, nil
+}
+
+// resolvePaths 决定运行目录与 .env 的位置。
+//
+// 运行目录是程序所在目录 —— 定时任务从这里执行，缺了二进制就别装。
+// .env 默认固定在 ~/.config/qmc/.env（Windows 是 C:\Users\<用户>\.config\qmc\.env），
+// 不管在哪个目录敲 qmc 都是同一份文件。
+//
+// 两个环境变量能显式覆盖：
+//
+//	QMC_ENV_FILE    直接点名 .env 文件
+//	QMC_PROJECT_DIR 指定运行目录，.env 默认跟着它走
+func resolvePaths() (string, string) {
+	projectDir := os.Getenv("QMC_PROJECT_DIR")
+	projectDirSet := projectDir != ""
+	if !projectDirSet {
+		projectDir = resolveProjectDir()
+	}
+	if file := os.Getenv("QMC_ENV_FILE"); file != "" {
+		return projectDir, file
+	}
+	if projectDirSet {
+		return projectDir, filepath.Join(projectDir, ".env")
+	}
+	return projectDir, defaultEnvFile()
 }
 
 // LoadFrom 按 envFile 读取配置，测试与 CLI 都用这一个入口。
