@@ -2,6 +2,7 @@ package geo
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"github.com/tidwall/geodesic"
 	"math"
 	"math/big"
@@ -148,22 +149,75 @@ func PlaceCoords(place map[string]any) (float64, float64, bool) {
 }
 
 // StringValue 把接口返回的任意标量转成字符串。
+// 服务端同一个字段有时下发字符串、有时下发数字，整型也要认，
+// 否则像「允许半径」这种字段会变成空串。
 func StringValue(value any) string {
 	switch typed := value.(type) {
 	case string:
 		return typed
 	case float64:
 		return strconv.FormatFloat(typed, 'f', -1, 64)
+	case float32:
+		return strconv.FormatFloat(float64(typed), 'f', -1, 32)
+	case int:
+		return strconv.Itoa(typed)
+	case int8:
+		return strconv.FormatInt(int64(typed), 10)
+	case int16:
+		return strconv.FormatInt(int64(typed), 10)
+	case int32:
+		return strconv.FormatInt(int64(typed), 10)
+	case int64:
+		return strconv.FormatInt(typed, 10)
+	case uint:
+		return strconv.FormatUint(uint64(typed), 10)
+	case uint8:
+		return strconv.FormatUint(uint64(typed), 10)
+	case uint16:
+		return strconv.FormatUint(uint64(typed), 10)
+	case uint32:
+		return strconv.FormatUint(uint64(typed), 10)
+	case uint64:
+		return strconv.FormatUint(typed, 10)
+	case json.Number:
+		return typed.String()
 	default:
 		return ""
 	}
 }
 
 // FloatValue 把接口返回的任意标量转成浮点数，失败时返回 fallback。
+// 整型数字要认，否则会一直回退到默认值（半径就会用成固定的 100m）。
 func FloatValue(value any, fallback float64) float64 {
 	switch typed := value.(type) {
 	case float64:
 		return typed
+	case float32:
+		return float64(typed)
+	case int:
+		return float64(typed)
+	case int8:
+		return float64(typed)
+	case int16:
+		return float64(typed)
+	case int32:
+		return float64(typed)
+	case int64:
+		return float64(typed)
+	case uint:
+		return float64(typed)
+	case uint8:
+		return float64(typed)
+	case uint16:
+		return float64(typed)
+	case uint32:
+		return float64(typed)
+	case uint64:
+		return float64(typed)
+	case json.Number:
+		if number, err := typed.Float64(); err == nil {
+			return number
+		}
 	case string:
 		number, err := strconv.ParseFloat(strings.TrimSpace(typed), 64)
 		if err == nil {

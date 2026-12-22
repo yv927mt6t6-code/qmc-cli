@@ -60,6 +60,27 @@ func TestBuildResultMessageOmitsPlaceAndCoordsWhenUnknown(t *testing.T) {
 	}
 }
 
+// 通知里的「允许半径」要显示真实值；考勤点 map 里放的是 int 也要认。
+func TestBuildResultMessageShowsPlaceRange(t *testing.T) {
+	place := map[string]any{"placeName": "示例园区", "placeRange": 100}
+	message := BuildResultMessage(ResultOptions{Title: "打卡结果", Place: place})
+	if !strings.Contains(message, "允许半径 100m") {
+		t.Fatalf("通知里该显示「允许半径 100m」:\n%s", message)
+	}
+
+	floatPlace := map[string]any{"placeName": "示例园区", "placeRange": float64(200)}
+	message = BuildResultMessage(ResultOptions{Title: "打卡结果", Place: floatPlace})
+	if !strings.Contains(message, "允许半径 200m") {
+		t.Fatalf("通知里该显示「允许半径 200m」:\n%s", message)
+	}
+
+	withoutRange := map[string]any{"placeName": "示例园区"}
+	message = BuildResultMessage(ResultOptions{Title: "打卡结果", Place: withoutRange})
+	if !strings.Contains(message, "允许半径 -") {
+		t.Fatalf("半径缺失时该显示「允许半径 -」:\n%s", message)
+	}
+}
+
 func TestTokenExpiryTextForValidToken(t *testing.T) {
 	// 构造一个 1 小时后过期的 JWT（只关心 payload 的 exp 字段）
 	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"exp":` + strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + `}`))
