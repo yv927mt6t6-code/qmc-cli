@@ -40,10 +40,12 @@ func ResolvePlace(state map[string]any, placeName string) (map[string]any, strin
 // pickedLocation 里暂时还保留 place map，是为了让通知里能复用原始字段。
 func locationToMap(item Location) map[string]any {
 	return map[string]any{
-		"placeName":    item.Name,
-		"lng":          strconv.FormatFloat(item.Lng, 'f', -1, 64),
-		"lat":          strconv.FormatFloat(item.Lat, 'f', -1, 64),
-		"placeRange":   item.Range,
+		"placeName": item.Name,
+		"lng":       strconv.FormatFloat(item.Lng, 'f', -1, 64),
+		"lat":       strconv.FormatFloat(item.Lat, 'f', -1, 64),
+		// 半径统一用 float64，跟接口下发时解析出来的数值类型一致，
+		// geo.FloatValue / geo.StringValue 读它才不会落到兜底值。
+		"placeRange":   float64(item.Range),
 		"placeAddress": item.Address,
 	}
 }

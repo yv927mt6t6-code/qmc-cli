@@ -8,6 +8,7 @@ import (
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/geo"
 	"qmc-attendance/internal/log"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -148,8 +149,10 @@ func BuildResultMessage(options ResultOptions) string {
 	}
 	if options.Place != nil {
 		rangeText := "-"
-		if options.Place["placeRange"] != nil {
-			rangeText = geo.StringValue(options.Place["placeRange"]) + "m"
+		// 半径要按数值读：map 里可能是数字也可能是字符串，
+		// 读不出来时显示「-」，别拼出一个空的半径。
+		if radius := geo.FloatValue(options.Place["placeRange"], 0); radius > 0 {
+			rangeText = strconv.FormatFloat(radius, 'f', -1, 64) + "m"
 		}
 		parts = append(parts, fmt.Sprintf("🏢 考勤点    %s（允许半径 %s）", escapeHTML(geo.StringValue(options.Place["placeName"])), escapeHTML(rangeText)))
 	}

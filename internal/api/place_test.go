@@ -1,6 +1,7 @@
 package api
 
 import (
+	"qmc-attendance/internal/geo"
 	"strings"
 	"testing"
 )
@@ -95,5 +96,47 @@ func TestFindLocationPrefersExactMatch(t *testing.T) {
 	}
 	if _, ok := FindLocation(locations, "没有这个点"); ok {
 		t.Fatal("不存在的考勤点不应匹配成功")
+	}
+}
+
+// 选出来的考勤点 map 里的半径要能被 geo.PlaceCenter 读到真实值，
+// 不能一律回退到默认的 100m。
+func TestResolvePlaceKeepsRealRadius(t *testing.T) {
+	state := map[string]any{"userInfo": map[string]any{"groupPlaceList": []any{
+		map[string]any{"placeName": "示例园区", "lng": "121.400000", "lat": "30.900000", "placeRange": float64(100)},
+		map[string]any{"placeName": "示例园区北门", "lng": "121.340000", "lat": "30.970000", "placeRange": float64(200)},
+	}}}
+	cases := []struct {
+		name  string
+		place string
+		want  float64
+	}{
+		{"示例园区", "示例园区", 100},
+		{"示例园区北门", "示例园区北门", 200},
+	}
+	for _, item := range cases {
+		place, how := ResolvePlace(state, item.place)
+		if place == nil {
+			t.Fatalf("%s 该能选中: %s", item.place, how)
+		}
+		_, allowed := geo.PlaceCenter(place)
+		if allowed != item.want {
+			t.Errorf("%s 的允许半径该是 %vm，实际 %vm", item.name, item.want, allowed)
+		}
+	}
+}
+
+// 服务端把半径下发成字符串时也要还原成数值。
+func TestResolvePlaceParsesStringRadius(t *testing.T) {
+	state := map[string]any{"userInfo": map[string]any{"groupPlaceList": []any{
+		map[string]any{"placeName": "示例园区", "lng": "121.400000", "lat": "30.900000", "placeRange": "200"},
+	}}}
+	place, how := ResolvePlace(state, "示例园区")
+	if place == nil {
+		t.Fatalf("该能选中: %s", how)
+	}
+	_, allowed := geo.PlaceCenter(place)
+	if allowed != 200 {
+		t.Fatalf("允许半径该是 200m，实际 %vm", allowed)
 	}
 }
