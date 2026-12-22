@@ -124,7 +124,13 @@ jobs:
           git commit -m "chore: bump qmc formula to ${{ steps.calc.outputs.version }}"
           git push origin HEAD:main
 
-      - name: 确认 tap 能被 brew 认出
+      - name: 装 Homebrew
+        uses: Homebrew/actions/setup-homebrew@1f8e202ffddf94def7f42f6fa3a482e821489f9c # 2026.07.10.1
+        with:
+          core: false
+          cask: false
+
+      - name: 验证 tap
         run: |
           set -euo pipefail
           # 模拟用户 tap 这个仓库，确认 formula 能被解析、版本号对得上。
