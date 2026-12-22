@@ -5,6 +5,7 @@
 #   - 推 main 或打 v* 标签：跑检查 + 构建；打标签时额外发 Release
 #   - 提 PR：只跑检查 + 构建，不发 Release
 #   - 手动触发（workflow_dispatch）
+#   发完 Release 会自动触发 homebrew.yml 更新 Homebrew Formula（不用手动 dispatch）
 #
 # 产物：
 #   每个平台一个 artifact（qmc-<os>-<arch>），另有合并包 qmc-binaries
@@ -161,6 +162,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       # gh 要认得出仓库：有 git 目录最省事，没有就用 GH_REPO 指定。
       - uses: actions/checkout@v5
@@ -184,3 +186,44 @@ jobs:
           gh release delete "$TAG" --yes 2>/dev/null || true
           gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS \
             --title "$TAG" --generate-notes
+
+      # Release 发出来后自动更新 Homebrew Formula。
+      # 用 GITHUB_TOKEN 创建的 Release 不会再触发 release: published 事件
+      # （GITHUB_TOKEN 触发的事件不会起新的 workflow run），所以这里手动 dispatch
+      # homebrew.yml。dispatch 属于 workflow_dispatch，是允许的例外。
+      # 必须放在 gh release create 成功之后：homebrew.yml 一上来就要下载
+      # Release 里的 SHA256SUMS，Release 还没建好它会取不到东西。
+      - name: 触发 Homebrew Formula 更新
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          # gh workflow run 只返回 204，不带回 run 的编号：先记下已有的 run，
+          # dispatch 之后靠前后差集把新 run 认出来，链接打进日志方便排查。
+          list_ids() {
+            gh run list --workflow homebrew.yml --event workflow_dispatch --branch main \
+              --limit 20 --json databaseId --jq '.[].databaseId'
+          }
+          before=$(list_ids | LC_ALL=C sort)
+
+          gh workflow run homebrew.yml -f tag="$TAG" --ref main
+
+          run_id=""
+          for _ in $(seq 1 12); do
+            sleep 5
+            run_id=$(
+              comm -13 <(printf '%s\n' "$before") <(list_ids | LC_ALL=C sort) | tail -n 1
+            )
+            if [ -n "$run_id" ]; then
+              break
+            fi
+          done
+          if [ -z "$run_id" ]; then
+            echo "::error::homebrew.yml 已经 dispatch，但 60 秒内没等到新的 run"
+            exit 1
+          fi
+          echo "homebrew workflow 已触发："
+          echo "https://github.com/${{ github.repository }}/actions/runs/$run_id"
