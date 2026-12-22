@@ -33,7 +33,7 @@ const (
 	SignSalt                = "B2BEAD97E8DB16A5D80A309C768606F3"
 	AESIV                   = "0102030405060708"
 	AESKeyLength            = 16
-	UserAgent               = "Mozilla/5.0 (iPad; CPU OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) zdxlz-app/3.16.0"
+	UserAgent               = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) zdxlz-app/3.18.0"
 	OAuthClientID           = "kqdk_app"
 	OAuthClientSecret       = "secret"
 	OAuthGrantType          = "iwork_token"
