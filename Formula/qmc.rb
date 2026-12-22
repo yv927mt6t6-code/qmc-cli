@@ -44,6 +44,11 @@ class Qmc < Formula
 
   def caveats
     <<~EOS
+      Homebrew 7 起，第三方 tap 要先信任才能安装。如果上面报
+      「untrusted tap」，先跑一次：
+
+        brew trust yv927mt6t6-code/qmc
+
       qmc 需要一个 .env 配置文件（手机号、密码、考勤点名称）。
       它不在 Homebrew 的安装目录里 —— 请自己建一个运行目录，
       把 .env 和 qmc 放在同一个目录，程序的定时任务会指向那里：

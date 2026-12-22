@@ -1,0 +1,134 @@
+# 发完 Release 之后自动更新 Formula/qmc.rb 里的版本号和 sha256。
+#
+# 为什么把 Formula 放在主仓库而不是独立的 tap 仓库：
+# 用户可以用
+#   brew tap yv927mt6t6-code/qmc https://github.com/yv927mt6t6-code/qmc-cli.git
+# 直接把本仓库当 tap 克隆。这样本 workflow 用默认的 GITHUB_TOKEN
+# 就能改公式并提交，不需要额外的 PAT —— 个人账号下
+# workflow_run / repository_dispatch 跨仓库触发都不生效。
+name: homebrew
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要同步的 Release 标签（例如 v1.0.1）
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    name: 更新 Homebrew Formula
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 取各平台的 sha256
+        id: calc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          # 从 Release 里取 SHA256SUMS：六个平台的校验和都在里面，
+          # 比逐个下载产物再算快，也保证和用户校验用的是同一份。
+          gh release download "$TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+          sum_file="$RUNNER_TEMP/SHA256SUMS"
+          if [ ! -f "$sum_file" ]; then
+            echo "::error::Release $TAG 里没有 SHA256SUMS"
+            exit 1
+          fi
+
+          # 只认本项目自己的产物。Windows 的文件名里带 .exe，
+          # 所以中间那段要允许点号。
+          grep -E ' qmc-(darwin|linux|windows)-[a-z0-9.]+\.tar\.gz$' "$sum_file" \
+            > "$RUNNER_TEMP/qmc-sums.txt" \
+            || { echo "::error::SHA256SUMS 里没有 qmc 的产物"; exit 1; }
+
+          count=$(wc -l < "$RUNNER_TEMP/qmc-sums.txt" | tr -d ' ')
+          echo "::notice::在 SHA256SUMS 里找到 $count 行 qmc 产物"
+          if [ "$count" -ne 6 ]; then
+            echo "::error::期望 6 个平台的产物，实际 $count 个"
+            exit 1
+          fi
+
+      - name: 改写 Formula
+        env:
+          VERSION: ${{ steps.calc.outputs.version }}
+          SHA_FILE: ${{ runner.temp }}/qmc-sums.txt
+        run: |
+          set -euo pipefail
+          python3 - Formula/qmc.rb <<'PY'
+          import os, re, sys
+
+          path, version = sys.argv[1], os.environ["VERSION"]
+          text = open(path, encoding="utf-8").read()
+
+          # 版本号：只改 class 里的 version 那一行。
+          text, n = re.subn(r'^  version "[^"]*"$', f'  version "{version}"',
+                            text, count=1, flags=re.M)
+          if n != 1:
+              sys.exit("没找到 version 行")
+
+          # 产物名 → sha256
+          shas = {}
+          for line in open(os.environ["SHA_FILE"], encoding="utf-8"):
+              parts = line.split()
+              if len(parts) == 2 and parts[1].startswith("qmc-"):
+                  shas[parts[1]] = parts[0]
+
+          # 每个 url 行后面紧跟的 sha256 行，按产物名配对。
+          # 用 url 行里的产物名做锚点，不用行号，改公式结构也不会串行。
+          # 产物名里允许点号：Windows 的是 qmc-windows-amd64.exe.tar.gz。
+          pattern = re.compile(
+              r'(url "[^"]*/(qmc-[a-z0-9.-]+\.tar\.gz)")\n(\s*)sha256 "[0-9a-f]{64}"')
+
+          def fix(match):
+              name = match.group(2)
+              sha = shas.get(name)
+              if sha is None:
+                  sys.exit(f"SHA256SUMS 里没有 {name}")
+              return f'{match.group(1)}\n{match.group(3)}sha256 "{sha}"'
+
+          text, n = pattern.subn(fix, text)
+          if n != 6:
+              sys.exit(f"期望改 6 个 sha256，实际 {n}")
+
+          open(path, "w", encoding="utf-8").write(text)
+          print(f"已更新 {path}: version={version}, {n} 个 sha256")
+          PY
+
+      - name: 校验 Formula
+        run: |
+          set -euo pipefail
+          # 语法错会让所有人的 brew 装不上，这里必须挡住。
+          ruby -c Formula/qmc.rb
+
+      - name: 提交
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- Formula/qmc.rb; then
+            echo "Formula 已经是最新，不用提交"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/qmc.rb
+          git commit -m "chore: bump qmc formula to ${{ steps.calc.outputs.version }}"
+          git push origin HEAD:main
+
+      - name: 确认 tap 能被 brew 认出
+        run: |
+          set -euo pipefail
+          # 模拟用户 tap 这个仓库，确认 formula 能被解析、版本号对得上。
+          brew tap yv927mt6t6-code/qmc "https://github.com/${{ github.repository }}.git" --force
+          # Homebrew 7 起，第三方 tap 要先信任才能加载。
+          brew trust yv927mt6t6-code/qmc
+          brew info yv927mt6t6-code/qmc/qmc

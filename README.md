@@ -20,11 +20,15 @@ macOS 和 Linux 上最省事的一种。Homebrew 自己管理下载与校验，
 装完不会有 macOS 的「已阻止，无法验证开发者」弹窗：
 
 ```bash
-brew tap yv927mt6t6-code/qmc
+brew tap yv927mt6t6-code/qmc https://github.com/yv927mt6t6-code/qmc-cli.git
+brew trust yv927mt6t6-code/qmc     # Homebrew 7 起，第三方 tap 要先信任
 brew install qmc
 
 qmc version        # 打印版本和 commit
 ```
+
+> `brew trust` 是 Homebrew 7 新增的要求：非官方的 tap 必须先信任才能装，
+> 所有第三方 tap 都是这样，不是本项目特有的。
 
 `qmc` 需要一个 `.env` 配置文件，Homebrew 不管这个。程序要的是
 一个「运行目录」—— `.env` 和 `qmc` 放在同一个目录，定时任务会指向它：
