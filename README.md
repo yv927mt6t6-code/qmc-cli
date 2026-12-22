@@ -14,6 +14,44 @@ Linux 用 systemd timer（没有 systemd 就退回 crontab），Windows 用「�
 
 ## 下载与安装
 
+### 方式一：Homebrew（推荐）
+
+macOS 和 Linux 上最省事的一种。Homebrew 自己管理下载与校验，
+装完不会有 macOS 的「已阻止，无法验证开发者」弹窗：
+
+```bash
+brew tap yv927mt6t6-code/qmc
+brew install qmc
+
+qmc version        # 打印版本和 commit
+```
+
+`qmc` 需要一个 `.env` 配置文件，Homebrew 不管这个。程序要的是
+一个「运行目录」—— `.env` 和 `qmc` 放在同一个目录，定时任务会指向它：
+
+```bash
+# 建运行目录，把 .env 放进去
+mkdir -p ~/.config/qmc
+cd ~/.config/qmc
+curl -sLO https://raw.githubusercontent.com/yv927mt6t6-code/qmc-cli/main/.env.example
+mv .env.example .env
+chmod 600 .env
+$EDITOR .env          # 至少填 QMC_PHONE / QMC_PASSWORD / QMC_PLACE_NAME
+
+# 运行目录里也要有一份 qmc（软链接到 Homebrew 装的那份）
+ln -sf $(which qmc) ~/.config/qmc/qmc
+
+# 登录一次，拿到考勤 token
+qmc login
+
+# 装定时任务
+cd ~/.config/qmc && qmc schedule install
+```
+
+`brew info qmc` 里也有同样的提示。
+
+### 方式二：下载 Release
+
 不用编译。到 [Releases](https://github.com/yv927mt6t6-code/qmc-cli/releases)
 下载对应平台的二进制，单个静态文件，目标机器上不需要装 Go。
 下面的下载链接都指向 `releases/latest/download/`，永远是最新版本。
@@ -29,7 +67,9 @@ Linux 用 systemd timer（没有 systemd 就退回 crontab），Windows 用「�
 
 每个平台一个 `.tar.gz` 包，里面就是那个单文件二进制。
 用打包的形式有两个好处：解出来的文件带可执行位（浏览器直接下的裸文件没有），
-而且用 `tar` 解包不会带上 macOS 的 quarantine 标记（见下面的小节）。
+而且 `tar` 解包不会给解出来的文件**新打上**「浏览器下载」的来源标记。
+不过 macOS 的 quarantine 标记在**下载那一步**就已经打上了，解包不会自动去掉，
+第一次运行仍可能被 Gatekeeper 拦一下（见下面的小节）。
 
 架构拿不准的话，macOS/Linux 跑 `uname -m`：输出 `arm64` 或 `aarch64` 就下 arm64，
 输出 `x86_64` 就下 amd64。Windows 在「系统信息」里看「系统类型」。
@@ -64,8 +104,8 @@ Windows 用 `certutil -hashfile qmc-windows-amd64.exe.tar.gz SHA256`，
 Gatekeeper 看到「未签名的可执行文件」就会弹窗拦一下，
 提示「无法验证开发者」，程序会卡在弹窗上不动。
 
-用 `tar` 解包不会把标记带过去，所以按上面的步骤走就不会遇到。
-万一还是弹了（比如用 Finder 双击解的包），有三个办法：
+这个标记是在**下载那一步**打上的，`tar` 解包不会自动去掉它，
+所以按上面的步骤走，第一次运行还是可能弹窗。三个办法：
 
 ```bash
 # 办法一（推荐）：去掉 quarantine 标记，一劳永逸
@@ -76,6 +116,13 @@ xattr -dr com.apple.quarantine ~/.local/qmc
 
 # 办法三：在 Finder 里右键这个文件 → 打开 → 弹窗里再点一次「打开」（只对这一个文件生效）
 ```
+
+> 用 `curl` 下载不受影响：`curl` 不打 quarantine 标记，下载下来的二进制直接能跑。
+> 用 Homebrew 装（见「方式一」）也不会有这个问题。
+>
+> 想要「下载即用、不弹窗」只有一条路：Apple Developer Program（付费，$99/年）
+> 签发 Developer ID 证书并做公证。本工具是命令行程序，不做公证也完全能用，
+> 上面的 `xattr` 一条命令就够。
 
 ```bash
 **2. 放好二进制**
@@ -95,6 +142,16 @@ qmc version        # 打印版本和 commit，确认跑的是哪个
 ```
 
 `qmc version` 会输出 `qmc v1.0.0` 和编译进去的 commit 号，跟 Release 对得上就说明装对了。
+
+> 用 Homebrew 装的话，二进制已经在 PATH 里，这一步改成一个软链接
+> （让定时任务指向运行目录里的那份）：
+>
+> ```bash
+> mkdir -p ~/.config/qmc
+> ln -sf $(which qmc) ~/.config/qmc/qmc
+> ```
+>
+> `.env` 也要放在 `~/.config/qmc` 里（见下面第 3 步）。
 
 Windows 上不用装，直接把 `qmc-windows-amd64.exe` 放进一个固定目录（比如 `C:\Tools\qmc`），
 再把那个目录加进系统 PATH：
@@ -126,6 +183,10 @@ mv .env.example .env
 chmod 600 .env
 $EDITOR .env
 ```
+
+> 用 Homebrew 装的话，把上面第一行换成 `cd ~/.config/qmc`。
+> 程序会先找当前目录，再找二进制所在目录 —— Homebrew 装的话二进制在
+> `/opt/homebrew/bin`，那里不该放 `.env`，所以还是放到运行目录里。
 
 最少要填三项：`QMC_PHONE`（登录手机号）、`QMC_PASSWORD`（账号密码）、
 `QMC_PLACE_NAME`（考勤点名称）。通知和节假日判断可以不填，

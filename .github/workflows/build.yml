@@ -114,8 +114,10 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # 每个平台再打一个 tar.gz：用 tar 解包不会带上 macOS 的 quarantine 标记，
+      # 每个平台再打一个 tar.gz：解出来的文件带可执行位，
       # 从终端解下来就能直接跑，不会弹「无法验证开发者」。
+      # 注意 quarantine 标记是下载时打上的，tar 解包不会去掉它 ——
+      # 用户第一次运行前可能还要 xattr -d com.apple.quarantine（README 有写）。
       # artifact 往返会丢掉可执行位，打包前先 chmod +x，
       # 否则解出来的二进制跑起来是 permission denied。
       - name: 打成 tar.gz
