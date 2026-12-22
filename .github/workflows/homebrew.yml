@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 要同步的 Release 标签（例如 v1.1.0）
+        description: 要同步的 Release 标签（例如 v1.2.0）
         required: true
 
 permissions:
