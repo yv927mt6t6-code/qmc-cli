@@ -318,7 +318,10 @@ make fuzz                  # 差分 fuzz：随机输入与旧实现（godotenv /
 | `check` | `gofmt` 检查、`go vet`、`go test`、竞态检测 |
 | `build` | 交叉编译六个平台，逐个查体积，linux/amd64 额外跑一次 `qmc version` 冒烟 |
 | `package` | 汇总六个产物，生成 `SHA256SUMS`，打成 `qmc-binaries` artifact |
-| `release` | 只在打 `v*` 标签时跑，把六个二进制和 `SHA256SUMS` 挂到 GitHub Release |
+| `release` | 只在打 `v*` 标签时跑，把六个二进制和 `SHA256SUMS` 挂到 GitHub Release，发完自动触发 `homebrew.yml` 更新 Formula |
+
+打完标签不用管 Homebrew：Release 发出来后 CI 会自动更新 `Formula/qmc.rb`
+里的版本号和六个平台的 sha256，`brew upgrade` 就能拿到新版。
 
 六个平台是 darwin / linux / windows × amd64 / arm64，产物是静态单文件，
 不依赖目标机器上装 Go。哪个平台编译失败，只有那一个矩阵项挂掉。
@@ -332,6 +335,7 @@ git tag v1.2.0 && git push origin v1.2.0
 ```
 
 Release 页面下载对应平台的 `.tar.gz` 包即可，不用自己编译。
+Homebrew 的 Formula 由 `homebrew.yml` 在 Release 发布后自动更新，不需要手动触发。
 
 ## 依赖
 
