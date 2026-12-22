@@ -120,9 +120,14 @@ func TestToolsList(t *testing.T) {
 			t.Errorf("%v 该有 inputSchema", tool["name"])
 		}
 	}
-	for _, want := range []string{"qmc_login", "qmc_status", "qmc_checkin", "qmc_locations", "qmc_configs_get", "qmc_configs_set"} {
+	for _, want := range []string{"qmc_login", "qmc_status", "qmc_checkin", "qmc_list", "qmc_configs"} {
 		if !names[want] {
 			t.Errorf("工具清单里少了 %s", want)
+		}
+	}
+	for _, retired := range []string{"qmc_locations", "qmc_configs_get", "qmc_configs_set"} {
+		if names[retired] {
+			t.Errorf("工具清单里不该再有 %s", retired)
 		}
 	}
 }
@@ -180,10 +185,10 @@ func TestUnknownToolIsReportedAsError(t *testing.T) {
 	}
 }
 
-// qmc_configs_set 要真的写进 .env。
-func TestConfigsSetWritesEnv(t *testing.T) {
+// qmc_configs 给了 key 与 value 时要真的写进 .env。
+func TestConfigsWritesEnv(t *testing.T) {
 	server := newTestServer(t, "QMC_PLACE_NAME=旧点位\n")
-	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs_set","arguments":{"key":"QMC_PLACE_NAME","value":"新园区"}}}`)
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs","arguments":{"key":"QMC_PLACE_NAME","value":"新园区"}}}`)
 	result, ok := results[0]["result"].(map[string]any)
 	if !ok {
 		t.Fatalf("该有 result：%v", results[0])
@@ -201,9 +206,9 @@ func TestConfigsSetWritesEnv(t *testing.T) {
 }
 
 // 清单外的键要拒绝，不能写进 .env。
-func TestConfigsSetRejectsUnknownKey(t *testing.T) {
+func TestConfigsRejectsUnknownKey(t *testing.T) {
 	server := newTestServer(t, "QMC_PLACE_NAME=旧点位\n")
-	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs_set","arguments":{"key":"QMC_NOPE","value":"1"}}}`)
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs","arguments":{"key":"QMC_NOPE","value":"1"}}}`)
 	result := results[0]["result"].(map[string]any)
 	if result["isError"] != true {
 		t.Errorf("该报错，实际 %v", result)
@@ -215,9 +220,9 @@ func TestConfigsSetRejectsUnknownKey(t *testing.T) {
 }
 
 // 敏感项要打码，不能明文出现在结果里。
-func TestConfigsGetMasksSecrets(t *testing.T) {
+func TestConfigsListMasksSecrets(t *testing.T) {
 	server := newTestServer(t, "QMC_PASSWORD=secret-value\n")
-	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs_get","arguments":{}}}`)
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs","arguments":{}}}`)
 	result := results[0]["result"].(map[string]any)
 	content := result["content"].([]any)[0].(map[string]any)["text"].(string)
 	if strings.Contains(content, "secret-value") {
@@ -225,6 +230,64 @@ func TestConfigsGetMasksSecrets(t *testing.T) {
 	}
 	if !strings.Contains(content, config.MaskedValue) {
 		t.Errorf("该打码：%q", content)
+	}
+}
+
+// qmc_configs 不给参数时要列出配置项。
+func TestConfigsListShowsItems(t *testing.T) {
+	server := newTestServer(t, "QMC_PLACE_NAME=示例园区\n")
+	results := run(t, server, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs","arguments":{}}}`)
+	result := results[0]["result"].(map[string]any)
+	if result["isError"] != false {
+		t.Fatalf("不该是错误：%v", result)
+	}
+	content := result["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(content, "QMC_PLACE_NAME") {
+		t.Errorf("该列出配置项：%q", content)
+	}
+}
+
+// 只给 key 不给 value（或反之）要报错，说明两种模式怎么用。
+func TestConfigsRequiresBothKeyAndValue(t *testing.T) {
+	server := newTestServer(t, "QMC_PLACE_NAME=旧点位\n")
+	cases := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs","arguments":{"key":"QMC_PLACE_NAME"}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"qmc_configs","arguments":{"value":"新园区"}}}`,
+	}
+	for _, line := range cases {
+		results := run(t, server, line)
+		result := results[0]["result"].(map[string]any)
+		if result["isError"] != true {
+			t.Errorf("该报错，实际 %v", result)
+			continue
+		}
+		content := result["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(content, "key") || !strings.Contains(content, "value") {
+			t.Errorf("该说明 key 与 value 怎么给：%q", content)
+		}
+	}
+	data, _ := os.ReadFile(server.cfg.EnvFile)
+	if strings.Contains(string(data), "新园区") {
+		t.Errorf("不该写进 .env：\n%s", data)
+	}
+}
+
+// 旧工具名要给出改名提示，而不是当成没这个工具。
+func TestRetiredToolNameSuggestsNewName(t *testing.T) {
+	server := newTestServer(t, "")
+	cases := map[string]string{
+		"qmc_locations":   "qmc_list",
+		"qmc_configs_get": "qmc_configs",
+		"qmc_configs_set": "qmc_configs",
+	}
+	for old, fresh := range cases {
+		text, isError := server.callTool(old, map[string]any{})
+		if !isError {
+			t.Errorf("调 %s 该是错误", old)
+		}
+		if !strings.Contains(text, fresh) {
+			t.Errorf("调 %s 该提示新名字 %s，实际 %q", old, fresh, text)
+		}
 	}
 }
 

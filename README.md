@@ -504,8 +504,8 @@ Claude Desktop、Cursor 这类客户端可以直接调用：
 }
 ```
 
-工具：`qmc_login`、`qmc_status`、`qmc_checkin`、`qmc_locations`、
-`qmc_configs_get`、`qmc_configs_set`。
+工具：`qmc_login`、`qmc_status`、`qmc_checkin`、`qmc_list`、`qmc_configs`。
+`qmc_configs` 不带参数时列出配置项，给了 `key` 与 `value` 就改一项。
 服务读的是同一份 `.env`，token 过期时程序自己续期。
 `qmc_checkin` 会真的提交考勤记录，除非把 `dry_run` 设成 true。
 
