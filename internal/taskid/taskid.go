@@ -17,5 +17,7 @@ const (
 	Short = "qmc-auto-sign"
 
 	// LogDirName 是日志目录名（用户主目录下的隐藏目录）。
-	LogDirName = ".com.qmc.auto-sign"
+	// 日志目录不再跟着定时任务标识走：日志属于 qmc CLI 本身，
+	// 而不是某一次自动签到任务。
+	LogDirName = ".com.qmc.cli"
 )

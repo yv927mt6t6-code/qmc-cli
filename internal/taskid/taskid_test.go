@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// 三个名字必须同源：短名由标识派生，日志目录名就是标识加个点。
+// 短名由标识派生；日志目录名是 CLI 自己的名字。
 func TestNamesAreDerivedFromLabel(t *testing.T) {
 	if Label != "com.qmc.auto-sign" {
 		t.Errorf("标识变了：%q", Label)
@@ -17,8 +17,8 @@ func TestNamesAreDerivedFromLabel(t *testing.T) {
 	if Short != derived {
 		t.Errorf("短名 %q 该由标识 %q 派生出 %q", Short, Label, derived)
 	}
-	if LogDirName != "."+Label {
-		t.Errorf("日志目录名 %q 该是 %q", LogDirName, "."+Label)
+	if LogDirName != ".com.qmc.cli" {
+		t.Errorf("日志目录名 %q 该是 %q", LogDirName, ".com.qmc.cli")
 	}
 }
 

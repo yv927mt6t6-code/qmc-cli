@@ -55,7 +55,7 @@ func readLogFile(t *testing.T) string {
 	return string(data)
 }
 
-// 没设 QMC_LOG_DIR 时，日志要落在跟定时任务标识对应的目录里。
+// 没设 QMC_LOG_DIR 时，日志要落在 taskid 定义的默认目录里。
 func TestDefaultDirFollowsTaskID(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// 默认日志目录跟定时任务标识同名，改名时两边不会走散。
+// 默认日志目录由 taskid 统一定义。
 func TestDefaultLogDirFollowsTaskID(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
