@@ -35,6 +35,7 @@ type Config struct {
 	Phone              string
 	Password           string
 	OrgID              string
+	OrgName            string
 	AppID              string
 	ClientID           string
 	Referer            string
@@ -125,6 +126,7 @@ func LoadFrom(envFile string) (*Config, error) {
 		Phone:              values["QMC_PHONE"],
 		Password:           values["QMC_PASSWORD"],
 		OrgID:              values["QMC_ORG_ID"],
+		OrgName:            values["QMC_ORG_NAME"],
 		AppID:              envDefault(values, "QMC_APP_ID", api.AttendanceAppID),
 		ClientID:           envDefault(values, "QMC_CLIENT_ID", api.AttendanceClientID),
 		Referer:            values["QMC_ATTENDANCE_REFERER"],
@@ -339,8 +341,8 @@ func SaveValue(cfg *Config, key, value string) error {
 
 // UpdateFile 批量更新配置并立刻落盘。
 func UpdateFile(cfg *Config, updates map[string]string) error {
-	for key, value := range updates {
-		cfg.Set(key, value)
+	for _, key := range sortedKeys(updates) {
+		cfg.Set(key, updates[key])
 	}
 	return cfg.SaveEnv()
 }

@@ -29,6 +29,7 @@ type statusState struct {
 	Profile  api.UserProfile     `json:"profile"`
 	Places   []api.Location      `json:"places"`
 	Records  []api.CheckinRecord `json:"records"`
+	Selected string              `json:"selected"`
 }
 
 type Server struct {
@@ -148,8 +149,12 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	parsed := api.ParseAttendanceState(state)
 	result.Profile = parsed.Profile
+	if result.Profile.Company == "" {
+		result.Profile.Company = s.cfg.OrgName
+	}
 	result.Places = parsed.Locations
 	result.Records = api.ParseCheckinRecords(state)
+	result.Selected = s.cfg.PlaceName
 	writeJSON(w, http.StatusOK, map[string]any{"status": result})
 }
 
@@ -370,6 +375,8 @@ func indexHandler(version string) http.HandlerFunc {
 	content := strings.Replace(string(page), "{{.Version}}", version, 1)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-QMC-UI-Version", "v2")
 		_, _ = w.Write([]byte(content))
 	}
 }

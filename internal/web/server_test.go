@@ -83,10 +83,11 @@ func get(t *testing.T, url string) (int, string) {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(response.Body)
+	bodyBytes, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
+	body := string(bodyBytes)
 	return response.StatusCode, string(body)
 }
 
@@ -159,7 +160,7 @@ func TestCheckinPreviewRendersFallbacks(t *testing.T) {
 	}
 	source := string(page)
 	for _, expected := range []string{
-		"text(r.userName)", "text(r.placeName)", "text(r.slotLabel)", "text(r.detail)",
+		"text(r.userName)", "const place=text(r.placeName)", "text(r.slotLabel)", "const detailValue=text(r.detail,'—')",
 		"r.lng===undefined?'—':r.lng", "r.offsetM===undefined?'—':Number(r.offsetM).toFixed(1)",
 	} {
 		if !strings.Contains(source, expected) {
@@ -239,12 +240,50 @@ func TestDecodeJSONRejectsInvalidInput(t *testing.T) {
 
 func TestIndexRenders(t *testing.T) {
 	server, _ := testServer(t, testEnv)
-	code, body := get(t, server.URL+"/")
-	if code != http.StatusOK || !strings.Contains(body, "qmc 考勤面板") {
+	response, err := http.Get(server.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	bodyBytes, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(bodyBytes)
+	code := response.StatusCode
+	if got := response.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("首页应禁止缓存，实际 Cache-Control=%q", got)
+	}
+	if got := response.Header.Get("X-QMC-UI-Version"); got != "v2" {
+		t.Fatalf("首页应标记界面版本，实际 X-QMC-UI-Version=%q", got)
+	}
+	if code != http.StatusOK || !strings.Contains(body, "量子密信命令行控制台") {
 		t.Fatalf("首页应渲染，实际 %d：%q", code, body)
 	}
 	if !strings.Contains(body, "登录") {
 		t.Fatal("首页应包含登录表单")
+	}
+}
+
+func TestStatusIncludesSelectedPlace(t *testing.T) {
+	server, _ := testServer(t, testEnv+"\nQMC_PLACE_NAME=示例园区\n")
+	code, body := get(t, server.URL+"/api/status")
+	if code != http.StatusOK {
+		t.Fatalf("状态读取该返回 200，实际 %d：%s", code, body)
+	}
+	if !strings.Contains(body, `"selected":"示例园区"`) {
+		t.Fatalf("状态响应该包含本地默认考勤点：%s", body)
+	}
+}
+
+func TestStatusUsesOrgNameForCompanyFallback(t *testing.T) {
+	server, _ := testServer(t, testEnv+"\nQMC_ORG_NAME=示例科技\n")
+	code, body := get(t, server.URL+"/api/status")
+	if code != http.StatusOK {
+		t.Fatalf("状态读取该返回 200，实际 %d：%s", code, body)
+	}
+	if !strings.Contains(body, `"company":"示例科技"`) {
+		t.Fatalf("状态响应该用组织名兜底公司：%s", body)
 	}
 }
 

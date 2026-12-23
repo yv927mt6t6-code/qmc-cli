@@ -125,3 +125,28 @@ func TestEnvFileKeepsCommentsAndOrder(t *testing.T) {
 		t.Errorf("键顺序变了：\n%s", text)
 	}
 }
+
+// 新键按字典序追加，避免 map 遍历导致每次保存顺序不稳定。
+func TestEnvFileAppendsKeysSorted(t *testing.T) {
+	path := writeEnvFile(t, envFileTemplate)
+	cfg, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("读取：%v", err)
+	}
+	if err := UpdateFile(cfg, map[string]string{
+		"Z_FIRST":  "first",
+		"A_SECOND": "second",
+	}); err != nil {
+		t.Fatalf("写回：%v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读取文件：%v", err)
+	}
+	text := string(data)
+	first := strings.Index(text, "A_SECOND")
+	second := strings.Index(text, "Z_FIRST")
+	if first < 0 || second < 0 || first > second {
+		t.Fatalf("新键该按字典序追加：\n%s", text)
+	}
+}

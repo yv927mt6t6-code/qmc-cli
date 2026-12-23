@@ -61,10 +61,13 @@ func RunLogin(cfg *config.Config, options Options) int {
 	}
 
 	profile, _ := fetchProfile(cfg, token)
-	// 组织 id 以 .env 里存的为准：那是登录时从密信接口取回来的「当前组织」，
-	// 考勤接口 get/user 的 companyId 只是顺带给的同一个值。
+	// 组织信息以 .env 里存的为准：那是登录时从密信接口取回来的「当前组织」，
+	// 考勤接口 get/user 的 companyId 只是顺带给的同一个值，通常不带组织名。
 	if cfg.OrgID != "" {
 		profile.OrgID = cfg.OrgID
+	}
+	if profile.Company == "" {
+		profile.Company = cfg.OrgName
 	}
 	if profile.Name == "" {
 		profile.Phone = user

@@ -45,6 +45,7 @@ var AllowedKeys = []KeySpec{
 	{Key: "QMC_PASSWORD", Group: "账号与登录", Description: "登录密码", Secret: true},
 	{Key: "QMC_ATTENDANCE_TOKEN", Group: "账号与登录", Description: "考勤 token，qmc login 会自动写入", Secret: true},
 	{Key: "QMC_ORG_ID", Group: "账号与登录", Description: "当前组织 id，qmc login 会自动写入"},
+	{Key: "QMC_ORG_NAME", Group: "账号与登录", Description: "当前组织名称，qmc login 会自动写入"},
 	{Key: "QMC_ATTENDANCE_REFERER", Group: "账号与登录", Description: "请求头里的 referer，一般不用改"},
 
 	{Key: "QMC_PLACE_NAME", Group: "签到点与坐标", Description: "默认签到用的考勤点名称"},

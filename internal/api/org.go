@@ -24,34 +24,38 @@ type OrgInfo struct {
 // 这套接口必须带国密信封：会话密钥用服务端 SM2 公钥封装，
 // 请求体用会话密钥做 SM4 加密，再用会话密钥算 HMAC-SM3 签名。
 type SealClient struct {
-	http    *HTTPClient
-	session *SealSession
-	loginID string
-	ticket  string
-	appID   string
-	orgID   string
+	http       *HTTPClient
+	session    *SealSession
+	loginID    string
+	ticket     string
+	appID      string
+	orgID      string
+	sessionFor func() (*SealSession, error)
 }
 
 // NewSealClient 造一个密信接口客户端，ticket 是 CAS 票据。
 // orgID 是当前组织 id：App 登录之后的每个请求都带 X-Cas-OrgId 头，
 // 还没有组织 id 时留空即可。
 func NewSealClient(loginID, ticket, appID, orgID string, timeout time.Duration) (*SealClient, error) {
-	session, err := NewSealSession()
-	if err != nil {
-		return nil, err
-	}
 	return &SealClient{
-		http:    NewHTTPClient(timeout),
-		session: session,
-		loginID: loginID,
-		ticket:  ticket,
-		appID:   appID,
-		orgID:   orgID,
+		http:       NewHTTPClient(timeout),
+		sessionFor: NewSealSession,
+		loginID:    loginID,
+		ticket:     ticket,
+		appID:      appID,
+		orgID:      orgID,
 	}, nil
 }
 
 // FetchOrgInfo 查询当前账号所属的组织列表。
 func (c *SealClient) FetchOrgInfo(payload map[string]any) ([]OrgInfo, error) {
+	if c.session == nil {
+		session, err := c.sessionFor()
+		if err != nil {
+			return nil, err
+		}
+		c.session = session
+	}
 	plain, err := CompactJSON(payload)
 	if err != nil {
 		return nil, fmt.Errorf("序列化请求体失败: %w", err)
@@ -61,6 +65,19 @@ func (c *SealClient) FetchOrgInfo(payload map[string]any) ([]OrgInfo, error) {
 		return nil, err
 	}
 	return parseOrgInfo(data)
+}
+
+// MainOrg 从组织列表里取主组织；没有主组织时退回第一条。
+func MainOrg(list []OrgInfo) (OrgInfo, bool) {
+	if len(list) == 0 {
+		return OrgInfo{}, false
+	}
+	for _, item := range list {
+		if item.MainOrg {
+			return item, true
+		}
+	}
+	return list[0], true
 }
 
 // post 发一次加密请求：明文进、密文 JSON 出。
@@ -168,17 +185,4 @@ func boolValue(value any) bool {
 	default:
 		return false
 	}
-}
-
-// MainOrgID 从组织列表里取主组织的 id（mainOrg == true 那条）。
-func MainOrgID(list []OrgInfo) string {
-	for _, item := range list {
-		if item.MainOrg {
-			return item.OrgID
-		}
-	}
-	if len(list) > 0 {
-		return list[0].OrgID
-	}
-	return ""
 }
