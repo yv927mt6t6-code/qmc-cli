@@ -47,17 +47,17 @@ type CheckinClient interface {
 
 // CheckinResult 是一次手动签到的结果。
 type CheckinResult struct {
-	UserName  string
-	PlaceName string
-	Slot      int
-	SlotLabel string
-	DryRun    bool
-	Lng       float64
-	Lat       float64
-	OffsetM   float64
-	Detail    string
-	Record    api.CheckinRecord
-	HasRecord bool
+	UserName  string            `json:"userName"`
+	PlaceName string            `json:"placeName"`
+	Slot      int               `json:"slot"`
+	SlotLabel string            `json:"slotLabel"`
+	DryRun    bool              `json:"dryRun"`
+	Lng       float64           `json:"lng"`
+	Lat       float64           `json:"lat"`
+	OffsetM   float64           `json:"offsetM"`
+	Detail    string            `json:"detail"`
+	Record    api.CheckinRecord `json:"record"`
+	HasRecord bool              `json:"hasRecord"`
 }
 
 // Checkin 手动打一次卡：选点 → 判场次 → 随机取点 → 校验 → 提交。
