@@ -169,7 +169,7 @@ tbody tr:hover{background:rgba(255,255,255,.025)}
 <a class="skip" href="#main">跳到主要内容</a>
 <div class="app">
 <aside class="sidebar" id="sidebar" aria-label="主导航">
- <div class="brand"><div class="mark" aria-hidden="true">Q</div><div><div class="brand-title">qmc 控制台</div><div class="brand-sub">考勤自动化 · 本机</div></div></div>
+ <div class="brand"><div class="mark" aria-hidden="true">Q</div><div><div class="brand-title">量子密信命令行控制台</div><div class="brand-sub">考勤自动化 · 本机</div></div></div>
  <div class="nav-label">运行</div>
  <nav class="nav" aria-label="页面导航">
   <button type="button" data-page="status" aria-current="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-6 4 3 5-7 4 4"/><path d="M3 21h18"/></svg><span>状态总览</span></button>
@@ -267,7 +267,7 @@ function empty(icon,title,sub){return `<div class="empty"><div class="empty-icon
 function notice(kind,title,message){return `<div class="notice ${kind}" role="alert"><div><strong>${escapeHTML(title)}</strong><p>${escapeHTML(message)}</p></div></div>`}
 function loading(id,on){const spinner=$(id+'-spinner');if(spinner)spinner.classList.toggle('hidden',!on)}
 function message(id,kind,title,text){const target=$(id);if(!target)return;target.innerHTML=text?notice(kind,title,text):''}
-function showPage(name){pages.forEach(item=>{const el=$('page-'+item);if(el)el.classList.toggle('open',item===name)});document.querySelectorAll('.nav button').forEach(btn=>btn.setAttribute('aria-current',btn.dataset.page===name?'true':'false'));$('top-title').textContent=titles[name]||'qmc 控制台';if(sidebarOpen)toggleSidebar()}
+function showPage(name){pages.forEach(item=>{const el=$('page-'+item);if(el)el.classList.toggle('open',item===name)});document.querySelectorAll('.nav button').forEach(btn=>btn.setAttribute('aria-current',btn.dataset.page===name?'true':'false'));$('top-title').textContent=titles[name]||'量子密信命令行控制台';if(sidebarOpen)toggleSidebar()}
 function toggleSidebar(){const sidebar=$('sidebar');sidebarOpen=!sidebarOpen;sidebar.classList.toggle('open',sidebarOpen);document.querySelector('.menu-toggle').setAttribute('aria-expanded',String(sidebarOpen))}
 function openModal(){if(!state.preview)return;$('confirm-overlay').classList.add('open');$('confirm-text').value='';$('checkin-confirm-button').disabled=true;$('confirm-text').focus()}
 function closeModal(){$('confirm-overlay').classList.remove('open')}
