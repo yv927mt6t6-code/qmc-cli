@@ -160,6 +160,19 @@ func (c *Config) FileKeys() []string {
 
 // saveEnv 把改动写回 .env：保留原有注释与键顺序，已存在的键就地替换，
 // 新键追加到末尾。只写回 .env 里出现过的键，进程环境变量不会污染文件。
+// RemoveKey 从内存配置和 .env 文件里删除一个键。
+// 文件里本来就没有这个键时静默成功。
+func (c *Config) RemoveKey(key string) error {
+	if c.fileValues == nil {
+		c.fileValues = map[string]string{}
+	}
+	delete(c.fileValues, key)
+	if c.values != nil {
+		delete(c.values, key)
+	}
+	return c.SaveEnv()
+}
+
 // SaveEnv 把改动写回 .env：保留原有注释与键顺序，已存在的键就地替换。
 func (c *Config) SaveEnv() error {
 	if err := os.MkdirAll(filepath.Dir(c.EnvFile), 0o700); err != nil {

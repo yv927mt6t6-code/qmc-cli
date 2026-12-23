@@ -292,11 +292,21 @@ func (s *Server) handleUpdateConfigs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"errors": fieldErrors})
 		return
 	}
-	if err := config.UpdateFile(s.cfg, updates); err != nil {
-		writeError(w, http.StatusInternalServerError, "写入 .env 失败")
-		return
+	updated := 0
+	for key, value := range updates {
+		var err error
+		if value == "" {
+			err = s.cfg.RemoveKey(key)
+		} else {
+			err = config.UpdateFile(s.cfg, map[string]string{key: value})
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "写入 .env 失败")
+			return
+		}
+		updated++
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"updated": len(updates)})
+	writeJSON(w, http.StatusOK, map[string]any{"updated": updated})
 }
 
 type scheduleState struct {
