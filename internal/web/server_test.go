@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +22,12 @@ type fakeCheckinClient struct {
 }
 
 func (f *fakeCheckinClient) PickVerifiedLocation(state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error) {
-	return api.PickedLocation{Lng: 121.4, Lat: 30.9, Detail: "示例园区"}, nil
+	return api.PickedLocation{
+		Lng:    121.4,
+		Lat:    30.9,
+		Center: [2]float64{121.400100, 30.900100},
+		Detail: "示例园区",
+	}, nil
 }
 
 func (f *fakeCheckinClient) SubmitClock(lng, lat float64, clockWay, clockURL, clockAddressURL string) (map[string]any, error) {
@@ -57,6 +63,7 @@ func testServer(t *testing.T, initial string) (*httptest.Server, *fakeCheckinCli
 		return map[string]any{
 			"effectiveTime": []any{"07:00-09:30"},
 			"userInfo": map[string]any{
+				"realname": "张三",
 				"groupPlaceList": []any{
 					map[string]any{"placeName": "示例园区", "lng": "121.400000", "lat": "30.900000", "placeRange": "100"},
 				},
@@ -113,6 +120,54 @@ func TestUnconfirmedCheckinDoesNotSubmit(t *testing.T) {
 	}
 	if client.submits != 0 {
 		t.Fatalf("未确认不该提交，实际 %d 次", client.submits)
+	}
+}
+
+func TestCheckinPreviewJSONFields(t *testing.T) {
+	server, client := testServer(t, testEnv)
+	code, body := postJSON(t, server.URL+"/api/checkin", `{"place":"示例园区","confirm":false}`)
+	if code != http.StatusOK {
+		t.Fatalf("预检该返回 200，实际 %d：%s", code, body)
+	}
+	var payload struct {
+		Result map[string]any `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatalf("预检响应不是合法 JSON：%v\n%s", err, body)
+	}
+	result := payload.Result
+	for _, key := range []string{"userName", "placeName", "slotLabel", "detail", "lng", "lat", "offsetM"} {
+		if _, ok := result[key]; !ok {
+			t.Fatalf("预检响应缺 %s：%s", key, body)
+		}
+	}
+	if result["userName"] != "张三" || result["placeName"] != "示例园区" || result["slotLabel"] != "上班卡" || result["detail"] != "示例园区" {
+		t.Fatalf("预检缺少用户、点位、场次或详情：%s", body)
+	}
+	if result["lng"] != 121.4 || result["lat"] != 30.9 || result["offsetM"].(float64) <= 0 {
+		t.Fatalf("预检缺少坐标或偏移：%s", body)
+	}
+	if result["dryRun"] != true || client.submits != 0 {
+		t.Fatalf("预检必须是未提交：%s / %d 次", body, client.submits)
+	}
+}
+
+func TestCheckinPreviewRendersFallbacks(t *testing.T) {
+	page, err := static.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	for _, expected := range []string{
+		"${text(r.userName)}", "${text(r.placeName)}", "${text(r.slotLabel)}", "${text(r.detail)}",
+		"${r.lng===undefined?'—':r.lng}", "${r.lat===undefined?'—':r.lat}", "${r.offsetM===undefined?'—':Number(r.offsetM).toFixed(1)}",
+	} {
+		if !strings.Contains(source, expected) {
+			t.Fatalf("预检渲染缺空值兜底 %s", expected)
+		}
+	}
+	if strings.Contains(source, "${r.userName}") || strings.Contains(source, "${r.offsetM}") {
+		t.Fatal("预检渲染不得直接输出可能为 undefined 的字段")
 	}
 }
 
