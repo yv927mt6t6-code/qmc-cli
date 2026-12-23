@@ -498,7 +498,7 @@ qmc web-serve
 qmc web-serve --addr 127.0.0.1:18080
 ```
 
-界面提供状态、打卡、配置与定时任务四页。打卡先预检；预检响应固定包含
+界面使用深色本机操作台，提供状态、打卡、配置与定时任务四页。打卡先预检；预检响应固定包含
 `result.userName` / `placeName` / `slotLabel` / `detail` / `lng` / `lat` / `offsetM`，
 缺失值显示「—」而不是 `undefined`。浏览器里输入「确认」
 后才会提交真实记录。配置接口只接受 `.env` 清单里的键，值先校验再写入；

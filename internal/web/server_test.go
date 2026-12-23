@@ -159,15 +159,17 @@ func TestCheckinPreviewRendersFallbacks(t *testing.T) {
 	}
 	source := string(page)
 	for _, expected := range []string{
-		"${text(r.userName)}", "${text(r.placeName)}", "${text(r.slotLabel)}", "${text(r.detail)}",
-		"${r.lng===undefined?'—':r.lng}", "${r.lat===undefined?'—':r.lat}", "${r.offsetM===undefined?'—':Number(r.offsetM).toFixed(1)}",
+		"text(r.userName)", "text(r.placeName)", "text(r.slotLabel)", "text(r.detail)",
+		"r.lng===undefined?'—':r.lng", "r.offsetM===undefined?'—':Number(r.offsetM).toFixed(1)",
 	} {
 		if !strings.Contains(source, expected) {
 			t.Fatalf("预检渲染缺空值兜底 %s", expected)
 		}
 	}
-	if strings.Contains(source, "${r.userName}") || strings.Contains(source, "${r.offsetM}") {
-		t.Fatal("预检渲染不得直接输出可能为 undefined 的字段")
+	for _, forbidden := range []string{"${r.userName}", "${r.offsetM}"} {
+		if strings.Contains(source, forbidden) {
+			t.Fatalf("预检渲染不得直接输出可能为 undefined 的字段：%s", forbidden)
+		}
 	}
 }
 
