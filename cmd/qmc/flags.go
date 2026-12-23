@@ -16,6 +16,7 @@ var knownCommands = []string{
 	"login",
 	"notify-test", "schedule", "version",
 	"mcp-serve",
+	"web-serve",
 }
 
 // renamedCommands 记着改过名的老命令：用户敲老名字时直接告诉他新名字。
@@ -67,6 +68,7 @@ type flagSet struct {
 	use         *string
 	sets        *setValues
 	showSecrets *bool
+	addr        *string
 }
 
 // newFlagSet 按子命令注册 flag。
@@ -122,6 +124,10 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 	case "mcp-serve":
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
+	case "web-serve":
+		set.addr = flags.String("addr", "127.0.0.1:8080", "监听地址（默认只绑 loopback；改成 0.0.0.0 会暴露本机服务）")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
 	default:
 		// 未知子命令由 main 处理，这里先给一个通用集合。
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
@@ -174,6 +180,9 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.showSecrets != nil {
 		options.ShowSecrets = *s.showSecrets
+	}
+	if s.addr != nil {
+		options.Addr = *s.addr
 	}
 	return options
 }

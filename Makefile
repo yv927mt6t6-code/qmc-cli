@@ -42,6 +42,7 @@ GARBLE    ?= $(shell command -v garble 2>/dev/null || ls $(GOBIN_DIR)/garble 2>/
 # 不支持就照常编译，别把构建搞挂。
 GO_EXPERIMENT := $(shell GOEXPERIMENT=nojsonv2 $(GO) list ./$(PKG) >/dev/null 2>&1 && echo nojsonv2)
 GOENV        := $(if $(GO_EXPERIMENT),GOEXPERIMENT=$(GO_EXPERIMENT))
+GO_TAGS      := -tags nethttpomithttp2
 
 .DEFAULT_GOAL := help
 
@@ -57,11 +58,11 @@ help: ## 显示所有可用目标
 
 .PHONY: build
 build: ## 编译本机平台的可执行文件到 ./qmc
-	$(GOENV) $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
+	$(GOENV) $(GO) build $(GO_TAGS) -trimpath -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
 
 .PHONY: race
 race: ## 打开数据竞争检测跑一遍测试
-	$(GOENV) $(GO) test -race -count=1 ./...
+	$(GOENV) $(GO) test $(GO_TAGS) -race -count=1 ./...
 
 .PHONY: fuzz
 fuzz: ## 差分 fuzz：随机输入与旧实现（godotenv / 正则）逐条比对
@@ -116,7 +117,7 @@ define BUILD_TARGET
 .PHONY: build-$(1)-$(2)
 build-$(1)-$(2): ## 交叉编译 $(1)/$(2)
 	@mkdir -p $(DIST_DIR)
-	CGO_ENABLED=0 GOOS=$(1) GOARCH=$(2) $(GOENV) $(GO) build -trimpath -ldflags '$(LDFLAGS)' \
+	CGO_ENABLED=0 GOOS=$(1) GOARCH=$(2) $(GOENV) $(GO) build $(GO_TAGS) -trimpath -ldflags '$(LDFLAGS)' \
 		-o $(DIST_DIR)/$(BINARY)-$(1)-$(2)$(if $(filter windows,$(1)),.exe) $(PKG)
 endef
 

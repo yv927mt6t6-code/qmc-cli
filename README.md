@@ -328,6 +328,7 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc schedule print` | 打印定时任务配置 |
 | `qmc notify-test` | 发一条测试通知（会真的发出去） |
 | `qmc mcp-serve` | 以 MCP 服务的方式跑起来（stdio），供大模型调用 |
+| `qmc web-serve` | 打开本机网页面板（默认 `127.0.0.1:8080`） |
 
 常用参数：
 
@@ -488,6 +489,25 @@ tail -50 ~/.com.qmc.auto-sign/sign.log
 | `QMC_PROJECT_DIR` | 运行目录（`.env` 默认在它下面） |
 | `QMC_ENV_FILE` | 直接指定 `.env` 的完整路径 |
 
+## 网页面板
+
+`qmc web-serve` 启动一个只依赖标准库的本机 HTTP 服务：
+
+```bash
+qmc web-serve
+qmc web-serve --addr 127.0.0.1:18080
+```
+
+界面提供状态、打卡、配置与定时任务四页。打卡先预检；浏览器里输入「确认」
+后才会提交真实记录。配置接口只接受 `.env` 清单里的键，值先校验再写入；
+敏感项固定打码。定时任务页只读，不能在网页里安装或卸载。
+没有可用 token 时会先要求用同一账号登录；网页里的登录会把新 token 写进 `.env`，
+但不会回显或保存密码。
+
+服务默认只监听 loopback。不要把它暴露到局域网：接口能读取本地配置状态、
+续期 token、写入 `.env`，并在显式确认后提交考勤记录。
+如果必须改地址，至少保留本机防火墙限制，并自行承担暴露风险。
+
 ## 接到大模型
 
 `qmc mcp-serve` 把签到能力暴露成 MCP 服务（stdio），
@@ -614,6 +634,9 @@ Go 1.25 之后 `encoding/json` 的默认实现换成了 `json/v2`，光这一项
 Makefile 用 `GOEXPERIMENT=nojsonv2` 关掉它（换回行为一致的 v1 实现），
 产物从 6.91 MiB 降到 6.50 MiB。这个实验将来要是被删，Makefile 会退回默认编译。
 
+`net/http` 默认还会带 HTTP/2 与 HTTP/3 代码。本工具只需要本地 HTTP/1 服务，
+构建时用 `nethttpomithttp2` 标签移除这部分，继续保持产物在体积预算内。
+
 ## 目录结构
 
 Go 标准布局：`cmd/qmc` 是可执行入口，业务代码放在 `internal/` 下，
@@ -634,6 +657,7 @@ internal/
   clock/            「时:分」时刻解析与比较
   geo/              测地线距离、圆内随机取点与校验
   mcp/              MCP 服务：JSON-RPC 协议层与暴露给大模型的签到工具
+  web/              本机网页面板：net/http 服务与嵌入界面
   textscan/         轻量文本扫描（查参数、抠属性），不依赖正则
   log/              日志输出（标准输出 + ~/.com.qmc.auto-sign/sign.log）
   taskid/           工具的统一标识：任务名、短名、日志目录名
@@ -654,6 +678,7 @@ internal/
 | `internal/clock` | 「时:分」时刻解析与比较 |
 | `internal/geo` | 测地线距离、圆内随机取点与合法性校验 |
 | `internal/mcp` | MCP 服务与暴露给大模型的签到工具 |
+| `internal/web` | `web-serve` 本机网页面板：路由、嵌入界面与只读定时任务展示 |
 | `internal/textscan` | 查 URL 参数、抠 HTML 属性值的轻量扫描 |
 | `internal/log` | 日志输出（标准输出 + `~/.com.qmc.auto-sign/sign.log`） |
 | `internal/taskid` | 工具的统一标识：任务名、短名与日志目录名 |

@@ -170,6 +170,7 @@ var documentedCommands = map[string][]string{
 	"configs":     {"json", "set", "show-secrets", "verbose"},
 	"mcp-serve":   {"verbose"},
 	"schedule":    {"at", "verbose"},
+	"web-serve":   {"addr", "verbose"},
 }
 
 func TestDocumentedCommandsAcceptTheirFlags(t *testing.T) {
