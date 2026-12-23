@@ -16,8 +16,8 @@ const (
 	// Short 是去掉域名前缀的短名：systemd unit 名与 crontab 块标记用它。
 	Short = "qmc-auto-sign"
 
-	// LogDirName 是日志目录名（用户主目录下的隐藏目录）。
-	// 日志目录不再跟着定时任务标识走：日志属于 qmc CLI 本身，
-	// 而不是某一次自动签到任务。
+	// LogDirName 是默认日志目录名（用户主目录下的隐藏目录）。
+	// 日志目录不再跟着定时任务标识走：日志属于 qmc CLI 本身，而不是
+	// 某一次自动签到任务。写入前会用 os.MkdirAll 创建缺失目录。
 	LogDirName = ".com.qmc.cli"
 )

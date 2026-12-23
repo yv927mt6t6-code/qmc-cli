@@ -490,7 +490,8 @@ tail -50 ~/.com.qmc.cli/sign.log
 | `QMC_PROJECT_DIR` | 运行目录（`.env` 默认在它下面） |
 | `QMC_ENV_FILE` | 直接指定 `.env` 的完整路径 |
 
-日志目录默认在 `~/.com.qmc.cli`；要改用别的目录，显式指定 `QMC_LOG_DIR`。
+日志目录默认在 `~/.com.qmc.cli`，不存在时首次写入会自动创建；
+要改用别的目录，显式指定 `QMC_LOG_DIR`。
 升级到这个目录名后，旧目录 `~/.com.qmc.auto-sign` 不会自动迁移；
 要把历史日志带过来，先确认新目录不存在，再手动复制或移动。
 

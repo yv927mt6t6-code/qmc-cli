@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"qmc-attendance/internal/taskid"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -55,6 +56,13 @@ func readLogFile(t *testing.T) string {
 	return string(data)
 }
 
+// resetLogDir 恢复 TestMain 准备的公共日志目录，并强制重新打开日志文件。
+func resetLogDir() {
+	os.Setenv("QMC_LOG_DIR", logDir)
+	logFileOnce = sync.Once{}
+	logFile = nil
+}
+
 // 没设 QMC_LOG_DIR 时，日志要落在 taskid 定义的默认目录里。
 func TestDefaultDirFollowsTaskID(t *testing.T) {
 	home := t.TempDir()
@@ -69,14 +77,24 @@ func TestDefaultDirFollowsTaskID(t *testing.T) {
 	}
 }
 
-// Info 要同时写屏幕和日志文件。
+// Info 要同时写屏幕和日志文件；日志目录不存在时要自动创建。
 func TestInfoWritesToScreenAndFile(t *testing.T) {
+	missingDir := filepath.Join(t.TempDir(), "logs", "qmc")
+	t.Setenv("QMC_LOG_DIR", missingDir)
 	output := captureStdout(t, func() { Info("一条信息") })
+	if _, err := os.Stat(missingDir); err != nil {
+		t.Fatalf("首次写日志时该创建目录 %s: %v", missingDir, err)
+	}
+	resetLogDir()
 	if !strings.Contains(output, "一条信息") {
 		t.Errorf("屏幕上该有这行：%q", output)
 	}
-	if !strings.Contains(readLogFile(t), "一条信息") {
-		t.Errorf("日志文件里该有这行：%q", readLogFile(t))
+	data, err := os.ReadFile(filepath.Join(missingDir, "sign.log"))
+	if err != nil {
+		t.Fatalf("读日志文件失败: %v", err)
+	}
+	if !strings.Contains(string(data), "一条信息") {
+		t.Errorf("日志文件里该有这行：%q", string(data))
 	}
 }
 
