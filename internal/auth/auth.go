@@ -126,12 +126,12 @@ func LoginForTokenAndTicket(cfg *config.Config) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	// 登录成功就顺手把组织 id 取回来存进 .env：之后要用组织 id 就从 .env 读，
-	// 不用再连一次密信接口。取不到不影响登录 —— 组织 id 只影响展示。
-	if orgID, err := RefreshOrgID(cfg, ticket); err != nil {
-		log.Verbose(fmt.Sprintf("取组织 id 失败，先用考勤接口给的值：%v", err))
+	// 登录成功就顺手把组织信息取回来存进 .env：之后要用就从 .env 读，
+	// 不用再连一次密信接口。取不到不影响登录 —— 组织信息只影响展示。
+	if _, err := RefreshOrgInfo(cfg, ticket); err != nil {
+		log.Verbose(fmt.Sprintf("取组织信息失败，先用考勤接口给的值：%v", err))
 	} else {
-		log.Verbose(fmt.Sprintf("组织 id：%s，已写入 .env", orgID))
+		log.Verbose("组织信息已写入 .env")
 	}
 	return ticket, token, nil
 }

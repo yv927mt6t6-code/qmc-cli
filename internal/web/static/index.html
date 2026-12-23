@@ -2,48 +2,324 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>qmc 考勤面板</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>量子密信命令行控制台</title>
 <style>
-:root{--text:#111827;--muted:#57606a;--line:#d0d7de;--panel:#f6f8fa;--accent:#0969da;--ok:#1a7f37;--bad:#cf222e;--max:1040px}
-*{box-sizing:border-box}body{margin:0;background:#fff;color:var(--text);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,"PingFang SC","Microsoft YaHei",sans-serif}
-header{border-bottom:1px solid var(--line)}header div{max-width:var(--max);margin:auto;padding:18px 20px}h1{margin:0;font-size:18px}nav{max-width:var(--max);margin:auto;padding:0 12px;border-bottom:1px solid var(--line);display:flex;gap:2px;flex-wrap:wrap}nav button{border:0;background:transparent;color:var(--muted);padding:12px 16px;font:inherit;cursor:pointer;border-bottom:2px solid transparent}nav button.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}main{max-width:var(--max);margin:auto;padding:24px 20px 50px}section{display:none}section.active{display:block}h2{font-size:16px;margin:0 0 16px}.row{display:grid;grid-template-columns:1fr;gap:16px}@media(min-width:760px){.row.two{grid-template-columns:1fr 1fr}.row.config{grid-template-columns:290px 1fr}}.panel{border:1px solid var(--line);padding:16px;background:#fff}.panel+.panel{margin-top:16px}.label{color:var(--muted);font-size:12px;margin-bottom:6px}.value{margin:0;overflow-wrap:anywhere}.list{padding:0;margin:0;list-style:none}.list+.list{margin-top:16px}.item{padding:10px 0;border-bottom:1px solid var(--line)}.item:last-child{border-bottom:0}.badge{display:inline-block;background:var(--panel);border:1px solid var(--line);color:var(--muted);padding:1px 7px;border-radius:99px;font-size:12px}.badge.ok{color:var(--ok)}.badge.bad{color:var(--bad)}label{display:block;color:var(--muted);font-size:12px;margin:0 0 6px}input,select{width:100%;padding:9px 10px;border:1px solid var(--line);background:#fff;color:var(--text);font:inherit}button.primary{background:var(--accent);border:1px solid var(--accent);color:#fff;padding:9px 15px;font:inherit;cursor:pointer}button.ghost{background:#fff;border:1px solid var(--line);color:var(--text);padding:9px 15px;font:inherit;cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}.form{display:grid;gap:12px}.hidden{display:none}.notice{padding:10px 12px;border:1px solid var(--line);background:var(--panel);margin-bottom:16px}.notice.bad{color:var(--bad)}.notice.ok{color:var(--ok)}.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px}.empty{color:var(--muted)}.config{align-items:end}.config label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.muted{color:var(--muted)}.right{text-align:right}.link{color:var(--accent)}
+:root{color-scheme:dark;--bg:#0f172a;--surface:#111827;--surface-2:#182032;--surface-3:#202941;--fg:#f8fafc;--fg-2:#e2e8f0;--muted:#94a3b8;--faint:#7c8aa5;--line:#2f3b52;--line-strong:#475569;--primary:#1e293b;--primary-fg:#fff;--accent:#16a34a;--accent-strong:#15803d;--accent-fg:#f8fafc;--warning:#f59e0b;--warning-fg:#fffbeb;--danger:#dc2626;--danger-strong:#b91c1c;--danger-fg:#fee2e2;--info:#38bdf8;--focus:#16a34a;--radius:6px;--sidebar-w:260px;--topbar-h:58px;--sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:24px;--sp-8:32px;--fs-xs:12px;--fs-sm:13px;--fs-md:14px;--fs-lg:16px;--fs-xl:19px;--fs-2xl:23px;--motion:220ms}
+*{box-sizing:border-box}
+html{scrollbar-color:var(--line-strong) transparent}
+body{margin:0;min-width:320px;background:var(--bg);color:var(--fg);font:400 var(--fs-md)/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",Helvetica,Arial,"Fira Sans","PingFang SC","Microsoft YaHei",sans-serif;font-feature-settings:"tnum";-webkit-font-smoothing:antialiased}
+.mono{font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Fira Code",monospace;font-size:var(--fs-sm);letter-spacing:-.01em}
+button,input,select{font:inherit}
+a{color:var(--info)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.skip{position:fixed;left:14px;top:-64px;z-index:200;min-height:40px;display:inline-flex;align-items:center;background:var(--accent);color:var(--accent-fg);border-radius:var(--radius);padding:0 14px;font-weight:600;transition:top var(--motion) ease}
+.skip:focus{top:12px}
+.app{display:block;min-height:100vh}
+.sidebar{position:fixed;width:var(--sidebar-w);height:100vh;background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:90}
+.brand{min-height:var(--topbar-h);display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--surface-2)}
+.mark{width:30px;height:30px;border-radius:var(--radius);background:var(--accent);color:var(--accent-fg);display:grid;place-items:center;font-weight:800;font-size:14px}
+.brand-title{font-size:var(--fs-lg);font-weight:650}
+.brand-sub{font-size:var(--fs-xs);color:var(--muted)}
+.nav-label{padding:18px 16px 8px;color:var(--faint);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.08em}
+.nav{padding:0 8px 8px;display:grid;gap:2px}
+.nav button{appearance:none;border:0;background:transparent;color:var(--muted);display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:0 10px;border-radius:var(--radius);cursor:pointer;transition:background-color var(--motion) ease,color var(--motion) ease}
+.nav button:hover{background:var(--surface-3);color:var(--fg)}
+.nav button[aria-current=true]{background:var(--primary);color:var(--fg);box-shadow:inset 3px 0 0 var(--accent)}
+.nav .icon{width:18px;height:18px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.sidebar-foot{margin-top:auto;padding:12px 16px;border-top:1px solid var(--line);background:var(--surface-2);color:var(--muted);font-size:var(--fs-xs)}
+.shell{min-width:0;margin-left:var(--sidebar-w)}
+.topbar{position:sticky;top:0;height:var(--topbar-h);background:rgba(15,23,42,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:0 24px;z-index:60}
+.menu-toggle{display:none;appearance:none;width:40px;height:40px;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--surface);color:var(--fg);cursor:pointer;align-items:center;justify-content:center}
+.top-title{font-size:var(--fs-lg);font-weight:600;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top-spacer{flex:1}
+.status-strip{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.status-dot{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);padding:5px 10px;font-size:var(--fs-xs);white-space:nowrap}
+.status-dot i{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.status-dot.ok i{background:var(--accent)}
+.status-dot.warn i{background:var(--warning)}
+.status-dot.bad i{background:var(--danger)}
+main{min-height:calc(100vh - var(--topbar-h));padding:22px 24px 64px}
+.page{display:none}
+.page.open{display:block}
+.page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:24px;flex-wrap:wrap}
+.page-title{margin:0;font-size:var(--fs-2xl);font-weight:650;letter-spacing:-.02em}
+.page-sub{margin:5px 0 0;color:var(--muted);font-size:var(--fs-sm)}
+.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.btn{appearance:none;min-height:40px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--fg);border-radius:var(--radius);padding:0 14px;cursor:pointer;transition:background-color var(--motion) ease,border-color var(--motion) ease,transform var(--motion) ease}
+.btn:hover{background:var(--surface-3);border-color:#64748b}
+.btn:active{transform:translateY(1px)}
+.btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:650}
+.btn.primary:hover{background:var(--accent-strong);border-color:var(--accent-strong)}
+.btn.primary:disabled{background:var(--accent);opacity:.45}
+.btn.danger{background:var(--danger);border-color:var(--danger);color:var(--danger-fg);font-weight:650}
+.btn.danger:hover{background:var(--danger-strong);border-color:var(--danger-strong)}
+.btn.danger:disabled{background:var(--danger);opacity:.45}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover{background:var(--surface-3);color:var(--fg)}
+.btn.small{min-height:32px;padding:0 10px;font-size:var(--fs-sm)}
+.pill{display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:2px 9px;border-radius:999px;font-size:var(--fs-xs);font-weight:650;border:1px solid transparent}
+.pill i{width:7px;height:7px;border-radius:50%;display:block}
+.pill.ok{background:rgba(22,163,74,.16);color:#4ade80;border-color:rgba(34,197,94,.36)}
+.pill.ok i{background:#4ade80}
+.pill.warn{background:rgba(245,158,11,.15);color:#fbbf24;border-color:rgba(245,158,11,.36)}
+.pill.warn i{background:#fbbf24}
+.pill.bad{background:rgba(220,38,38,.16);color:#f87171;border-color:rgba(248,113,113,.38)}
+.pill.bad i{background:#f87171}
+.pill.neutral{background:var(--surface-3);color:var(--muted);border-color:var(--line-strong)}
+.pill.info{background:rgba(56,189,248,.13);color:#7dd3fc;border-color:rgba(56,189,248,.34)}
+.section{background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.18)}
+.grid .section+.section{margin-top:0}
+.page>.section+.section,.page>.grid+.section,.page>.section+.grid{margin-top:24px}
+.section-head{min-height:58px;padding:11px 18px;display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,var(--surface-2),var(--surface));flex-wrap:wrap}
+.section-title{margin:0;font-size:var(--fs-lg);font-weight:650}
+.section-desc{margin:3px 0 0;color:var(--muted);font-size:var(--fs-sm)}
+.section-body{padding:18px}
+.section-table{padding:0;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.section-foot{min-height:56px;padding:10px 18px;display:flex;align-items:center;justify-content:flex-end;gap:10px;border-top:1px solid var(--line);background:var(--surface-2);flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;align-items:stretch}
+.grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid.form{grid-template-columns:repeat(2,minmax(0,1fr))}
+.strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:24px}
+.config-groups{display:grid;gap:24px}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px;min-height:98px;box-shadow:0 10px 28px rgba(0,0,0,.14)}
+.kpi-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.kpi-label{color:var(--muted);font-size:var(--fs-sm);text-transform:uppercase;letter-spacing:.06em}
+.kpi-icon{width:34px;height:34px;border-radius:var(--radius);display:grid;place-items:center;background:var(--surface-3);border:1px solid var(--line);color:var(--accent)}
+.kpi-icon svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7}
+.kpi-value{margin:14px 0 4px;font-size:26px;line-height:1.15;font-weight:700}
+.kpi-value.small{font-size:20px}
+.kpi-foot{color:var(--muted);font-size:var(--fs-xs)}
+.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.metric{padding:14px 0;border-bottom:1px solid var(--line)}
+.metric:last-child,.metric:nth-last-child(2){border-bottom:0}
+.metric-label{color:var(--muted);font-size:var(--fs-xs);margin-bottom:5px}
+.metric-value{margin:0;font-size:16px;font-weight:600}
+.metric-sub{margin:3px 0 0;color:var(--faint);font-size:var(--fs-xs)}
+table{width:100%;border-collapse:collapse;font-size:var(--fs-md)}
+.config-table table{table-layout:fixed}
+.config-table th:nth-child(1),.config-table td:nth-child(1){width:30%}
+.config-table th:nth-child(2),.config-table td:nth-child(2){width:22%}
+.config-table th:nth-child(3),.config-table td:nth-child(3){width:26%}
+.config-table th:nth-child(4),.config-table td:nth-child(4){width:12%}
+.config-table th:nth-child(5),.config-table td:nth-child(5){width:10%}
+th{text-align:left;color:var(--muted);font-size:var(--fs-xs);font-weight:650;letter-spacing:.04em;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--surface-2);white-space:nowrap}
+td{padding:13px 18px;border-bottom:1px solid var(--line);vertical-align:top}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:rgba(255,255,255,.025)}
+tbody tr.selected-row{background:rgba(22,163,74,.10)}
+tbody tr.selected-row td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+.cell-main{font-weight:600}
+.cell-sub{margin:3px 0 0;color:var(--muted);font-size:var(--fs-xs)}
+.cell-actions{display:flex;gap:8px;justify-content:flex-end}
+.field{display:grid;gap:6px;min-width:0}
+.field>label,.field-label{color:var(--fg-2);font-size:var(--fs-sm);font-weight:600}
+.field input,.field select{width:100%;min-height:42px;padding:0 12px;background:var(--bg);border:1px solid var(--line-strong);border-radius:var(--radius);color:var(--fg);transition:border-color var(--motion) ease,background-color var(--motion) ease}
+.field input:hover,.field select:hover{border-color:#64748b}
+.field input[aria-invalid=true]{border-color:var(--danger)}
+.field-help{margin:0;color:var(--faint);font-size:var(--fs-xs)}
+.field-error{margin:0;color:#f87171;font-size:var(--fs-xs)}
+.notice{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-left:3px solid var(--line-strong);background:var(--surface-2);border-radius:var(--radius);font-size:var(--fs-sm)}
+.notice strong{display:block;margin-bottom:2px}
+.notice p{margin:0;color:var(--muted)}
+.notice .btn{min-height:34px;margin-top:8px}
+.notice.danger{border-color:rgba(248,113,113,.35);border-left-color:var(--danger);background:rgba(220,38,38,.12)}
+.notice.danger strong{color:#fca5a5}
+.notice.success{border-color:rgba(34,197,94,.32);border-left-color:var(--accent);background:rgba(22,163,74,.12)}
+.notice.success strong{color:#4ade80}
+.notice.warning{border-color:rgba(245,158,11,.32);border-left-color:var(--warning);background:rgba(245,158,11,.12)}
+.notice.warning strong{color:#fbbf24}
+.empty{padding:36px 20px;text-align:center}
+.empty-icon{width:44px;height:44px;margin:0 auto 12px;border:1px solid var(--line-strong);border-radius:50%;display:grid;place-items:center;color:var(--muted);background:var(--surface-2)}
+.empty-icon svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7}
+.empty-title{margin:0;font-weight:650}
+.empty-sub{margin:4px 0 0;color:var(--muted);font-size:var(--fs-sm)}
+.loading{padding:18px}
+.skeleton{height:15px;border-radius:4px;background:linear-gradient(90deg,var(--surface-3),var(--surface-2),var(--surface-3));background-size:220% 100%;animation:sweep 1.1s linear infinite}
+.skeleton+.skeleton{margin-top:10px}
+@keyframes sweep{from{background-position:220% 0}to{background-position:-220% 0}}
+.spinner{width:17px;height:17px;border-radius:50%;border:2px solid rgba(255,255,255,.25);border-top-color:currentColor;animation:spin .8s linear infinite;display:inline-block;vertical-align:-3px;margin-right:7px}
+.hidden{display:none!important}
+@keyframes spin{to{transform:rotate(360deg)}}
+.detail-list{list-style:none;margin:0;padding:0}
+.detail-list li{display:grid;grid-template-columns:105px minmax(0,1fr);gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+.detail-list .detail-value{display:grid;gap:4px;min-width:0}
+.detail-list .detail-value span{min-width:0;overflow-wrap:anywhere}
+.detail-list li:last-child{border-bottom:0}
+.detail-label{color:var(--muted);font-size:var(--fs-sm)}
+.overlay{position:fixed;inset:0;z-index:130;display:none;background:rgba(2,6,23,.72);padding:36px 16px;overflow:auto}
+.overlay.open{display:grid;place-items:start center}
+.modal{width:100%;max-width:640px;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 30px 80px rgba(0,0,0,.5);overflow:hidden}
+.modal-head{padding:16px 18px;background:linear-gradient(180deg,var(--surface-2),var(--surface));border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px}
+.modal-body{padding:18px 18px 24px}
+.modal-foot{padding:12px 18px;background:var(--surface-2);border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:10px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width: 1080px){.grid.two,.grid.form{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.metrics{grid-template-columns:minmax(0,1fr)}.metric:nth-last-child(2){border-bottom:1px solid var(--line)}}
+@media (max-width: 900px){
+ .shell{margin-left:0}
+ .sidebar{transform:translateX(-100%);transition:transform var(--motion) ease;width:min(85vw,var(--sidebar-w))}
+ .sidebar.open{transform:translateX(0)}
+ .menu-toggle{display:inline-flex}
+ .topbar{padding-left:16px;padding-right:16px}
+ .status-strip{display:none}
+ main{padding:16px 14px 104px}
+ .actions{width:100%;justify-content:stretch}
+ .actions .btn{flex:1 1 180px}
+ .section-head,.section-foot{padding:10px 14px}
+ th,td{padding:11px 14px}
+ .section-body{padding:14px}
+ .detail-list li{grid-template-columns:minmax(0,1fr);gap:3px}
+ .detail-label{margin-bottom:2px}
+}
+@media(min-width:901px){.top-spacer{flex:1}}
+@media(max-width:520px){.strip{grid-template-columns:minmax(0,1fr)}.page-title{font-size:var(--fs-xl)}.btn{width:100%}.actions .btn{width:100%}}
 </style>
 </head>
 <body>
-<header><div><h1>qmc 考勤面板</h1><div class="muted">版本 {{.Version}} · 仅本机使用</div></div></header>
-<nav aria-label="页面导航"><button class="active" data-page="status">状态</button><button data-page="checkin">打卡</button><button data-page="configs">配置</button><button data-page="schedule">定时任务</button></nav>
-<main>
-<section id="login"><div class="panel"><h2>登录</h2><div class="form"><div><label for="login-user">账号</label><input id="login-user" autocomplete="username"></div><div><label for="login-password">密码</label><input id="login-password" type="password" autocomplete="current-password"></div><div class="right"><button id="login-button" class="primary" type="button">登录</button></div></div></div><div id="login-message" class="notice hidden"></div></section>
-<section id="status" class="active"><h2>运行状态</h2><div id="status-body" class="empty">正在检查…</div></section>
-<section id="checkin"><h2>手动打卡</h2><div id="checkin-form" class="panel form"><div><label for="place">考勤点</label><select id="place"><option>先查询考勤点</option></select></div><div><label>坐标与半径</label><div id="place-detail" class="value empty">查询后显示</div></div><div><label>目标场次</label><div id="checkin-slot" class="value empty">未计算</div></div><div class="right"><button id="checkin-preview" class="ghost" type="button">预检</button><button id="checkin-submit" class="primary" type="button" disabled>提交</button></div></div><div id="checkin-confirm" class="panel hidden"><div class="notice">请确认提交真实考勤记录。</div><div id="checkin-preview-body"></div><div class="form"><div><label for="confirm-text">输入“确认”后提交</label><input id="confirm-text" autocomplete="off"></div><div class="right"><button id="checkin-cancel" class="ghost" type="button">取消</button><button id="checkin-confirm-button" class="primary" type="button">确认提交</button></div></div></div><div id="checkin-message" class="notice hidden"></div></section>
-<section id="configs"><h2>配置</h2><div id="config-status" class="empty">正在读取…</div><div id="config-list" class="hidden"></div><div class="panel"><div class="label">修改配置</div><div class="row config"><div><label for="config-key">键</label><select id="config-key"></select></div><div><label for="config-value">值</label><input id="config-value" autocomplete="off"></div></div><div class="right"><button id="config-save" class="primary" type="button">保存</button></div></div><div id="config-message" class="notice hidden"></div></section>
-<section id="schedule"><h2>定时任务</h2><div id="schedule-body" class="empty">正在读取…</div><div class="notice muted">网页不安装、不卸载定时任务；如需改动，请在终端运行 qmc schedule。</div></section>
+<a class="skip" href="#main">跳到主要内容</a>
+<div class="app">
+<aside class="sidebar" id="sidebar" aria-label="主导航">
+ <div class="brand"><div class="mark" aria-hidden="true">Q</div><div><div class="brand-title">量子密信命令行控制台</div></div></div>
+ <div class="nav-label">运行</div>
+ <nav class="nav" aria-label="页面导航">
+  <button type="button" data-page="status" aria-current="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-6 4 3 5-7 4 4"/><path d="M3 21h18"/></svg><span>状态总览</span></button>
+  <button type="button" data-page="checkin"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg><span>手动签到</span></button>
+  <button type="button" data-page="configs"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a7.9 7.9 0 000-6l2-1.2-2-3.4-2.2 1.2a8 8 0 00-2.6-1.5L14.2 1h-4l-.4 2.1a8 8 0 00-2.6 1.5L5 3.4l-2 3.4L5 9a7.9 7.9 0 000 6l-2 1.2 2 3.4 2.2-1.2a8 8 0 002.6 1.5l.4 2.1h4l.4-2.1a8 8 0 002.6-1.5l2.2 1.2 2-3.4-2-1.2z"/></svg><span>配置</span></button>
+  <button type="button" data-page="schedule"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14v13H5z"/><path d="M9 3v4M15 3v4M8 12h4M8 16h8"/></svg><span>定时任务</span></button>
+ </nav>
+ <div class="nav-label">账号</div>
+ <nav class="nav" aria-label="登录导航">
+  <button type="button" data-page="login"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7z"/><path d="M5 20c1-3.7 3.6-5.5 7-5.5S18 16.3 19 20"/></svg><span>登录</span></button>
+ </nav>
+ <div class="sidebar-foot"><div>版本 <span class="mono">{{.Version}}</span></div><div>仅本机使用</div></div>
+</aside>
+<div class="shell">
+<header class="topbar">
+ <button class="menu-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航菜单" onclick="toggleSidebar()"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+ <div class="top-title" id="top-title">状态总览</div>
+ <div class="top-spacer"></div>
+ <div class="status-strip" id="status-strip" aria-label="运行摘要"></div>
+</header>
+<main id="main">
+
+<section class="page open" id="page-status" aria-labelledby="status-h1">
+ <div class="page-head"><div><h1 class="page-title" id="status-h1">状态总览</h1><p class="page-sub">登录可用性、今日场次、考勤点与记录</p></div><div class="actions"><button class="btn" id="status-refresh" type="button"><span class="spinner hidden" id="status-spinner"></span>刷新</button></div></div>
+ <div class="strip" id="status-kpis"></div>
+ <div id="status-body"></div>
+</section>
+
+<section class="page" id="page-checkin" aria-labelledby="checkin-h1">
+ <div class="page-head"><div><h1 class="page-title" id="checkin-h1">手动签到</h1><p class="page-sub">先预检再显式确认，提交会写入真实考勤记录</p></div></div>
+ <div class="strip" id="checkin-kpis"></div>
+ <div class="grid form">
+  <div class="section"><div class="section-head"><div><h2 class="section-title">提交参数</h2><p class="section-desc">不填经纬度，考勤点由服务端配置给出</p></div></div><div class="section-body"><div class="form"><div class="field"><label for="place">考勤点</label><select id="place"><option>先查询考勤点</option></select><p class="field-help">切换后会重新显示考勤点详情</p></div><div class="field"><span class="field-label">考勤点详情</span><p class="metric-value mono" id="place-detail">查询后显示</p><p class="field-help">圆心坐标 · 允许半径</p></div></div></div><div class="section-foot"><button class="btn" id="checkin-refresh" type="button">重新读取</button><button class="btn primary" id="checkin-preview" type="button"><span class="spinner hidden" id="checkin-spinner"></span>预检</button></div></div>
+  <div class="section"><div class="section-head"><div><h2 class="section-title">预检详情</h2><p class="section-desc">未确认时不提交</p></div><span class="pill neutral" id="preview-pill">未预检</span></div><div class="section-body"><ul class="detail-list" id="preview-list"></ul></div><div class="section-foot"><button class="btn" id="confirm-open" type="button" disabled>确认提交</button></div></div>
+ </div>
+ <div id="checkin-message"></div>
+</section>
+
+<section class="page" id="page-configs" aria-labelledby="configs-h1">
+ <div class="page-head"><div><h1 class="page-title" id="configs-h1">配置</h1><p class="page-sub">只允许清单内键值；敏感项脱敏展示</p></div><div class="actions"><button class="btn" id="configs-refresh" type="button"><span class="spinner hidden" id="configs-spinner"></span>刷新</button></div></div>
+ <div class="section"><div class="section-head"><div><h2 class="section-title">配置清单</h2><p class="section-desc">按用途分组；写入路径固定，权限保持 600</p></div><span class="chip mono" id="env-file">~/.config/qmc/.env</span></div></div>
+ <div class="config-groups" id="config-groups"></div>
+ <div id="config-message"></div>
+</section>
+
+<section class="page" id="page-schedule" aria-labelledby="schedule-h1">
+ <div class="page-head"><div><h1 class="page-title" id="schedule-h1">定时任务</h1><p class="page-sub">网页只读展示，安装与卸载仍用终端命令</p></div><div class="actions"><button class="btn" id="schedule-refresh" type="button"><span class="spinner hidden" id="schedule-spinner"></span>刷新</button></div></div>
+ <div class="strip" id="schedule-kpis"></div>
+ <div class="section"><div class="section-head"><div><h2 class="section-title">任务详情</h2><p class="section-desc">只读，不修改系统任务</p></div><span class="pill neutral" id="schedule-pill">未读取</span></div><div class="section-table"><table><thead><tr><th>后端</th><th>触发</th><th>状态</th><th>错误</th></tr></thead><tbody><tr id="schedule-row"></tr></tbody></table></div></div>
+ <div class="section"><div class="section-head"><div><h2 class="section-title">终端入口</h2><p class="section-desc">改动触发时刻后重新安装</p></div></div><div class="section-body"><div class="notice info"><div><strong>网页不安装或卸载任务</strong><p>使用 <span class="mono">qmc schedule install</span> 重装；状态与卸载也有对应子命令。</p></div></div></div></div>
+</section>
+
+<section class="page" id="page-login" aria-labelledby="login-h1">
+ <div class="page-head"><div><h1 class="page-title" id="login-h1">登录</h1><p class="page-sub">使用同一账号刷新考勤 token</p></div></div>
+ <div class="grid form"><div class="section"><div class="section-head"><div><h2 class="section-title">账号凭据</h2><p class="section-desc">重新登录会刷新考勤 token</p></div><span class="pill ok"><i aria-hidden="true"></i>已登录</span></div><div class="section-body"><div class="form"><div class="field"><label for="login-user">账号</label><input id="login-user" autocomplete="username"></div><div class="field"><label for="login-password">密码</label><input id="login-password" type="password" autocomplete="current-password" aria-describedby="login-help"><p class="field-help" id="login-help">密码只用于本次登录，界面不会展示或复制</p></div></div></div><div class="section-foot"><button class="btn primary" id="login-button" type="button"><span class="spinner hidden" id="login-spinner"></span>重新登录</button></div></div><div class="section"><div class="section-head"><div><h2 class="section-title">登录状态</h2><p class="section-desc">当前 token 可用于考勤接口</p></div><span class="pill ok"><i aria-hidden="true"></i>可用</span></div><div class="section-body" id="login-detail"><div class="notice success"><div><strong>已登录</strong><p>当前 token 可用；如 token 过期或账号切换，再使用上方重新登录。</p></div></div></div></div></div>
+</section>
+
 </main>
+</div>
+</div>
+
+<div class="overlay" id="config-overlay" role="dialog" aria-modal="true" aria-labelledby="config-edit-title">
+ <div class="modal">
+  <div class="modal-head"><div><h2 class="section-title" id="config-edit-title">修改配置</h2><p class="section-desc">保存前按清单校验，敏感值不会回显</p></div><button class="btn ghost" type="button" onclick="closeConfigModal()" aria-label="关闭配置编辑框"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="modal-body">
+   <div class="field"><span class="field-label">键</span><p class="metric-value mono" id="config-edit-key"></p></div>
+   <div class="field" style="margin-top:24px"><label for="config-edit-value">值</label><input id="config-edit-value" autocomplete="off" aria-describedby="config-edit-help"><p class="field-help" id="config-edit-help">敏感值不会回显；保存后立即重新读取清单</p></div>
+  </div>
+  <div class="modal-foot"><button class="btn danger" type="button" id="config-edit-clear">清除</button><button class="btn" type="button" id="config-edit-cancel">取消</button><button class="btn primary" type="button" id="config-edit-save">保存</button></div>
+ </div>
+</div>
+
+<div class="overlay" id="confirm-overlay" role="dialog" aria-modal="true" aria-labelledby="confirm-h2" aria-describedby="confirm-desc">
+ <div class="modal">
+  <div class="modal-head"><div><h2 class="section-title" id="confirm-h2">确认提交</h2><p class="section-desc">将写入一条真实考勤记录</p></div><button class="btn ghost" type="button" onclick="closeModal()" aria-label="关闭确认框"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="modal-body">
+   <p class="metric-value" id="confirm-desc">请核对预检结果，确认后才提交。</p>
+   <ul class="detail-list" style="margin-top:24px" id="confirm-list"></ul>
+   <div class="field" style="margin-top:24px"><label for="confirm-text">输入「确认」以继续</label><input id="confirm-text" autocomplete="off" aria-describedby="confirm-help"><p class="field-help" id="confirm-help">不匹配时按钮保持禁用；Escape 可取消</p></div>
+  </div>
+  <div class="modal-foot"><button class="btn" type="button" id="checkin-cancel">取消</button><button class="btn danger" type="button" id="checkin-confirm-button" disabled>确认提交</button></div>
+ </div>
+</div>
+
 <script>
 const $=id=>document.getElementById(id);let state={places:[],preview:null,configs:[]};
-function page(name){for(const item of document.querySelectorAll('nav button'))item.classList.toggle('active',item.dataset.page===name);for(const item of document.querySelectorAll('main section'))item.classList.toggle('active',item.id===name);if(name==='status')loadStatus();if(name==='checkin')loadCheckin();if(name==='configs')loadConfigs();if(name==='schedule')loadSchedule()}
-function showPage(name){for(const item of document.querySelectorAll('main section'))item.classList.toggle('active',item.id===name)}
-document.querySelectorAll('nav button').forEach(item=>item.addEventListener('click',()=>page(item.dataset.page)));
+const pages=['status','checkin','configs','schedule','login'];
+const titles={status:'状态总览',checkin:'手动签到',configs:'配置',schedule:'定时任务',login:'登录'};
+let sidebarOpen=false;
 function text(value,fallback='—'){return value===0||value?String(value):fallback}
+function escapeHTML(value){return String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
 function jsonFetch(url,options={}){const init={headers:{'Content-Type':'application/json'},...options};return fetch(url,init).then(async response=>{const data=await response.json().catch(()=>({error:'响应不是 JSON'}));if(!response.ok)throw new Error(data.error||('请求失败：HTTP '+response.status));return data})}
-async function loadStatus(){try{const data=await jsonFetch('/api/status');if(!data.status.loggedIn){showPage('login');return}showPage('status');const s=data.status;const head=`<div class="panel"><div class="row two"><div><div class="label">登录可用性</div><p class="value"><span class="badge ${s.loggedIn?'ok':'bad'}">${s.loggedIn?'可用':'不可用'}</span> ${text(s.detail)}</p></div><div><div class="label">当前账号</div><p class="value">${text(s.profile&&s.profile.name)}</p><p class="value muted">${text(s.profile&&s.profile.company)}</p></div></div></div>`;const placeRows=(s.places||[]).map(item=>`<li class="item"><div>${text(item.name)}</div><div class="muted">${item.lng}, ${item.lat} · 半径 ${text(item.range)}m</div></li>`);const recordRows=(s.records||[]).map(item=>`<li class="item"><div>${text(item.shift)} · ${text(item.clockTime)}</div><div class="muted">${text(item.state)}${item.address?' · '+item.address:''}</div></li>`);$('status-body').innerHTML=head+`<div class="row two"><div class="panel"><div class="label">考勤点</div><ul class="list">${placeRows.join('')||'<li class="empty">没有考勤点</li>'}</ul></div><div class="panel"><div class="label">今日记录</div><ul class="list">${recordRows.join('')||'<li class="empty">还没有记录</li>'}</ul></div></div>`}catch(error){$('status-body').innerHTML=`<div class="notice bad">${error.message}</div>`}}
-function fill(id,rows){$(id).innerHTML=rows.length?rows.join(''):'<div class="empty">暂无数据</div>'}
-async function loadCheckin(){try{const data=await jsonFetch('/api/list');state.places=data.locations||[];const selected=data.selected||state.places[0]&&state.places[0].name;$('place').innerHTML=state.places.map(item=>`<option${item.name===selected?' selected':''}>${item.name}</option>`).join('')||'<option>没有可用考勤点</option>';showPlace()}catch(error){$('place-detail').textContent=error.message}}
+function skeleton(count=4){return `<div class="loading">${Array.from({length:count},(_,i)=>`<div class="skeleton" style="width:${90-i*12}%"></div>`).join('')}</div>`}
+function empty(icon,title,sub){return `<div class="empty"><div class="empty-icon">${icon}</div><p class="empty-title">${title}</p>${sub?`<p class="empty-sub">${sub}</p>`:''}</div>`}
+function notice(kind,title,message){return `<div class="notice ${kind}" role="alert"><div><strong>${escapeHTML(title)}</strong><p>${escapeHTML(message)}</p></div></div>`}
+function loading(id,on){const spinner=$(id+'-spinner');if(spinner)spinner.classList.toggle('hidden',!on)}
+function message(id,kind,title,text){const target=$(id);if(!target)return;target.innerHTML=text?notice(kind,title,text):''}
+async function loadLoginStatus(){try{const data=await jsonFetch('/api/status');if(!data.status.loggedIn){message('login-detail','danger','未登录',data.status.detail||'没有可用 token 或账号密码');return}renderLoginStatus(data.status)}catch(error){message('login-detail','danger','读取登录状态失败',error.message)}}
+function showPage(name){pages.forEach(item=>{const el=$('page-'+item);if(el)el.classList.toggle('open',item===name)});document.querySelectorAll('.nav button').forEach(btn=>btn.setAttribute('aria-current',btn.dataset.page===name?'true':'false'));$('top-title').textContent=titles[name]||'量子密信命令行控制台';if(sidebarOpen)toggleSidebar()}
+function toggleSidebar(){const sidebar=$('sidebar');sidebarOpen=!sidebarOpen;sidebar.classList.toggle('open',sidebarOpen);document.querySelector('.menu-toggle').setAttribute('aria-expanded',String(sidebarOpen))}
+function openModal(){if(!state.preview)return;$('confirm-overlay').classList.add('open');$('confirm-text').value='';$('checkin-confirm-button').disabled=true;$('confirm-text').focus()}
+function closeModal(){$('confirm-overlay').classList.remove('open')}
+function setStrip(id,rows){$(id).innerHTML=rows.map(item=>`<div class="kpi"><div class="kpi-top"><span class="kpi-label">${escapeHTML(item.label)}</span><span class="kpi-icon">${item.icon}</span></div><div class="kpi-value ${item.small?'small':''}">${escapeHTML(item.value)}</div><div class="kpi-foot">${escapeHTML(item.foot||'')}</div></div>`).join('')}function renderLoginStatus(s){const profile=s.profile||{};const rows=[['姓名',text(profile.name,'未读取')],['公司',text(profile.company,'未读取')],['考勤组',text(profile.group,'未读取')]];const detail=`<div style="grid-column:1 / -1"><div class="metric-label">会话详情</div><p class="metric-value">${escapeHTML(text(s.detail,'未读取'))}</p></div>`;const body=`<div class="metrics">${rows.map(([label,value])=>`<div><div class="metric-label">${escapeHTML(label)}</div><p class="metric-value">${escapeHTML(value)}</p></div>`).join('')}${detail}</div>`;$('login-detail').innerHTML=body}
+async function loadStatus(){loading('status',true);$('status-kpis').innerHTML='';$('status-body').innerHTML=skeleton();try{const data=await jsonFetch('/api/status');if(!data.status.loggedIn){showPage('login');message('login-detail','danger','未登录',data.status.detail||'没有可用 token 或账号密码');return}showPage('status');renderLoginStatus(data.status);const s=data.status;const profile=s.profile||{};const places=s.places||[];const records=s.records||[];const done=records.filter(item=>item.clocked).length;setStrip('status-kpis',[{label:'登录状态',value:s.loggedIn?'可用':'不可用',foot:text(s.detail),small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11a4 4 0 10-8 0"/><path d="M5 20a7 7 0 0114 0"/></svg>'},{label:'今日记录',value:`${done} / ${records.length||0}`,foot:records.length?'已有签到记录':'还没有记录',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14v13H5z"/><path d="M9 3v4M15 3v4M8 12h4M8 16h8"/></svg>'},{label:'考勤点',value:places.length,foot:s.selected?`默认：${s.selected}`:'没有考勤点',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6 7-11a7 7 0 10-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>'},{label:'账号',value:text(profile.name,'未读取'),foot:text(profile.company,'未读取'),small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7z"/><path d="M5 20c1-3.7 3.6-5.5 7-5.5S18 16.3 19 20"/></svg>'}]);const selectedPlaceName=s.selected||places[0]&&places[0].name;const placeRows=places.map(item=>`<tr${item.name===selectedPlaceName?' class="selected-row"':''}><td><div class="cell-main">${escapeHTML(item.name)}${item.name===selectedPlaceName?' <span class="pill ok" style="margin-left:8px">默认</span>':''}</div><div class="cell-sub">${escapeHTML(text(item.address,'未读取地址'))}</div></td><td class="mono">${escapeHTML(`${item.lng}, ${item.lat}`)}</td><td>${escapeHTML(text(item.range)+'m')}</td></tr>`).join('');const recordRows=records.map(item=>`<tr><td><div class="cell-main">${escapeHTML(text(item.shift))}</div><div class="cell-sub">${escapeHTML(text(item.normalTime,'未读取'))}</div></td><td class="mono">${escapeHTML(text(item.clockTime,'未签到'))}</td><td><span class="pill ${item.clocked?(item.state==='早退'||item.state==='迟到'?'warn':'ok'):'bad'}"><i aria-hidden="true"></i>${escapeHTML(text(item.state,'未签到'))}</span></td><td>${escapeHTML(text(item.address,'尚未记录'))}</td></tr>`).join('');$('status-body').innerHTML=`<div class="grid two"><div class="section"><div class="section-head"><div><h2 class="section-title">账号与会话</h2><p class="section-desc">来自当前考勤 token</p></div><span class="pill ${s.loggedIn?'ok':'bad'}"><i aria-hidden="true"></i>${s.loggedIn?'可用':'不可用'}</span></div><div class="section-body"><div class="metrics"><div><div class="metric-label">姓名</div><p class="metric-value">${escapeHTML(text(profile.name,'未读取'))}</p></div><div><div class="metric-label">公司</div><p class="metric-value">${escapeHTML(text(profile.company,'未读取'))}</p></div><div style="grid-column:1 / -1"><div class="metric-label">会话详情</div><p class="metric-value">${escapeHTML(text(s.detail,'未读取'))}</p></div></div></div></div><div class="section"><div class="section-head"><div><h2 class="section-title">今日记录</h2><p class="section-desc">是否已签由 DecideSlot 统一判定</p></div><span class="pill neutral">${records.length} 条</span></div><div class="section-table"><table><thead><tr><th>场次</th><th>时间</th><th>状态</th><th>地址</th></tr></thead><tbody>${recordRows||'<tr><td colspan="4">'+empty('','还没有记录')+'</td></tr>'}</tbody></table></div></div></div><div class="section" style="margin-top:24px"><div class="section-head"><div><h2 class="section-title">考勤点</h2><p class="section-desc">坐标与半径来自服务端</p></div><span class="pill neutral">${places.length} 个</span></div><div class="section-table"><table><thead><tr><th>名称</th><th>圆心坐标</th><th>半径</th></tr></thead><tbody>${placeRows||'<tr><td colspan="3">'+empty('','没有考勤点')+'</td></tr>'}</tbody></table></div></div>`}catch(error){showPage('status');$('status-kpis').innerHTML='';$('status-body').innerHTML=notice('danger','查询考勤状态失败',error.message)}finally{loading('status',false)}}
+async function loadCheckin(){loading('checkin',true);try{const data=await jsonFetch('/api/list');state.places=data.locations||[];const selected=data.selected||state.places[0]&&state.places[0].name;$('place').innerHTML=state.places.map(item=>`<option${item.name===selected?' selected':''}>${escapeHTML(item.name)}</option>`).join('')||'<option>没有可用考勤点</option>';$('checkin-kpis').innerHTML='';renderCheckin()}catch(error){$('checkin-kpis').innerHTML='';$('place-detail').textContent=error.message}finally{loading('checkin',false)}}
 function selectedPlace(){return state.places.find(item=>item.name===$('place').value)}
-function showPlace(){const place=selectedPlace();$('place-detail').textContent=place?`${place.lng}, ${place.lat} · 半径 ${place.range}m`:'没有可用考勤点';$('checkin-slot').textContent='未计算'}
-$('place').addEventListener('change',showPlace);
-$('checkin-preview').addEventListener('click',async()=>{$('checkin-message').classList.add('hidden');try{const data=await jsonFetch('/api/checkin',{method:'POST',body:JSON.stringify({place:$('place').value,confirm:false})});state.preview=data.result;const r=data.result||{};$('checkin-slot').textContent=text(r.slotLabel);$('checkin-preview-body').innerHTML=`<p class="value">${text(r.userName)} · ${text(r.placeName)} · ${text(r.slotLabel)}</p><p class="value muted">${text(r.detail)}</p><p class="value mono">${r.lng===undefined?'—':r.lng}, ${r.lat===undefined?'—':r.lat} · 偏移 ${r.offsetM===undefined?'—':Number(r.offsetM).toFixed(1)}m</p>`;$('checkin-confirm').classList.remove('hidden');$('checkin-submit').disabled=false}catch(error){$('checkin-message').textContent=error.message;$('checkin-message').className='notice bad'}})
-$('checkin-submit').addEventListener('click',()=>{$('checkin-confirm').classList.remove('hidden')});
-$('checkin-cancel').addEventListener('click',()=>{$('checkin-confirm').classList.add('hidden')});
-$('checkin-confirm-button').addEventListener('click',async()=>{if($('confirm-text').value.trim()!=='确认')return;const payload={place:$('place').value,confirm:true};try{const data=await jsonFetch('/api/checkin',{method:'POST',body:JSON.stringify(payload)});const review=data.review;const message=review?`已提交。复查：${text(review.shift)} ${text(review.clockTime)} ${text(review.state)}`:'已提交。复查暂无记录。';$('checkin-message').textContent=message;$('checkin-message').className='notice ok';$('checkin-confirm').classList.add('hidden');$('confirm-text').value=''}catch(error){const review=state.preview;$('checkin-message').textContent=error.message;$('checkin-message').className='notice bad'}finally{$('checkin-submit').disabled=true}});
-async function loadConfigs(){try{const data=await jsonFetch('/api/configs');state.configs=data.items;$('config-key').innerHTML=data.items.map(item=>`<option value="${item.key}">${item.key}</option>`).join('');renderConfigs()}catch(error){$('config-status').innerHTML=`<div class="notice bad">${error.message}</div>`}}
-function renderConfigs(){fill('config-list',state.configs.map(item=>`<li class="item"><div class="mono">${item.key}</div><div class="muted">${text(item.description)}</div><div class="value mono">${text(item.value,item.set?'（空）':'未设置')}</div></li>`));$('config-status').classList.add('hidden');$('config-list').classList.remove('hidden')}
-$('config-key').addEventListener('change',()=>{const item=state.configs.find(i=>i.key===$('config-key').value);$('config-value').value=item&&item.set?item.value:''});
-$('config-save').addEventListener('click',async()=>{$('config-message').classList.add('hidden');try{await jsonFetch('/api/configs',{method:'POST',body:JSON.stringify({items:[{key:$('config-key').value,value:$('config-value').value}]})});$('config-message').textContent='已保存';$('config-message').className='notice ok';loadConfigs()}catch(error){$('config-message').textContent=error.message;$('config-message').className='notice bad'}});
-async function loadSchedule(){try{const data=await jsonFetch('/api/schedule');const s=data.schedule;$('schedule-body').innerHTML=`<div class="panel"><div class="row two"><div><div class="label">后端</div><p class="value">${text(s.backend)}</p></div><div><div class="label">状态</div><p class="value"><span class="badge ${s.installed?'ok':'bad'}">${s.installed?'已安装':'未安装'}</span></p></div></div><div class="label" style="margin-top:16px">触发时刻</div><p class="value mono">${text((s.triggers||[]).join(' · '),'未读取')}</p></div>`}catch(error){$('schedule-body').innerHTML=`<div class="notice bad">${error.message}</div>`}}
-page('status')
-$('login-button').addEventListener('click',async()=>{$('login-message').classList.add('hidden');try{await jsonFetch('/api/login',{method:'POST',body:JSON.stringify({user:$('login-user').value,password:$('login-password').value})});$('login-password').value='';page('status')}catch(error){$('login-message').textContent=error.message;$('login-message').className='notice bad'}});
+function renderCheckin(){const place=selectedPlace();$('place-detail').textContent=place?`${place.lng}, ${place.lat} · 半径 ${text(place.range)}m`:'没有可用考勤点';setStrip('checkin-kpis',[{label:'考勤点数量',value:state.places.length,foot:place?`默认：${place.name}`:'没有可用考勤点',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6 7-11a7 7 0 10-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>'},{label:'预检状态',value:state.preview?'通过':'未预检',foot:state.preview?'可确认提交':'先执行预检',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>'},{label:'确认状态',value:'未确认',foot:'需输入「确认」',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 9v4M12 17h.01"/></svg>'}])}
+function renderPreview(){const r=state.preview||{};const detailValue=text(r.detail,'—');const detailLines=String(detailValue).split(/\n|；|；\s*|；/).filter(Boolean).filter(item=>!item.startsWith('圆心：'));const place=text(r.placeName);const placeValue=r.centerLng===undefined||r.centerLat===undefined?place:`${place}（${r.centerLng}, ${r.centerLat}）`;const rows=[['用户',text(r.userName)],['地点',placeValue],['场次',text(r.slotLabel)],['详情',detailLines],['提交坐标',r.lng===undefined?'—':r.lng+', '+r.lat],['偏移',r.offsetM===undefined?'—':Number(r.offsetM).toFixed(1)+'m']].map(([label,value])=>{if(Array.isArray(value)){return `<li><span class="detail-label">${escapeHTML(label)}</span><span class="detail-value metric-value ${label==='提交坐标'?'mono':''}">${value.map(item=>`<span>${escapeHTML(item)}</span>`).join('')}</span></li>`}return `<li><span class="detail-label">${escapeHTML(label)}</span><span class="metric-value ${label==='提交坐标'?'mono':''}">${escapeHTML(value)}</span></li>`}).join('');$('preview-list').innerHTML=rows;$('confirm-list').innerHTML=rows;$('preview-pill').textContent='仅预检，未提交';$('confirm-open').disabled=false;$('checkin-kpis').innerHTML=renderCheckinKPIS();renderCheckin()}
+function renderCheckinKPIS(){const r=state.preview||{};return [{label:'目标场次',value:text(r.slotLabel,'未预检'),foot:text(r.placeName,'未预检'),small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg>'},{label:'选中考勤点',value:$('place').value||'未选择',foot:$('place-detail').textContent,small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6 7-11a7 7 0 10-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>'},{label:'预检状态',value:state.preview?'通过':'未预检',foot:state.preview?'可确认提交':'先执行预检',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>'},{label:'确认状态',value:'未确认',foot:'需输入「确认」',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 9v4M12 17h.01"/></svg>'}].map(item=>`<div class="kpi"><div class="kpi-top"><span class="kpi-label">${escapeHTML(item.label)}</span><span class="kpi-icon">${item.icon}</span></div><div class="kpi-value ${item.small?'small':''}">${escapeHTML(item.value)}</div><div class="kpi-foot">${escapeHTML(item.foot)}</div></div>`).join('')}
+async function doPreview(){message('checkin-message','','','');$('checkin-spinner').classList.remove('hidden');try{const data=await jsonFetch('/api/checkin',{method:'POST',body:JSON.stringify({place:$('place').value,confirm:false})});state.preview=data.result;renderPreview()}catch(error){message('checkin-message','danger','签到预检失败',error.message)}finally{$('checkin-spinner').classList.add('hidden')}}
+async function submitCheckin(){if($('confirm-text').value.trim()!=='确认')return;try{const data=await jsonFetch('/api/checkin',{method:'POST',body:JSON.stringify({place:$('place').value,confirm:true})});const review=data.review;message('checkin-message','success','已提交',review?`复查：${text(review.shift)} ${text(review.clockTime)} ${text(review.state)}`:'复查暂无记录');closeModal();$('confirm-text').value='';$('checkin-confirm-button').disabled=true;state.preview=null;$('confirm-open').disabled=true;loadCheckin()}catch(error){message('checkin-message','danger','提交失败',error.message);closeModal()}}
+async function loadConfigs(){loading('configs',true);try{const data=await jsonFetch('/api/configs');state.configs=data.items||[];$('env-file').textContent=data.env_file||'~/.config/qmc/.env';const groups=[];state.configs.forEach(item=>{let group=groups.find(entry=>entry.name===item.group);if(!group){group={name:item.group,items:[]};groups.push(group)}group.items.push(item)});$('config-groups').innerHTML=groups.map(group=>{const rows=group.items.map(item=>`<tr><td class="mono">${escapeHTML(item.key)}</td><td>${escapeHTML(text(item.value,item.set?'（空）':'未设置'))}</td><td>${escapeHTML(text(item.description,''))}</td><td><span class="pill neutral">${item.set?'已设置':'未设置'}</span></td><td><div class="cell-actions"><button class="btn small" type="button" data-edit-key="${escapeHTML(item.key)}">编辑</button></div></td></tr>`).join('');return `<div class="section config-table"><div class="section-head"><div><h2 class="section-title">${escapeHTML(group.name)}</h2><p class="section-desc">${group.items.length} 项</p></div></div><div class="section-table"><table><thead><tr><th>键</th><th>当前值</th><th>说明</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div></div>`}).join('');message('config-message','','','')}catch(error){$('config-groups').innerHTML='';message('config-message','danger','读取配置失败',error.message)}finally{loading('configs',false)}}
+function openConfigModal(key){const item=state.configs.find(i=>i.key===key);if(!item)return;$('config-edit-key').textContent=item.key;$('config-edit-value').value=item.set?item.value:'';$('config-overlay').classList.add('open');$('config-edit-value').focus()}
+function closeConfigModal(){$('config-overlay').classList.remove('open')}
+async function saveConfig(){message('config-message','','','');try{await jsonFetch('/api/configs',{method:'POST',body:JSON.stringify({items:[{key:$('config-edit-key').textContent,value:$('config-edit-value').value}]})});$('config-edit-value').value='';closeConfigModal();message('config-message','success','已保存','配置已写入 .env');loadConfigs()}catch(error){let detail=error.message;if(error.fieldErrors&&error.fieldErrors.length)detail=error.fieldErrors.map(item=>`${item.key}: ${item.error}`).join('；');message('config-message','danger','保存失败',detail)}}
+async function clearConfig(){message('config-message','','','');try{await jsonFetch('/api/configs',{method:'POST',body:JSON.stringify({items:[{key:$('config-edit-key').textContent,value:''}]})});$('config-edit-value').value='';closeConfigModal();message('config-message','success','已清除','配置项已从 .env 删除');loadConfigs()}catch(error){let detail=error.message;if(error.fieldErrors&&error.fieldErrors.length)detail=error.fieldErrors.map(item=>`${item.key}: ${item.error}`).join('；');message('config-message','danger','清除失败',detail)}}
+async function loadSchedule(){loading('schedule',true);try{const data=await jsonFetch('/api/schedule');const s=data.schedule;$('schedule-pill').textContent=s.installed?'已安装':'未安装';$('schedule-pill').className=`pill ${s.installed?'ok':'bad'}`;setStrip('schedule-kpis',[{label:'后端',value:text(s.backend),foot:s.installed?'任务已安装':'任务未安装',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14v13H5z"/><path d="M9 3v4M15 3v4M8 12h4M8 16h8"/></svg>'},{label:'触发时刻',value:(s.triggers||[]).length||0,foot:(s.triggers||[]).join(' / ')||'未读取',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'},{label:'加载状态',value:s.loaded?'已加载':'未加载',foot:s.loaded?'系统当前运行任务':'当前未加载',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>'}]);$('schedule-row').innerHTML=`<td>${escapeHTML(text(s.backend))}</td><td class="mono">${escapeHTML(text((s.triggers||[]).join(', '),'未读取'))}</td><td><span class="pill ${s.installed?'ok':'bad'}"><i aria-hidden="true"></i>${s.installed?'已安装':'未安装'}</span></td><td>${escapeHTML(text(s.error,'无'))}</td>`}catch(error){$('schedule-kpis').innerHTML='';$('schedule-row').innerHTML=`<td colspan="4">${notice('danger','读取定时任务失败',error.message)}</td>`}finally{loading('schedule',false)}}
+function page(name,replace=false){showPage(name);const url=`${location.pathname}#${name}`;if(replace)history.replaceState(null,'',url);else history.pushState(null,'',url);if(name==='status')loadStatus();if(name==='login')loadLoginStatus();if(name==='checkin')loadCheckin();if(name==='configs')loadConfigs();if(name==='schedule')loadSchedule()}
+document.querySelectorAll('.nav button').forEach(item=>item.addEventListener('click',()=>page(item.dataset.page)));
+window.addEventListener('popstate',()=>{const name=location.hash.replace('#','');page(pages.includes(name)?name:'status',true)});
+$('status-refresh').addEventListener('click',loadStatus);
+$('place').addEventListener('change',renderCheckin);
+$('checkin-preview').addEventListener('click',doPreview);
+$('checkin-refresh').addEventListener('click',loadCheckin);
+$('confirm-open').addEventListener('click',openModal);
+$('checkin-cancel').addEventListener('click',closeModal);
+$('checkin-confirm-button').addEventListener('click',submitCheckin);
+$('confirm-text').addEventListener('input',()=>{$('checkin-confirm-button').disabled=$('confirm-text').value.trim()!=='确认'});
+$('confirm-overlay').addEventListener('keydown',event=>{if(event.key==='Escape')closeModal()});
+$('configs-refresh').addEventListener('click',loadConfigs);
+$('config-groups').addEventListener('click',event=>{const button=event.target.closest('[data-edit-key]');if(button)openConfigModal(button.dataset.editKey)});
+$('config-edit-cancel').addEventListener('click',closeConfigModal);
+$('config-edit-save').addEventListener('click',saveConfig);
+$('config-edit-clear').addEventListener('click',clearConfig);
+$('config-overlay').addEventListener('keydown',event=>{if(event.key==='Escape')closeConfigModal()});
+$('schedule-refresh').addEventListener('click',loadSchedule);
+$('login-button').addEventListener('click',async()=>{$('login-spinner').classList.remove('hidden');try{await jsonFetch('/api/login',{method:'POST',body:JSON.stringify({user:$('login-user').value,password:$('login-password').value})});$('login-password').value='';page('status')}catch(error){message('login-detail','danger','登录失败',error.message)}finally{$('login-spinner').classList.add('hidden')}});
+const initialPage=pages.includes(location.hash.replace('#',''))?location.hash.replace('#',''):'status';
+page(initialPage,true);
 </script>
 </body>
 </html>

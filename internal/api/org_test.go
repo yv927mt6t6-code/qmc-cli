@@ -27,8 +27,26 @@ func TestParseOrgInfo(t *testing.T) {
 	if !list[1].IsManager {
 		t.Fatal("isManager=true 应当认成 true")
 	}
-	if orgID := MainOrgID(list); orgID != "1001" {
-		t.Fatalf("主组织 id 应是 1001，实际 %q", orgID)
+	if org, ok := MainOrg(list); !ok || org.OrgID != "1001" || org.OrgName != "示例科技" {
+		t.Fatalf("主组织应是 1001/示例科技，实际 %+v/%v", org, ok)
+	}
+}
+
+func TestMainOrgPrefersFlagAndFallsBackToFirst(t *testing.T) {
+	list := []OrgInfo{
+		{OrgID: "2001", OrgName: "示例分中心", MainOrg: false},
+		{OrgID: "1001", OrgName: "示例科技", MainOrg: true},
+	}
+	org, ok := MainOrg(list)
+	if !ok || org.OrgID != "1001" || org.OrgName != "示例科技" {
+		t.Fatalf("该取主组织，实际 %+v/%v", org, ok)
+	}
+	org, ok = MainOrg([]OrgInfo{{OrgID: "3001", OrgName: "备用组织", MainOrg: false}})
+	if !ok || org.OrgID != "3001" || org.OrgName != "备用组织" {
+		t.Fatalf("没有主组织时该退回第一条，实际 %+v/%v", org, ok)
+	}
+	if _, ok := MainOrg(nil); ok {
+		t.Fatal("空列表不该返回组织")
 	}
 }
 
@@ -39,18 +57,18 @@ func TestParseOrgInfoWrapped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("解析组织列表失败: %v", err)
 	}
-	if orgID := MainOrgID(list); orgID != "2002" {
-		t.Fatalf("主组织 id 应是 2002，实际 %q", orgID)
+	if org, ok := MainOrg(list); !ok || org.OrgID != "2002" {
+		t.Fatalf("主组织 id 应是 2002，实际 %+v/%v", org, ok)
 	}
 }
 
-// TestMainOrgIDWithoutMainOrg 检查没有主组织时退回第一条。
-func TestMainOrgIDWithoutMainOrg(t *testing.T) {
+// TestMainOrgWithoutMainOrg 检查没有主组织时退回第一条。
+func TestMainOrgWithoutMainOrg(t *testing.T) {
 	list := []OrgInfo{{OrgID: "3001"}, {OrgID: "3002"}}
-	if orgID := MainOrgID(list); orgID != "3001" {
-		t.Fatalf("没有主组织时该取第一条，实际 %q", orgID)
+	if org, ok := MainOrg(list); !ok || org.OrgID != "3001" {
+		t.Fatalf("没有主组织时该取第一条，实际 %+v/%v", org, ok)
 	}
-	if orgID := MainOrgID(nil); orgID != "" {
-		t.Fatalf("空列表该返回空串，实际 %q", orgID)
+	if _, ok := MainOrg(nil); ok {
+		t.Fatal("空列表不该返回组织")
 	}
 }

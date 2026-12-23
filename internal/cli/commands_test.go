@@ -113,8 +113,9 @@ func TestRunLoginUsesEnvCredentialsWhenNoUserGiven(t *testing.T) {
 		if cfg.Password != "存的密码" {
 			return "", "", fmt.Errorf("该用 .env 里的密码，实际 %q", cfg.Password)
 		}
-		// 真实的登录链会把组织 id 取回来写进 .env，这里照着做。
+		// 真实的登录链会把组织信息取回来写进 .env，这里照着做。
 		cfg.OrgID = "1001"
+		cfg.OrgName = "示例科技"
 		return "ticket", "token", nil
 	}
 	defer func() { loginForToken = original }()
@@ -135,6 +136,9 @@ func TestRunLoginUsesEnvCredentialsWhenNoUserGiven(t *testing.T) {
 	}
 	if !strings.Contains(output, "1001") {
 		t.Errorf("该显示密信接口给的组织 id：%q", output)
+	}
+	if !strings.Contains(output, "示例科技") {
+		t.Errorf("该显示组织名作为公司：%q", output)
 	}
 }
 

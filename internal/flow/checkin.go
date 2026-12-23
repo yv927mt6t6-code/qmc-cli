@@ -51,6 +51,8 @@ type CheckinResult struct {
 	PlaceName string            `json:"placeName"`
 	Slot      int               `json:"slot"`
 	SlotLabel string            `json:"slotLabel"`
+	CenterLng float64           `json:"centerLng"`
+	CenterLat float64           `json:"centerLat"`
 	DryRun    bool              `json:"dryRun"`
 	Lng       float64           `json:"lng"`
 	Lat       float64           `json:"lat"`
@@ -93,6 +95,8 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 		PlaceName: target.Name,
 		Slot:      slot,
 		SlotLabel: slotLabel(slot),
+		CenterLng: picked.Center[0],
+		CenterLat: picked.Center[1],
 		DryRun:    options.DryRun,
 		Lng:       picked.Lng,
 		Lat:       picked.Lat,

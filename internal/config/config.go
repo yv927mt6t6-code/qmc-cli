@@ -35,6 +35,7 @@ type Config struct {
 	Phone              string
 	Password           string
 	OrgID              string
+	OrgName            string
 	AppID              string
 	ClientID           string
 	Referer            string
@@ -125,6 +126,7 @@ func LoadFrom(envFile string) (*Config, error) {
 		Phone:              values["QMC_PHONE"],
 		Password:           values["QMC_PASSWORD"],
 		OrgID:              values["QMC_ORG_ID"],
+		OrgName:            values["QMC_ORG_NAME"],
 		AppID:              envDefault(values, "QMC_APP_ID", api.AttendanceAppID),
 		ClientID:           envDefault(values, "QMC_CLIENT_ID", api.AttendanceClientID),
 		Referer:            values["QMC_ATTENDANCE_REFERER"],
@@ -160,6 +162,19 @@ func (c *Config) FileKeys() []string {
 
 // saveEnv 把改动写回 .env：保留原有注释与键顺序，已存在的键就地替换，
 // 新键追加到末尾。只写回 .env 里出现过的键，进程环境变量不会污染文件。
+// RemoveKey 从内存配置和 .env 文件里删除一个键。
+// 文件里本来就没有这个键时静默成功。
+func (c *Config) RemoveKey(key string) error {
+	if c.fileValues == nil {
+		c.fileValues = map[string]string{}
+	}
+	delete(c.fileValues, key)
+	if c.values != nil {
+		delete(c.values, key)
+	}
+	return c.SaveEnv()
+}
+
 // SaveEnv 把改动写回 .env：保留原有注释与键顺序，已存在的键就地替换。
 func (c *Config) SaveEnv() error {
 	if err := os.MkdirAll(filepath.Dir(c.EnvFile), 0o700); err != nil {
@@ -326,8 +341,8 @@ func SaveValue(cfg *Config, key, value string) error {
 
 // UpdateFile 批量更新配置并立刻落盘。
 func UpdateFile(cfg *Config, updates map[string]string) error {
-	for key, value := range updates {
-		cfg.Set(key, value)
+	for _, key := range sortedKeys(updates) {
+		cfg.Set(key, updates[key])
 	}
 	return cfg.SaveEnv()
 }

@@ -463,7 +463,7 @@ tail -50 ~/.com.qmc.auto-sign/sign.log
 
 | 分组 | 配置项 |
 | --- | --- |
-| 账号与登录 | `QMC_PHONE`、`QMC_PASSWORD`、`QMC_ATTENDANCE_TOKEN`、`QMC_ORG_ID`、`QMC_ATTENDANCE_REFERER` |
+| 账号与登录 | `QMC_PHONE`、`QMC_PASSWORD`、`QMC_ATTENDANCE_TOKEN`、`QMC_ORG_ID`、`QMC_ORG_NAME`、`QMC_ATTENDANCE_REFERER` |
 | 签到点与坐标 | `QMC_PLACE_NAME`、`QMC_LOCATION_JITTER`、`QMC_LOCATION_JITTER_RATIO` |
 | 通知 | `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`TIANAPI_KEY` |
 | 时间窗口 | `MORNING_WINDOW_START`、`MORNING_WINDOW_END`、`MORNING_DEADLINE`、`MORNING_SLOT_END_HOUR`、`EVENING_WINDOW_START`、`EVENING_WINDOW_END`、`RANDOM_START_ENABLED`、`WINDOW_LEAD_SECONDS`、`QMC_SCHEDULE_AT` |
@@ -498,7 +498,7 @@ qmc web-serve
 qmc web-serve --addr 127.0.0.1:18080
 ```
 
-界面提供状态、打卡、配置与定时任务四页。打卡先预检；预检响应固定包含
+界面使用深色本机操作台，提供状态、打卡、配置与定时任务四页。打卡先预检；预检响应固定包含
 `result.userName` / `placeName` / `slotLabel` / `detail` / `lng` / `lat` / `offsetM`，
 缺失值显示「—」而不是 `undefined`。浏览器里输入「确认」
 后才会提交真实记录。配置接口只接受 `.env` 清单里的键，值先校验再写入；

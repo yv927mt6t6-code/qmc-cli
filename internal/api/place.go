@@ -80,10 +80,11 @@ func (c *AttendanceClient) PickVerifiedLocation(state map[string]any, ratio floa
 	}
 	center, _ := geo.PlaceCenter(place)
 	centerLng, centerLat := center[0], center[1]
+	_, _, allowed := geo.CheckInRange(place, centerLng, centerLat)
 	name := geo.StringValue(place["placeName"])
 	if !jitter {
 		_, address, _ := matchNodeAt(c, centerLng, centerLat)
-		detail := fmt.Sprintf("坐标随机化已关闭，直接用考勤点中心（服务端反查地址：%s）", OrUnknown(address))
+		detail := fmt.Sprintf("圆心：%.6f, %.6f\n允许半径：%.0fm\n打卡位置：坐标随机化已关闭，直接用考勤点中心\n反查地址：%s", centerLng, centerLat, allowed, OrUnknown(address))
 		return PickedLocation{Lng: centerLng, Lat: centerLat, Detail: detail, Center: center, Place: place}, nil
 	}
 
@@ -106,15 +107,15 @@ func (c *AttendanceClient) PickVerifiedLocation(state map[string]any, ratio floa
 					geo.StringValue(node["shiftTypeText"]), geo.StringValue(node["shiftType"]), expectShift))
 			}
 		}
-		addressNote := fmt.Sprintf("getMatchNode 反查地址「%s」", OrUnknown(address))
+		addressNote := fmt.Sprintf("反查地址：%s", OrUnknown(address))
 		if !verified {
-			addressNote = "getMatchNode 未做圈内核对（服务端当前不限制），仅做本地半径校验"
+			addressNote = "反查地址：未做圈内核对（服务端当前不限制），仅做本地半径校验"
 		}
-		detail := fmt.Sprintf("坐标随机：%s（%s，允许半径 %.0fm）圆心 %.6f, %.6f，偏移 %.1fm→ %.6f, %.6f；✅ 本地半径校验 %.1fm ≤ %.0fm，✅ %s", name, how, allowed, centerLng, centerLat, point.Distance, point.Lng, point.Lat, measured, allowed, addressNote)
+		detail := fmt.Sprintf("圆心：%.6f, %.6f\n允许半径：%.0fm，偏移半径：%.1fm\n✅ %s", centerLng, centerLat, allowed, point.Distance, addressNote)
 		return PickedLocation{Lng: point.Lng, Lat: point.Lat, Detail: detail, Center: center, Place: place}, nil
 	}
 
 	_, address, _ := matchNodeAt(c, centerLng, centerLat)
-	detail := fmt.Sprintf("⚠️ 随机点连续 %d 次校验不通过（%s），退回考勤点中心 %.6f, %.6f（服务端反查地址：%s）", tries, lastReason, centerLng, centerLat, OrUnknown(address))
+	detail := fmt.Sprintf("⚠️ 随机点连续 %d 次校验不通过（%s）\n圆心：%.6f, %.6f\n允许半径：%.0fm\n打卡位置：退回考勤点中心\n反查地址：%s", tries, lastReason, centerLng, centerLat, allowed, OrUnknown(address))
 	return PickedLocation{Lng: centerLng, Lat: centerLat, Detail: detail, Center: center, Place: place}, nil
 }
