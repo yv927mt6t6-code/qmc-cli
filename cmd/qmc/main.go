@@ -11,6 +11,7 @@ import (
 	"qmc-attendance/internal/flow"
 	"qmc-attendance/internal/log"
 	"qmc-attendance/internal/schedule"
+	"qmc-attendance/internal/web"
 )
 
 // 以下三个变量在构建时由 Makefile 通过 -ldflags -X 注入；
@@ -114,6 +115,9 @@ func run(args []string) int {
 	case "mcp-serve":
 		return cli.RunMCPServe(cfg, version)
 
+	case "web-serve":
+		return web.Serve(cfg, version, options.Addr)
+
 	case "schedule":
 		action := ""
 		if len(remaining) > 0 {
@@ -184,6 +188,7 @@ func usageTo(writer io.Writer) {
 其他：
   qmc notify-test      发一条测试通知
   qmc mcp-serve        以 MCP 服务的方式跑起来（stdio，供大模型调用）
+  qmc web-serve        打开本机网页面板（默认 127.0.0.1:8080）
   qmc version          查看版本`)
 	fmt.Fprintln(writer, scheduleUsageLine())
 }

@@ -1,0 +1,365 @@
+package web
+
+import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"qmc-attendance/internal/api"
+	"qmc-attendance/internal/auth"
+	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/flow"
+	"qmc-attendance/internal/schedule"
+)
+
+const defaultAddr = "127.0.0.1:8080"
+
+//go:embed static/index.html
+var static embed.FS
+
+type statusState struct {
+	LoggedIn bool                `json:"loggedIn"`
+	Detail   string              `json:"detail"`
+	Profile  api.UserProfile     `json:"profile"`
+	Places   []api.Location      `json:"places"`
+	Records  []api.CheckinRecord `json:"records"`
+}
+
+type Server struct {
+	cfg      *config.Config
+	version  string
+	now      func() time.Time
+	mux      *http.ServeMux
+	client   func(token string) flow.CheckinClient
+	stateFor func(token string) (map[string]any, error)
+}
+
+func NewServer(cfg *config.Config, version string) *Server {
+	server := &Server{
+		cfg:     cfg,
+		version: version,
+		now:     time.Now,
+		mux:     http.NewServeMux(),
+		client: func(token string) flow.CheckinClient {
+			return api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
+		},
+		stateFor: func(token string) (map[string]any, error) {
+			return flow.QueryState(api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
+		},
+	}
+	server.mux.HandleFunc("GET /{$}", indexHandler(version))
+	server.mux.HandleFunc("GET /api/status", server.handleStatus)
+	server.mux.HandleFunc("GET /api/list", server.handleList)
+	server.mux.HandleFunc("POST /api/checkin", server.handleCheckin)
+	server.mux.HandleFunc("POST /api/login", server.handleLogin)
+	server.mux.HandleFunc("GET /api/configs", server.handleConfigs)
+	server.mux.HandleFunc("POST /api/configs", server.handleUpdateConfigs)
+	server.mux.HandleFunc("GET /api/schedule", server.handleSchedule)
+	return server
+}
+
+// Serve runs the command entry point and validates its address before binding.
+func Serve(cfg *config.Config, version, addr string) int {
+	server := NewServer(cfg, version)
+	if err := server.ListenAndServe(addr); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	return 0
+}
+
+func (s *Server) Handler() http.Handler {
+	return s.mux
+}
+
+func (s *Server) ListenAndServe(addr string) error {
+	parsed, err := normalizeAddr(addr)
+	if err != nil {
+		return err
+	}
+	server := &http.Server{Addr: parsed, Handler: s.mux, ReadHeaderTimeout: 5 * time.Second}
+	fmt.Printf("已监听 http://%s\n按 Ctrl+C 停止\n", parsed)
+	return server.ListenAndServe()
+}
+
+func normalizeAddr(raw string) (string, error) {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		text = defaultAddr
+	}
+	host, port, err := net.SplitHostPort(text)
+	if err != nil {
+		return "", fmt.Errorf("监听地址不合法，应写成 <主机>:<端口>（例如 %s）", defaultAddr)
+	}
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	if strings.ContainsAny(host, "/\\") {
+		return "", errors.New("监听地址的主机名不合法")
+	}
+	if _, err := net.LookupPort("tcp", port); err != nil {
+		return "", errors.New("监听地址的端口不合法")
+	}
+	return net.JoinHostPort(host, port), nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]any{"error": message})
+}
+
+func decodeJSON(r *http.Request, target any) error {
+	reader := http.MaxBytesReader(nil, r.Body, 1<<20)
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return errors.New("请求体过大或读取失败")
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return errors.New("请求体不能为空")
+	}
+	if err := json.Unmarshal(data, target); err != nil {
+		return errors.New("请求体不是合法 JSON")
+	}
+	return nil
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	token, valid, detail := s.ensureToken()
+	result := statusState{LoggedIn: valid, Detail: detail}
+	if !valid {
+		writeJSON(w, http.StatusOK, map[string]any{"status": result})
+		return
+	}
+	state, err := s.stateFor(token)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "查询考勤状态失败: "+err.Error())
+		return
+	}
+	parsed := api.ParseAttendanceState(state)
+	result.Profile = parsed.Profile
+	result.Places = parsed.Locations
+	result.Records = api.ParseCheckinRecords(state)
+	writeJSON(w, http.StatusOK, map[string]any{"status": result})
+}
+
+func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
+	_, state, err := s.todayState()
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	parsed := api.ParseAttendanceState(state)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"profile":   parsed.Profile,
+		"locations": parsed.Locations,
+		"selected":  s.cfg.PlaceName,
+	})
+}
+
+type checkinRequest struct {
+	Place   string `json:"place"`
+	Confirm bool   `json:"confirm"`
+}
+
+type loginRequest struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var request loginRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	user := strings.TrimSpace(request.User)
+	if user == "" {
+		user = strings.TrimSpace(s.cfg.Phone)
+	}
+	if user == "" || strings.TrimSpace(request.Password) == "" {
+		writeError(w, http.StatusBadRequest, "请输入账号和密码")
+		return
+	}
+	s.cfg.Phone = user
+	s.cfg.Password = request.Password
+	token, err := auth.LoginForToken(s.cfg)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "登录失败：账号或密码不对，或服务不可用")
+		return
+	}
+	if err := config.SaveValue(s.cfg, "QMC_ATTENDANCE_TOKEN", token); err != nil {
+		writeError(w, http.StatusInternalServerError, "登录成功，但保存 token 失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"loggedIn": true})
+}
+
+func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
+	var request checkinRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	token, state, err := s.todayState()
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	result, checkErr := flow.Checkin(s.cfg, token, state, flow.CheckinOptions{
+		PlaceName: strings.TrimSpace(request.Place),
+		DryRun:    !request.Confirm,
+		Now:       s.now(),
+		Client:    s.client(token),
+	})
+	if checkErr != nil {
+		writeError(w, http.StatusUnprocessableEntity, "签到预检失败: "+checkErr.Error())
+		return
+	}
+	response := map[string]any{"result": result, "confirmed": request.Confirm}
+	if request.Confirm {
+		if finalState, err := s.stateFor(token); err == nil {
+			if records := api.ParseCheckinRecords(finalState); len(records) > 0 {
+				response["review"] = records[len(records)-1]
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleConfigs(w http.ResponseWriter, r *http.Request) {
+	items := []map[string]any{}
+	for _, spec := range config.AllowedKeys {
+		value, exists := s.cfg.FileValue(spec.Key)
+		items = append(items, map[string]any{
+			"key":         spec.Key,
+			"group":       spec.Group,
+			"description": spec.Description,
+			"secret":      spec.Secret,
+			"set":         exists,
+			"value":       spec.Mask(value),
+			"default":     spec.DefaultText(),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"env_file": s.cfg.EnvFile, "items": items})
+}
+
+type updateConfigsRequest struct {
+	Items []configUpdate `json:"items"`
+}
+
+type configUpdate struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+func (s *Server) handleUpdateConfigs(w http.ResponseWriter, r *http.Request) {
+	var request updateConfigsRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(request.Items) == 0 {
+		writeError(w, http.StatusBadRequest, "至少提供一个配置项")
+		return
+	}
+	updates := map[string]string{}
+	fieldErrors := []map[string]string{}
+	for _, item := range request.Items {
+		key := strings.TrimSpace(item.Key)
+		spec, ok := config.FindKey(key)
+		if !ok {
+			fieldErrors = append(fieldErrors, map[string]string{"key": key, "error": "未知的配置项"})
+			continue
+		}
+		if err := spec.ValidateValue(item.Value); err != nil {
+			fieldErrors = append(fieldErrors, map[string]string{"key": spec.Key, "error": err.Error()})
+			continue
+		}
+		updates[spec.Key] = item.Value
+	}
+	if len(fieldErrors) > 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"errors": fieldErrors})
+		return
+	}
+	if err := config.UpdateFile(s.cfg, updates); err != nil {
+		writeError(w, http.StatusInternalServerError, "写入 .env 失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"updated": len(updates)})
+}
+
+type scheduleState struct {
+	Backend   string   `json:"backend"`
+	Installed bool     `json:"installed"`
+	Loaded    bool     `json:"loaded"`
+	Triggers  []string `json:"triggers"`
+	Error     string   `json:"error"`
+}
+
+func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
+	inspection := schedule.Inspect(s.cfg)
+	result := scheduleState{
+		Backend:   inspection.Backend,
+		Installed: inspection.Installed,
+		Loaded:    inspection.Loaded,
+		Triggers:  schedule.InspectionTriggers(inspection),
+		Error:     inspection.Error,
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedule": result})
+}
+
+func (s *Server) todayState() (string, map[string]any, error) {
+	token, valid, reason := s.ensureToken()
+	if !valid {
+		return "", nil, fmt.Errorf("未登录：%s", reason)
+	}
+	state, err := s.stateFor(token)
+	if err != nil {
+		return "", nil, fmt.Errorf("查询考勤状态失败: %w", err)
+	}
+	return token, state, nil
+}
+
+func (s *Server) ensureToken() (string, bool, string) {
+	token := s.cfg.Token
+	valid, reason := auth.TokenIsValid(s.cfg, token, false)
+	if valid {
+		return token, true, reason
+	}
+	if !auth.HasCredential(s.cfg) {
+		return "", false, reason
+	}
+	newToken, err := auth.LoginForToken(s.cfg)
+	if err != nil {
+		return "", false, err.Error()
+	}
+	if err := config.SaveValue(s.cfg, "QMC_ATTENDANCE_TOKEN", newToken); err != nil {
+		return "", false, "保存 token 失败: " + err.Error()
+	}
+	return newToken, true, "token 已续期"
+}
+
+func indexHandler(version string) http.HandlerFunc {
+	page, err := static.ReadFile("static/index.html")
+	if err != nil {
+		return func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "界面资源不可用", http.StatusInternalServerError)
+		}
+	}
+	content := strings.Replace(string(page), "{{.Version}}", version, 1)
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(content))
+	}
+}

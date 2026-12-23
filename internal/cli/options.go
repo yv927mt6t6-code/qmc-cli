@@ -16,4 +16,5 @@ type Options struct {
 	Use         string
 	Sets        []string
 	ShowSecrets bool
+	Addr        string
 }
