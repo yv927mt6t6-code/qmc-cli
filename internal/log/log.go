@@ -88,7 +88,7 @@ func openLogFile() {
 }
 
 // defaultDir 返回默认日志目录：用户主目录下的隐藏目录，
-// 名字跟定时任务标识一致（internal/taskid）。
+// 名字由 internal/taskid 统一定义。
 func defaultDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil {

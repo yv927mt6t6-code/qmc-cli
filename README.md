@@ -275,7 +275,7 @@ qmc schedule install --at ,18:45        # 只改下班：上班那格留空
 > 上班触发时刻要比 `MORNING_WINDOW_START` 早一点，提前量不能超过
 > `WINDOW_LEAD_SECONDS`（默认 600 秒）。
 
-装完等窗口到了就会启动签到，推一条通知。日志在 `~/.com.qmc.auto-sign/`，
+装完等窗口到了就会启动签到，推一条通知。日志在 `~/.com.qmc.cli/`，
 `qmc schedule status` 能看到任务状态。
 
 > Linux 上用 systemd timer 时，`systemctl --user` 需要一个用户会话总线。
@@ -436,7 +436,7 @@ systemd 用 `systemctl --user daemon-reload` + `enable --now`，
 或者直接重跑一次 `qmc schedule install`。
 
 定时任务的运行目录是程序所在目录（符号链接会解析成真实路径），
-定时任务执行的就是那一份二进制。日志在 `~/.com.qmc.auto-sign/sign.log`。
+定时任务执行的就是那一份二进制。日志在 `~/.com.qmc.cli/sign.log`。
 
 macOS 上装完可以立刻验证一次定时环境（会真的走一遍完整流程，
 注意当天是否已经签过到）：
@@ -447,7 +447,7 @@ launchctl kickstart -k gui/$(id -u)/com.qmc.auto-sign
 
 # 看任务状态与最近的日志
 launchctl print gui/$(id -u)/com.qmc.auto-sign
-tail -50 ~/.com.qmc.auto-sign/sign.log
+tail -50 ~/.com.qmc.cli/sign.log
 ```
 
 ### 通知
@@ -465,6 +465,7 @@ tail -50 ~/.com.qmc.auto-sign/sign.log
 | --- | --- |
 | 账号与登录 | `QMC_PHONE`、`QMC_PASSWORD`、`QMC_ATTENDANCE_TOKEN`、`QMC_ORG_ID`、`QMC_ORG_NAME`、`QMC_ATTENDANCE_REFERER` |
 | 签到点与坐标 | `QMC_PLACE_NAME`、`QMC_LOCATION_JITTER`、`QMC_LOCATION_JITTER_RATIO` |
+| 日志 | `QMC_LOG_DIR`（默认 `~/.com.qmc.cli`） |
 | 通知 | `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`TIANAPI_KEY` |
 | 时间窗口 | `MORNING_WINDOW_START`、`MORNING_WINDOW_END`、`MORNING_DEADLINE`、`MORNING_SLOT_END_HOUR`、`EVENING_WINDOW_START`、`EVENING_WINDOW_END`、`RANDOM_START_ENABLED`、`WINDOW_LEAD_SECONDS`、`QMC_SCHEDULE_AT` |
 | 接口参数 | `QMC_APP_ID`、`QMC_CLIENT_ID` |
@@ -488,6 +489,11 @@ tail -50 ~/.com.qmc.auto-sign/sign.log
 | --- | --- |
 | `QMC_PROJECT_DIR` | 运行目录（`.env` 默认在它下面） |
 | `QMC_ENV_FILE` | 直接指定 `.env` 的完整路径 |
+
+日志目录默认在 `~/.com.qmc.cli`，不存在时首次写入会自动创建；
+要改用别的目录，显式指定 `QMC_LOG_DIR`。
+升级到这个目录名后，旧目录 `~/.com.qmc.auto-sign` 不会自动迁移；
+要把历史日志带过来，先确认新目录不存在，再手动复制或移动。
 
 ## 网页面板
 
@@ -662,7 +668,7 @@ internal/
   mcp/              MCP 服务：JSON-RPC 协议层与暴露给大模型的签到工具
   web/              本机网页面板：net/http 服务与嵌入界面
   textscan/         轻量文本扫描（查参数、抠属性），不依赖正则
-  log/              日志输出（标准输出 + ~/.com.qmc.auto-sign/sign.log）
+  log/              日志输出（标准输出 + ~/.com.qmc.cli/sign.log）
   taskid/           工具的统一标识：任务名、短名、日志目录名
   netguard/         单元测试用的网络挡板（测试期间禁止访问外网）
 ```
@@ -683,7 +689,7 @@ internal/
 | `internal/mcp` | MCP 服务与暴露给大模型的签到工具 |
 | `internal/web` | `web-serve` 本机网页面板：路由、嵌入界面与只读定时任务展示 |
 | `internal/textscan` | 查 URL 参数、抠 HTML 属性值的轻量扫描 |
-| `internal/log` | 日志输出（标准输出 + `~/.com.qmc.auto-sign/sign.log`） |
+| `internal/log` | 日志输出（标准输出 + `~/.com.qmc.cli/sign.log`） |
 | `internal/taskid` | 工具的统一标识：任务名、短名与日志目录名 |
 | `internal/netguard` | 单元测试用的网络挡板 |
 | `*_test.go` | 单元测试，按包分文件 |
@@ -692,7 +698,7 @@ internal/
 ## 部署到定时任务
 
 源码在 worktree，二进制部署在 `~/Projects/python/test`；
-`.env` 在 `~/.config/qmc/.env`，日志在 `~/.com.qmc.auto-sign`。
+`.env` 在 `~/.config/qmc/.env`，日志在 `~/.com.qmc.cli`。
 改完代码按这个顺序更新：
 
 ```bash

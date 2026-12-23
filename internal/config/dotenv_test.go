@@ -63,7 +63,7 @@ func TestParseEnvRoundTripsSaveEnv(t *testing.T) {
 }
 
 func TestParseEnvErrorDoesNotLeakValues(t *testing.T) {
-	// 报错里不能带出 .env 的内容：日志会把报错写进 ~/.com.qmc.auto-sign/sign.log，
+	// 报错里不能带出 .env 的内容：日志会把报错写进 ~/.com.qmc.cli/sign.log，
 	// 里面可能是 CAS 票据、考勤 token 这种长期有效的凭据。
 	cases := []string{
 		"QMC-TOKEN=super-secret-cas-ticket\n",
