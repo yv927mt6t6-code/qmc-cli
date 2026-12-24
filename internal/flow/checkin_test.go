@@ -13,12 +13,13 @@ import (
 // fakeCheckinClient 是假的签到客户端：记录被调用了几次，
 // 一旦流程真去请求服务器就会在测试里暴露出来。
 type fakeCheckinClient struct {
-	picked    int
-	submits   int
-	queries   int
-	pickErr   error
-	submitErr error
-	queryErr  error
+	picked     int
+	submits    int
+	queries    int
+	pickErr    error
+	submitErr  error
+	queryErr   error
+	queryState map[string]any
 }
 
 func (f *fakeCheckinClient) PickVerifiedLocation(state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error) {
@@ -39,6 +40,9 @@ func (f *fakeCheckinClient) SubmitClock(lng, lat float64, clockWay, clockURL, cl
 
 func (f *fakeCheckinClient) QueryClock() (map[string]any, error) {
 	f.queries++
+	if f.queryState != nil {
+		return map[string]any{"result": f.queryState}, nil
+	}
 	return map[string]any{}, nil
 }
 
@@ -88,21 +92,6 @@ func TestResolveCheckinPlace(t *testing.T) {
 	_, ok = resolveCheckinPlace(locations, "", &config.Config{})
 	if ok {
 		t.Error("又没指定又不止一个考勤点时不该乱选")
-	}
-}
-
-// 取最近一条已签到的记录；一条都没打就返回空记录。
-func TestLatestRecord(t *testing.T) {
-	records := []api.CheckinRecord{
-		{ClockTime: "08:20:00", Clocked: false},
-		{ClockTime: "19:20:00", Clocked: true, RecordID: "abc"},
-	}
-	record := latestRecord(records)
-	if record.RecordID != "abc" {
-		t.Errorf("该取已签到那条，实际 %+v", record)
-	}
-	if got := latestRecord(records[:1]); got.RecordID != "" {
-		t.Errorf("没签到时该返回空记录，实际 %+v", got)
 	}
 }
 
@@ -243,6 +232,75 @@ func TestCheckinNotifyOnSuccessAndSuppressDryRun(t *testing.T) {
 	})
 	if err != nil || len(sent) != 0 {
 		t.Fatalf("演练不该发通知：%v / %d", err, len(sent))
+	}
+}
+
+// 签到后按本次场次取记录，别把上班/下班记录混着选。
+func TestCheckinSelectsRecordForSlot(t *testing.T) {
+	morning := time.Date(2026, 12, 21, 8, 30, 0, 0, time.Local)
+	evening := time.Date(2026, 12, 21, 18, 0, 0, 0, time.Local)
+	places := []any{
+		map[string]any{
+			"placeName": "示例园区", "lng": "121.400000", "lat": "30.900000", "placeRange": "100",
+		},
+	}
+	baseState := map[string]any{
+		"effectiveTime": []any{"07:00-09:30", "17:30-23:59"},
+		"userInfo":      map[string]any{"groupPlaceList": places},
+	}
+	cases := []struct {
+		name       string
+		now        time.Time
+		recordID   string
+		shiftType  float64
+		shiftText  string
+		clockTime  string
+		normalTime string
+		stateText  string
+	}{
+		{name: "上班卡", now: morning, recordID: "morning-record", shiftType: 1, shiftText: "上班", clockTime: "08:21:18", normalTime: "08:30:00", stateText: "正常"},
+		{name: "下班卡", now: evening, recordID: "evening-record", shiftType: 2, shiftText: "下班", clockTime: "18:02:07", normalTime: "17:30:00", stateText: "正常"},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			finalState := map[string]any{
+				"attCensusNodes": []any{
+					map[string]any{
+						"id":             "other-record",
+						"shiftType":      3 - item.shiftType,
+						"shiftTypeText":  "另一场次",
+						"clockTime":      "12:00:00",
+						"normalTime":     "12:00:00",
+						"clockStateText": "正常",
+					},
+					map[string]any{
+						"id":             item.recordID,
+						"shiftType":      item.shiftType,
+						"shiftTypeText":  item.shiftText,
+						"clockTime":      item.clockTime,
+						"normalTime":     item.normalTime,
+						"clockStateText": item.stateText,
+					},
+				},
+			}
+			client := &fakeCheckinClient{queryState: finalState}
+			result, err := Checkin(&config.Config{}, "", baseState, CheckinOptions{Now: item.now, Client: client})
+			if err != nil {
+				t.Fatalf("%s签到不该失败：%v", item.name, err)
+			}
+			if result.Slot != int(item.shiftType) {
+				t.Fatalf("场次该是 %d，实际 %d", int(item.shiftType), result.Slot)
+			}
+			if result.Record.RecordID != item.recordID || result.Record.ClockTime != item.clockTime {
+				t.Fatalf("该选中本场次记录，实际 %+v", result.Record)
+			}
+			if result.Record.NormalTime != item.normalTime || result.Record.State != item.stateText {
+				t.Fatalf("记录字段该来自本场次，实际 %+v", result.Record)
+			}
+			if !result.HasRecord {
+				t.Fatal("已签到结果该标出有记录")
+			}
+		})
 	}
 }
 
