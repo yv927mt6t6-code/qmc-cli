@@ -158,7 +158,7 @@ func runNotifyTest(cfg *config.Config, client *api.AttendanceClient, options Opt
 	}
 	slot, reason, _ := flow.DecideSlot(cfg, state, time.Now())
 	offset := float64(0)
-	message := notify.BuildResultMessage(notify.ResultOptions{
+	notification := notify.BuildResultMessage(notify.ResultOptions{
 		Title:      "🧪 量子密信通知预览",
 		Reason:     reason,
 		State:      state,
@@ -171,7 +171,7 @@ func runNotifyTest(cfg *config.Config, client *api.AttendanceClient, options Opt
 		Token:      token,
 		DayType:    workday.DayType(cfg),
 	})
-	if !notify.Send(cfg, message) {
+	if !notify.SendResult(cfg, notification) {
 		fmt.Printf("通知发送: 失败（未配置 %s 凭据？）\n", notifyChannelLabel(cfg.NotifyChannel))
 		return 1
 	}

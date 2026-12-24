@@ -32,8 +32,8 @@ func truncateRunes(text string, limit int) string {
 	return string(runes[:limit]) + "…"
 }
 
-// Send 发一条通知到 .env 里选中的渠道；渠道没配凭据或发送失败返回 false。
-// 一次只发一个渠道：NOTIFY_CHANNEL 指定谁就是谁，不回退到别的渠道。
+// Send 发一条已经渲染好的文本到指定渠道；渠道没配凭据或发送失败返回 false。
+// 业务结果请用 SendResult，别在这里手工拼 HTML 或纯文本。
 func Send(cfg *config.Config, message string) bool {
 	switch cfg.NotifyChannel {
 	case config.ChannelFeishu:
@@ -43,6 +43,21 @@ func Send(cfg *config.Config, message string) bool {
 	default:
 		return SendTelegram(cfg, message)
 	}
+}
+
+// SendResult 发一条结构化签到结果到 .env 里选中的渠道。
+// 渲染在这一步做：Telegram 用 HTML，飞书与钉钉用纯文本；
+// 这样纯文本渠道不会收到 <b> 这类标签。渠道没配凭据或发送失败返回 false。
+func SendResult(cfg *config.Config, message Message) bool {
+	return Send(cfg, renderResultText(cfg, message))
+}
+
+// renderResultText 只做渲染，方便测试单独确认渠道差异。
+func renderResultText(cfg *config.Config, message Message) string {
+	if cfg.NotifyChannel == config.ChannelTelegram {
+		return RenderTelegram(message)
+	}
+	return RenderPlain(message)
 }
 
 // SendTelegram 发一条 Telegram 通知；没配凭据或发送失败返回 false。
@@ -187,7 +202,7 @@ type ResultOptions struct {
 	Note       string
 }
 
-func BuildResultMessage(options ResultOptions) string {
+func BuildResultMessage(options ResultOptions) Message {
 	record, hasRecord := api.RecordForSlot(options.State, options.Slot)
 	message := Message{Title: options.Title}
 	addLine := func(label, value string) {
@@ -271,5 +286,5 @@ func BuildResultMessage(options ResultOptions) string {
 	if len(message.Notes) > 0 {
 		message.Notes = append([]string{"📊 今日记录"}, message.Notes...)
 	}
-	return RenderTelegram(message)
+	return message
 }
