@@ -1,7 +1,9 @@
 package contacts
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -37,5 +39,25 @@ func TestSQLiteFullReplacement(t *testing.T) {
 	}
 	if contactCount != 1 || departmentCount != 0 || memberCount != 0 {
 		t.Fatalf("旧数据没有彻底替换: contacts=%d departments=%d members=%d", contactCount, departmentCount, memberCount)
+	}
+}
+
+func TestSQLiteOpenStorePermissions(t *testing.T) {
+	envFile := filepath.Join(t.TempDir(), ".env")
+	store, err := OpenStore(envFile)
+	if err != nil {
+		t.Fatalf("打开 SQLite 失败: %v", err)
+	}
+	defer store.Close()
+
+	info, err := os.Stat(DataPath(envFile))
+	if err != nil {
+		t.Fatalf("读取数据库文件信息失败: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("数据库权限应是 0600，实际 %v", info.Mode().Perm())
 	}
 }

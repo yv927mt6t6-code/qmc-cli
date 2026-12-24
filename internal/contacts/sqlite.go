@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -17,7 +18,11 @@ type Store struct {
 
 // OpenStore opens (or creates) the contacts.data SQLite database next to envFile.
 func OpenStore(envFile string) (*Store, error) {
-	path := filepath.Join(filepath.Dir(envFile), "contacts.data")
+	dir := filepath.Dir(envFile)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("创建联系人数据库目录失败: %w", err)
+	}
+	path := filepath.Join(dir, "contacts.data")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, fmt.Errorf("打开联系人数据库失败: %w", err)
@@ -26,6 +31,10 @@ func OpenStore(envFile string) (*Store, error) {
 	if err := store.migrate(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("初始化联系人数据库失败: %w", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("设置联系人数据库权限失败: %w", err)
 	}
 	return store, nil
 }

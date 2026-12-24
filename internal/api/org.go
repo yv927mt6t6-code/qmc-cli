@@ -201,12 +201,20 @@ func parseOrgInfo(plain []byte) ([]OrgInfo, error) {
 	}
 	list := make([]OrgInfo, 0, len(raw))
 	for _, item := range raw {
+		departmentID := geo.StringValue(item["deptId"])
+		if departmentID == "" {
+			departmentID = geo.StringValue(item["departmentId"])
+		}
+		departmentName := geo.StringValue(item["deptName"])
+		if departmentName == "" {
+			departmentName = geo.StringValue(item["departmentName"])
+		}
 		list = append(list, OrgInfo{
 			OrgID:          geo.StringValue(item["orgId"]),
 			OrgName:        geo.StringValue(item["orgName"]),
 			MainOrg:        boolValue(item["mainOrg"]),
-			DepartmentID:   geo.StringValue(item["departmentId"]),
-			DepartmentName: geo.StringValue(item["departmentName"]),
+			DepartmentID:   departmentID,
+			DepartmentName: departmentName,
 			Position:       geo.StringValue(item["position"]),
 			IsManager:      boolValue(item["isManager"]),
 		})
