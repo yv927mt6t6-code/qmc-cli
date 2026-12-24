@@ -128,7 +128,7 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 	if err != nil {
 		finalState = state
 	}
-	result.Record = latestRecord(api.ParseCheckinRecords(finalState))
+	result.Record, _ = api.RecordForSlot(finalState, slot)
 	result.HasRecord = result.Record.ClockTime != ""
 	notifyManualCheckin(cfg, token, result, finalState, fmt.Sprintf("✅ 量子密信%s签到成功", result.SlotLabel), reason, nil, options)
 	return result, nil
@@ -217,14 +217,4 @@ func slotLabel(slot int) string {
 		return "下班卡"
 	}
 	return "上班卡"
-}
-
-// latestRecord 取最近一条已签到的记录；一条都没打就返回空记录。
-func latestRecord(records []api.CheckinRecord) api.CheckinRecord {
-	for _, record := range records {
-		if record.Clocked {
-			return record
-		}
-	}
-	return api.CheckinRecord{}
 }
