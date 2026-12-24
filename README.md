@@ -305,6 +305,7 @@ qmc schedule install             # 装定时任务，到点自动签到
 
 手动跑 `qmc auto` / `qmc checkin` 会真的提交考勤记录，
 调试时加 `--dry-run` 只演练不提交。
+手动签到成功或失败都会推通知；`--dry-run` 不推。
 
 ## 命令参考
 
@@ -459,6 +460,7 @@ tail -50 ~/.com.qmc.cli/sign.log
 通知渠道由 `NOTIFY_CHANNEL` 选一个，取值是 `telegram` / `feishu` / `dingtalk`，
 默认 `telegram`；没有回退到其他渠道。选中渠道的凭据配齐才会推通知。
 内容由同一条结构化数据渲染，带签到时间、地点、场次、考勤点距离与失败原因。
+`qmc auto` 和真实 `qmc checkin` 都会用这个通知；`qmc checkin --dry-run` 不发。
 
 - **Telegram**：配置 `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHAT_ID`。
 - **飞书**：群里先加「自定义机器人」，复制 webhook 地址。开启「签名校验」时把密钥配到 `FEISHU_SECRET`；未开启则留空。
@@ -521,10 +523,11 @@ qmc web-serve
 qmc web-serve --addr 127.0.0.1:18080
 ```
 
-界面使用深色本机操作台，提供状态、打卡、配置与定时任务四页。打卡先预检；预检响应固定包含
+界面使用深色本机操作台，提供状态、打卡、配置与定时任务四页。打卡先预检且不发通知；预检响应固定包含
 `result.userName` / `placeName` / `slotLabel` / `detail` / `lng` / `lat` / `offsetM`，
 缺失值显示「—」而不是 `undefined`。浏览器里输入「确认」
 后才会提交真实记录。配置接口只接受 `.env` 清单里的键，值先校验再写入；
+真实提交成功或失败会按当前通知渠道推送。
 值留空提交时从 `.env` 删除该配置项；敏感项固定打码。
 定时任务页只读，不能在网页里安装或卸载。
 没有可用 token 时会先要求用同一账号登录；网页里的登录会把新 token 写进 `.env`，

@@ -1,8 +1,10 @@
 package flow
 
 import (
+	"errors"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/notify"
 	"strings"
 	"testing"
 	"time"
@@ -11,18 +13,27 @@ import (
 // fakeCheckinClient 是假的签到客户端：记录被调用了几次，
 // 一旦流程真去请求服务器就会在测试里暴露出来。
 type fakeCheckinClient struct {
-	picked  int
-	submits int
-	queries int
+	picked    int
+	submits   int
+	queries   int
+	pickErr   error
+	submitErr error
+	queryErr  error
 }
 
 func (f *fakeCheckinClient) PickVerifiedLocation(state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error) {
 	f.picked++
+	if f.pickErr != nil {
+		return api.PickedLocation{}, f.pickErr
+	}
 	return api.PickedLocation{Lng: 121.4, Lat: 30.9, Detail: "假取点"}, nil
 }
 
 func (f *fakeCheckinClient) SubmitClock(lng, lat float64, clockWay, clockURL, clockAddressURL string) (map[string]any, error) {
 	f.submits++
+	if f.submitErr != nil {
+		return map[string]any{}, f.submitErr
+	}
 	return map[string]any{}, nil
 }
 
@@ -99,11 +110,12 @@ func TestLatestRecord(t *testing.T) {
 func TestCheckinErrorsAreDistinguishable(t *testing.T) {
 	cfg := &config.Config{}
 	client := &fakeCheckinClient{}
+	noopSender := func(cfg *config.Config, message notify.Message) bool { return true }
 	// 固定时刻：中不在任何场次里，判定结果不受跑测试时的真实时间影响。
 	noon := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
 
 	// 接口没返回考勤点。
-	_, err := Checkin(cfg, "", map[string]any{}, CheckinOptions{Now: noon, Client: client})
+	_, err := Checkin(cfg, "", map[string]any{}, CheckinOptions{Now: noon, Client: client, SendResult: noopSender})
 	if err == nil || !strings.Contains(err.Error(), ErrNoLocations.Error()) {
 		t.Errorf("该报没有考勤点，实际 %v", err)
 	}
@@ -116,7 +128,7 @@ func TestCheckinErrorsAreDistinguishable(t *testing.T) {
 				map[string]any{"placeName": "总部大厦", "lng": "121.500000", "lat": "30.800000"},
 			},
 		},
-	}, CheckinOptions{Now: noon, Client: client})
+	}, CheckinOptions{Now: noon, Client: client, SendResult: noopSender})
 	if err == nil || !strings.Contains(err.Error(), ErrNoPlace.Error()) {
 		t.Errorf("该报选不出考勤点，实际 %v", err)
 	}
@@ -129,7 +141,7 @@ func TestCheckinErrorsAreDistinguishable(t *testing.T) {
 				map[string]any{"placeName": "星海广场", "lng": "121.400000", "lat": "30.900000"},
 			},
 		},
-	}, CheckinOptions{Now: noon, Client: client})
+	}, CheckinOptions{Now: noon, Client: client, SendResult: noopSender})
 	if err == nil || !strings.Contains(err.Error(), ErrNoSlot.Error()) {
 		t.Errorf("该报不在有效时段，实际 %v", err)
 	}
@@ -142,6 +154,7 @@ func TestCheckinErrorsAreDistinguishable(t *testing.T) {
 // 在有效时段里就该走完整流程：取点、提交、再查一次今日状态。
 func TestCheckinSubmitsInsideSlot(t *testing.T) {
 	client := &fakeCheckinClient{}
+	noopSender := func(cfg *config.Config, message notify.Message) bool { return true }
 	state := map[string]any{
 		"effectiveTime": []any{"07:00-09:30"},
 		"userInfo": map[string]any{
@@ -152,7 +165,7 @@ func TestCheckinSubmitsInsideSlot(t *testing.T) {
 	}
 	morning := time.Date(2026, 12, 21, 8, 30, 0, 0, time.Local)
 
-	result, err := Checkin(&config.Config{}, "token", state, CheckinOptions{Now: morning, Client: client})
+	result, err := Checkin(&config.Config{}, "token", state, CheckinOptions{Now: morning, Client: client, SendResult: noopSender})
 	if err != nil {
 		t.Fatalf("有效时段内不该报错：%v", err)
 	}
@@ -168,6 +181,7 @@ func TestCheckinSubmitsInsideSlot(t *testing.T) {
 // --dry-run 只演练不提交。
 func TestCheckinDryRunDoesNotSubmit(t *testing.T) {
 	client := &fakeCheckinClient{}
+	noopSender := func(cfg *config.Config, message notify.Message) bool { return true }
 	state := map[string]any{
 		"effectiveTime": []any{"07:00-09:30"},
 		"userInfo": map[string]any{
@@ -178,7 +192,7 @@ func TestCheckinDryRunDoesNotSubmit(t *testing.T) {
 	}
 	morning := time.Date(2026, 12, 21, 8, 30, 0, 0, time.Local)
 
-	result, err := Checkin(&config.Config{}, "token", state, CheckinOptions{Now: morning, DryRun: true, Client: client})
+	result, err := Checkin(&config.Config{}, "token", state, CheckinOptions{Now: morning, DryRun: true, Client: client, SendResult: noopSender})
 	if err != nil {
 		t.Fatalf("演练不该报错：%v", err)
 	}
@@ -188,4 +202,110 @@ func TestCheckinDryRunDoesNotSubmit(t *testing.T) {
 	if client.submits != 0 {
 		t.Errorf("演练不该提交，实际提交 %d 次", client.submits)
 	}
+}
+
+// 手动签到成功要按当前单渠道发结果，演练不发通知。
+func TestCheckinNotifyOnSuccessAndSuppressDryRun(t *testing.T) {
+	morning := time.Date(2026, 12, 21, 8, 30, 0, 0, time.Local)
+	state := map[string]any{
+		"effectiveTime": []any{"07:00-09:30"},
+		"userInfo": map[string]any{
+			"groupPlaceList": []any{
+				map[string]any{"placeName": "星海广场", "lng": "121.400000", "lat": "30.900000", "placeRange": "100"},
+			},
+		},
+	}
+
+	sent := []notify.Message{}
+	_, err := Checkin(&config.Config{}, "not-a-jwt", state, CheckinOptions{
+		Now:    morning,
+		Client: &fakeCheckinClient{},
+		SendResult: func(cfg *config.Config, message notify.Message) bool {
+			sent = append(sent, message)
+			return true
+		},
+	})
+	if err != nil || len(sent) != 1 {
+		t.Fatalf("成功该发一条通知：%v / %d", err, len(sent))
+	}
+	if sent[0].Title != "✅ 量子密信上班卡签到成功" || len(sent[0].Lines) == 0 {
+		t.Fatalf("通知标题或缺上下文：%+v", sent[0])
+	}
+	sent = nil
+	_, err = Checkin(&config.Config{}, "", state, CheckinOptions{
+		Now:    morning,
+		DryRun: true,
+		Client: &fakeCheckinClient{},
+		SendResult: func(cfg *config.Config, message notify.Message) bool {
+			sent = append(sent, message)
+			return true
+		},
+	})
+	if err != nil || len(sent) != 0 {
+		t.Fatalf("演练不该发通知：%v / %d", err, len(sent))
+	}
+}
+
+// 手动签到所有失败点都要发失败通知，错误内容进通知说明。
+func TestCheckinNotifyOnPrecheckAndSubmitFailure(t *testing.T) {
+	morning := time.Date(2026, 12, 21, 8, 30, 0, 0, time.Local)
+	noon := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
+	state := map[string]any{
+		"effectiveTime": []any{"07:00-09:30"},
+		"userInfo": map[string]any{
+			"groupPlaceList": []any{
+				map[string]any{"placeName": "星海广场", "lng": "121.400000", "lat": "30.900000"},
+			},
+		},
+	}
+
+	cases := []struct {
+		name       string
+		state      map[string]any
+		client     *fakeCheckinClient
+		now        time.Time
+		wantReason string
+		wantError  string
+	}{
+		{name: "没有考勤点", state: map[string]any{}, client: &fakeCheckinClient{}, now: morning, wantReason: "接口没有返回考勤点列表", wantError: ErrNoLocations.Error()},
+		{name: "选不出点", state: map[string]any{"userInfo": map[string]any{"groupPlaceList": []any{map[string]any{"placeName": "示例园区", "lng": "121.400000", "lat": "30.900000"}, map[string]any{"placeName": "另一园区", "lng": "121.500000", "lat": "31.000000"}}}}, client: &fakeCheckinClient{}, now: morning, wantReason: "找不到考勤点", wantError: ErrNoPlace.Error()},
+		{name: "不在时段", state: state, client: &fakeCheckinClient{}, now: noon, wantReason: "不在任何场次的有效时段内", wantError: ErrNoSlot.Error()},
+		{name: "取点失败", state: state, client: &fakeCheckinClient{pickErr: errors.New("示例取点失败")}, now: morning, wantReason: "选不出考勤点", wantError: "示例取点失败"},
+		{name: "提交失败", state: state, client: &fakeCheckinClient{submitErr: errors.New("示例提交失败")}, now: morning, wantReason: "提交签到失败", wantError: "示例提交失败"},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			sent := []notify.Message{}
+			_, err := Checkin(&config.Config{}, "", item.state, CheckinOptions{
+				Now:    item.now,
+				Client: item.client,
+				SendResult: func(cfg *config.Config, message notify.Message) bool {
+					sent = append(sent, message)
+					return true
+				},
+			})
+			if err == nil {
+				t.Fatal("该返回失败")
+			}
+			if len(sent) != 1 || sent[0].Title != "❌ 量子密信手动签到失败" {
+				t.Fatalf("该发一条失败通知：%v / %+v", err, sent)
+			}
+			if !containsMessageLine(sent[0], item.wantReason) || !containsMessageLine(sent[0], item.wantError) {
+				t.Fatalf("失败说明缺原因或错误：%+v", sent[0])
+			}
+		})
+	}
+}
+
+// containsMessageLine 判断通知里是否包含目标文字。
+func containsMessageLine(message notify.Message, text string) bool {
+	if strings.Contains(message.Title, text) {
+		return true
+	}
+	for _, line := range message.Lines {
+		if strings.Contains(line.Label+line.Value, text) {
+			return true
+		}
+	}
+	return false
 }

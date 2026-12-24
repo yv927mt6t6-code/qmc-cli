@@ -7,6 +7,7 @@ import (
 	"qmc-attendance/internal/clock"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/geo"
+	"qmc-attendance/internal/notify"
 	"time"
 )
 
@@ -32,6 +33,9 @@ type CheckinOptions struct {
 	// Client 是签到用的接口，nil 表示用真实的考勤客户端。
 	// 测试注入假实现，免得单元测试打到真实服务器。
 	Client CheckinClient
+	// SendResult 是手动签到通知用的发送函数，nil 表示用默认的单渠道通知。
+	// 测试注入假实现，免得单元测试打到通知平台。
+	SendResult func(*config.Config, notify.Message) bool
 }
 
 // CheckinClient 是手动签到流程用到的接口。
@@ -67,11 +71,15 @@ type CheckinResult struct {
 func Checkin(cfg *config.Config, token string, state map[string]any, options CheckinOptions) (CheckinResult, error) {
 	parsed := api.ParseAttendanceState(state)
 	if len(parsed.Locations) == 0 {
-		return CheckinResult{}, ErrNoLocations
+		err := ErrNoLocations
+		notifyManualCheckin(cfg, token, CheckinResult{}, state, "❌ 量子密信手动签到失败", "接口没有返回考勤点列表", err, options)
+		return CheckinResult{}, err
 	}
 	target, ok := resolveCheckinPlace(parsed.Locations, options.PlaceName, cfg)
 	if !ok {
-		return CheckinResult{}, ErrNoPlace
+		err := ErrNoPlace
+		notifyManualCheckin(cfg, token, CheckinResult{}, state, "❌ 量子密信手动签到失败", "找不到考勤点", err, options)
+		return CheckinResult{}, err
 	}
 	now := options.Now
 	if now.IsZero() {
@@ -79,7 +87,9 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 	}
 	slot, reason, ok := resolveCheckinSlot(state, now)
 	if !ok {
-		return CheckinResult{}, fmt.Errorf("%w：%s", ErrNoSlot, reason)
+		result, err := CheckinResult{}, fmt.Errorf("%w：%s", ErrNoSlot, reason)
+		notifyManualCheckin(cfg, token, result, state, "❌ 量子密信手动签到失败", reason, err, options)
+		return result, err
 	}
 
 	client := options.Client
@@ -88,7 +98,9 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 	}
 	picked, err := client.PickVerifiedLocation(state, cfg.JitterRatio, target.Name, cfg.LocationJitter, LocationTries, slot)
 	if err != nil {
-		return CheckinResult{}, err
+		result, err := CheckinResult{}, err
+		notifyManualCheckin(cfg, token, result, state, "❌ 量子密信手动签到失败", "选不出考勤点", err, options)
+		return result, err
 	}
 	result := CheckinResult{
 		UserName:  parsed.Profile.DisplayName(),
@@ -108,7 +120,9 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 	}
 
 	if _, err := SubmitClockWithRetry(client, picked.Lng, picked.Lat, SubmitAttempts, &picked.Center); err != nil {
-		return result, fmt.Errorf("签到失败: %w", err)
+		result, submitErr := result, fmt.Errorf("签到失败: %w", err)
+		notifyManualCheckin(cfg, token, result, state, "❌ 量子密信手动签到失败", "提交签到失败", submitErr, options)
+		return result, submitErr
 	}
 	finalState, err := QueryState(client)
 	if err != nil {
@@ -116,7 +130,52 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 	}
 	result.Record = latestRecord(api.ParseCheckinRecords(finalState))
 	result.HasRecord = result.Record.ClockTime != ""
+	notifyManualCheckin(cfg, token, result, finalState, fmt.Sprintf("✅ 量子密信%s签到成功", result.SlotLabel), reason, nil, options)
 	return result, nil
+}
+
+// notifyManualCheckin 给 qmc checkin 与 web 手动提交发送单渠道通知。
+// 演练不发通知；预检与提交失败也发，方便用户第一时间知道手动签到没成功。
+func notifyManualCheckin(cfg *config.Config, token string, result CheckinResult, state map[string]any, title, reason string, err error, options CheckinOptions) {
+	if options.DryRun {
+		return
+	}
+	offset := result.OffsetM
+	var coords *[2]float64
+	if result.Lng != 0 || result.Lat != 0 {
+		coords = &[2]float64{result.Lng, result.Lat}
+	}
+	notification := notify.BuildResultMessage(notify.ResultOptions{
+		Title:   title,
+		Reason:  reason,
+		State:   state,
+		Slot:    result.Slot,
+		HasSlot: result.Slot != 0,
+		Place:   statePlace(state, result.PlaceName),
+		Coords:  coords,
+		OffsetM: &offset,
+		Token:   token,
+		Error:   errorText(err),
+	})
+	if options.SendResult != nil {
+		options.SendResult(cfg, notification)
+		return
+	}
+	notify.SendResult(cfg, notification)
+}
+
+// statePlace 从考勤状态里找出通知需要的原始考勤点字段。
+func statePlace(state map[string]any, name string) map[string]any {
+	place, _ := api.ResolvePlace(state, name)
+	return place
+}
+
+// errorText 把可选错误转换成通知字段。
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 // resolveCheckinSlot 决定打哪个场次。
