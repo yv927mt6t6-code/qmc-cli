@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,11 +15,13 @@ import (
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/flow"
+	"qmc-attendance/internal/notify"
 )
 
 type fakeCheckinClient struct {
-	submits int
-	queries int
+	submitErr error
+	submits   int
+	queries   int
 }
 
 func (f *fakeCheckinClient) PickVerifiedLocation(state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error) {
@@ -32,6 +35,9 @@ func (f *fakeCheckinClient) PickVerifiedLocation(state map[string]any, ratio flo
 
 func (f *fakeCheckinClient) SubmitClock(lng, lat float64, clockWay, clockURL, clockAddressURL string) (map[string]any, error) {
 	f.submits++
+	if f.submitErr != nil {
+		return map[string]any{}, f.submitErr
+	}
 	return map[string]any{}, nil
 }
 
@@ -74,6 +80,34 @@ func testServer(t *testing.T, initial string) (*httptest.Server, *fakeCheckinCli
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)
 	return httpServer, client
+}
+
+func testServerWithNotify(t *testing.T, initial string) (*httptest.Server, *fakeCheckinClient, *[]notify.Message) {
+	t.Helper()
+	client := &fakeCheckinClient{}
+	server := NewServer(testConfig(t, initial), "test")
+	server.client = func(token string) flow.CheckinClient { return client }
+	server.stateFor = func(token string) (map[string]any, error) {
+		client.queries++
+		return map[string]any{
+			"effectiveTime": []any{"07:00-09:30"},
+			"userInfo": map[string]any{
+				"realname": "张三",
+				"groupPlaceList": []any{
+					map[string]any{"placeName": "示例园区", "lng": "121.400000", "lat": "30.900000", "placeRange": "100"},
+				},
+			},
+		}, nil
+	}
+	server.now = func() time.Time { return time.Date(2026, 12, 23, 8, 20, 0, 0, time.Local) }
+	sent := []notify.Message{}
+	server.sendResult = func(cfg *config.Config, message notify.Message) bool {
+		sent = append(sent, message)
+		return true
+	}
+	httpServer := httptest.NewServer(server.Handler())
+	t.Cleanup(httpServer.Close)
+	return httpServer, client, &sent
 }
 
 func get(t *testing.T, url string) (int, string) {
@@ -186,6 +220,38 @@ func TestConfirmedCheckinSubmitsAndReviews(t *testing.T) {
 	if !strings.Contains(body, `"confirmed":true`) {
 		t.Fatalf("响应该标记确认：%s", body)
 	}
+}
+
+// web 预检不发通知；确认后的真实成功与失败发同样结构的通知。
+func TestWebManualCheckinNotifications(t *testing.T) {
+	server, client, sent := testServerWithNotify(t, testEnv)
+	code, body := postJSON(t, server.URL+"/api/checkin", `{"place":"示例园区","confirm":false}`)
+	if code != http.StatusOK || client.submits != 0 || len(*sent) != 0 {
+		t.Fatalf("预检不该发通知：%d / %s / %d", code, body, len(*sent))
+	}
+
+	code, body = postJSON(t, server.URL+"/api/checkin", `{"place":"示例园区","confirm":true}`)
+	if code != http.StatusOK || client.submits != 1 || len(*sent) != 1 {
+		t.Fatalf("确认提交该发一条通知：%d / %s / %d", code, body, len(*sent))
+	}
+	if (*sent)[0].Title != "✅ 量子密信上班卡签到成功" {
+		t.Fatalf("成功通知标题不对：%+v", (*sent)[0])
+	}
+
+	*sent = nil
+	client.submitErr = errors.New("示例提交失败")
+	code, _ = postJSON(t, server.URL+"/api/checkin", `{"place":"示例园区","confirm":true}`)
+	if code != http.StatusUnprocessableEntity || len(*sent) != 1 {
+		t.Fatalf("确认失败该发一条通知：%d / %d", code, len(*sent))
+	}
+	if (*sent)[0].Title != "❌ 量子密信手动签到失败" || !strings.Contains(RenderForTest((*sent)[0]), "示例提交失败") {
+		t.Fatalf("失败通知内容不对：%+v", (*sent)[0])
+	}
+}
+
+// RenderForTest 供 web 包测试把通知渲染出来核对文字。
+func RenderForTest(message notify.Message) string {
+	return notify.RenderPlain(message)
 }
 
 func TestUpdateConfigsValidatesFieldErrors(t *testing.T) {

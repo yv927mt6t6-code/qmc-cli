@@ -15,6 +15,7 @@ import (
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/flow"
+	"qmc-attendance/internal/notify"
 	"qmc-attendance/internal/schedule"
 )
 
@@ -33,12 +34,13 @@ type statusState struct {
 }
 
 type Server struct {
-	cfg      *config.Config
-	version  string
-	now      func() time.Time
-	mux      *http.ServeMux
-	client   func(token string) flow.CheckinClient
-	stateFor func(token string) (map[string]any, error)
+	cfg        *config.Config
+	version    string
+	now        func() time.Time
+	mux        *http.ServeMux
+	client     func(token string) flow.CheckinClient
+	stateFor   func(token string) (map[string]any, error)
+	sendResult func(*config.Config, notify.Message) bool
 }
 
 func NewServer(cfg *config.Config, version string) *Server {
@@ -53,6 +55,7 @@ func NewServer(cfg *config.Config, version string) *Server {
 		stateFor: func(token string) (map[string]any, error) {
 			return flow.QueryState(api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
 		},
+		sendResult: notify.SendResult,
 	}
 	server.mux.HandleFunc("GET /{$}", indexHandler(version))
 	server.mux.HandleFunc("GET /api/status", server.handleStatus)
@@ -222,10 +225,11 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, checkErr := flow.Checkin(s.cfg, token, state, flow.CheckinOptions{
-		PlaceName: strings.TrimSpace(request.Place),
-		DryRun:    !request.Confirm,
-		Now:       s.now(),
-		Client:    s.client(token),
+		PlaceName:  strings.TrimSpace(request.Place),
+		DryRun:     !request.Confirm,
+		Now:        s.now(),
+		Client:     s.client(token),
+		SendResult: s.sendResultFor(request.Confirm),
 	})
 	if checkErr != nil {
 		writeError(w, http.StatusUnprocessableEntity, "签到预检失败: "+checkErr.Error())
@@ -240,6 +244,14 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+// sendResultFor 只给真实提交注入通知函数；预检返回 nil，flow.Checkin 就不发通知。
+func (s *Server) sendResultFor(confirmed bool) func(*config.Config, notify.Message) bool {
+	if !confirmed {
+		return nil
+	}
+	return s.sendResult
 }
 
 func (s *Server) handleConfigs(w http.ResponseWriter, r *http.Request) {
