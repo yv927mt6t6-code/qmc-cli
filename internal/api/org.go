@@ -14,6 +14,8 @@ type OrgInfo struct {
 	OrgID          string
 	OrgName        string
 	MainOrg        bool
+	DeptID         string
+	DeptName       string
 	DepartmentID   string
 	DepartmentName string
 	Position       string
@@ -213,6 +215,8 @@ func parseOrgInfo(plain []byte) ([]OrgInfo, error) {
 			OrgID:          geo.StringValue(item["orgId"]),
 			OrgName:        geo.StringValue(item["orgName"]),
 			MainOrg:        boolValue(item["mainOrg"]),
+			DeptID:         departmentID,
+			DeptName:       departmentName,
 			DepartmentID:   departmentID,
 			DepartmentName: departmentName,
 			Position:       geo.StringValue(item["position"]),

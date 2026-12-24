@@ -3,19 +3,14 @@ package contacts
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 )
 
-// ListPath is the read-only App contact endpoint. It is a parameterless GET.
-const ListPath = "/mobile/im-account/v1/contact/list"
-
-// ChildDepartPath returns child departments for a department id.
+// ChildDepartPath returns direct child departments for a department id.
 const ChildDepartPath = "/mobile/api/address-book/v3/child-depart"
 
-// DepartmentUsersPath returns users for a department id with pagination.
-const DepartmentUsersPath = "/mobile/api/address-book/v3/depart-users"
-
-// PageSize is the department-user page size used by the App.
-const PageSize = 100
+// OrgUsersPath returns the account's visible organization members.
+const OrgUsersPath = "/mobile/api/address-book/v3/org-users"
 
 // Contact is one entry from the contact list endpoint.
 type Contact struct {
@@ -46,19 +41,20 @@ type DepartmentUser struct {
 	DepartmentName string
 }
 
-type sealedGetter interface {
-	GetSeal(path string) ([]byte, error)
-}
-
 type sealedPoster interface {
 	PostSeal(path string, plain string) ([]byte, error)
 }
 
-// FetchContacts downloads the full friend contact response.
-func FetchContacts(getter sealedGetter) ([]Contact, error) {
-	data, err := getter.GetSeal(ListPath)
+type sealedGetter interface {
+	GetSeal(path string) ([]byte, error)
+}
+
+// FetchOrgUsers downloads the full organization member response.
+func FetchOrgUsers(poster sealedPoster, orgID string, phone string) ([]Contact, error) {
+	payload := map[string]any{"phone": phone, "orgId": orgID}
+	data, err := postPayload(poster, OrgUsersPath, payload)
 	if err != nil {
-		return nil, fmt.Errorf("获取联系人列表失败: %w", err)
+		return nil, fmt.Errorf("获取组织成员失败: %w", err)
 	}
 	return parseContacts(data)
 }
@@ -79,7 +75,7 @@ func parseContacts(data []byte) ([]Contact, error) {
 	result := make([]Contact, 0, len(wrapper.Data))
 	for _, item := range wrapper.Data {
 		contact := Contact{
-			ContactID:   text(item["contactId"]),
+			ContactID:   text(item["userId"]),
 			UserName:    text(item["userName"]),
 			ContactName: text(item["contactName"]),
 			PhoneNumber: text(item["phoneNumber"]),
@@ -98,32 +94,28 @@ func parseContacts(data []byte) ([]Contact, error) {
 	return result, nil
 }
 
-// FetchChildDepartments walks one node of the department tree.
-func FetchChildDepartments(poster sealedPoster, parentID string) ([]Department, []DepartmentUser, error) {
-	payload := map[string]any{"deptId": parentID}
-	data, err := postPayload(poster, ChildDepartPath, payload)
+// FetchChildDepartments walks one node of the department tree. The endpoint
+// takes a GET query rather than an encrypted POST body.
+func FetchChildDepartments(getter sealedGetter, parentID string) ([]Department, error) {
+	if parentID == "" {
+		return nil, fmt.Errorf("部门 id 为空")
+	}
+	data, err := getter.GetSeal(ChildDepartPath + "?deptId=" + url.QueryEscape(parentID))
 	if err != nil {
-		return nil, nil, fmt.Errorf("获取部门列表失败: %w", err)
+		return nil, fmt.Errorf("获取部门列表失败: %w", err)
 	}
 	var wrapper struct {
 		Data struct {
 			DepartmentList []map[string]any `json:"departmentList"`
-			DepartUserList struct {
-				UserList []map[string]any `json:"userList"`
-				HasNext  bool             `json:"hasNext"`
-			} `json:"departUserList"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(data, &wrapper); err != nil {
-		return nil, nil, fmt.Errorf("部门响应解析失败: %s", preview(data))
-	}
-	if wrapper.Data.DepartUserList.HasNext {
-		return nil, nil, fmt.Errorf("部门接口返回未完成的用户分页")
+		return nil, fmt.Errorf("部门响应解析失败: %s", preview(data))
 	}
 	departments := make([]Department, 0, len(wrapper.Data.DepartmentList))
 	for _, item := range wrapper.Data.DepartmentList {
 		department := Department{
-			DepartmentID:   text(item["departId"]),
+			DepartmentID:   text(item["id"]),
 			ParentID:       parentID,
 			DepartmentName: text(item["departmentName"]),
 		}
@@ -132,60 +124,7 @@ func FetchChildDepartments(poster sealedPoster, parentID string) ([]Department, 
 		}
 		departments = append(departments, department)
 	}
-	users := make([]DepartmentUser, 0)
-	for _, item := range wrapper.Data.DepartUserList.UserList {
-		user := DepartmentUser{
-			UserID:         text(item["userId"]),
-			UserName:       text(item["userName"]),
-			DepartmentID:   text(item["deptId"]),
-			DepartmentName: text(item["deptName"]),
-		}
-		if user.UserID == "" {
-			continue
-		}
-		users = append(users, user)
-	}
-	return departments, users, nil
-}
-
-// FetchDepartmentUsers downloads every page of a department member list.
-func FetchDepartmentUsers(poster sealedPoster, departmentID string) ([]DepartmentUser, error) {
-	users := make([]DepartmentUser, 0, 128)
-	for page := 1; ; page++ {
-		payload := map[string]any{
-			"deptId":   departmentID,
-			"pageNum":  page,
-			"pageSize": PageSize,
-		}
-		data, err := postPayload(poster, DepartmentUsersPath, payload)
-		if err != nil {
-			return nil, fmt.Errorf("获取部门成员失败: %w", err)
-		}
-		var wrapper struct {
-			Data struct {
-				UserList []map[string]any `json:"userList"`
-				HasNext  bool             `json:"hasNext"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(data, &wrapper); err != nil {
-			return nil, fmt.Errorf("部门成员响应解析失败: %s", preview(data))
-		}
-		for _, item := range wrapper.Data.UserList {
-			user := DepartmentUser{
-				UserID:         text(item["userId"]),
-				UserName:       text(item["userName"]),
-				DepartmentID:   departmentID,
-				DepartmentName: text(item["deptName"]),
-			}
-			if user.UserID != "" {
-				users = append(users, user)
-			}
-		}
-		if !wrapper.Data.HasNext {
-			break
-		}
-	}
-	return users, nil
+	return departments, nil
 }
 
 func postPayload(poster sealedPoster, path string, payload map[string]any) ([]byte, error) {

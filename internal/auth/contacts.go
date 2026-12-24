@@ -37,36 +37,44 @@ func newSealContactFetcher(client *api.SealClient, loginID string) *sealContactF
 }
 
 func (f *sealContactFetcher) Contacts() ([]contacts.Contact, []contacts.Department, map[string]contacts.Membership, error) {
-	list, err := contacts.FetchContacts(sealedGetterAdapter{client: f.client})
+	orgs, err := f.client.FetchOrgInfo(map[string]any{"businessId": api.AttendanceAppID, "phone": f.loginID})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("获取组织信息失败: %w", err)
+	}
+	if len(orgs) == 0 {
+		return []contacts.Contact{}, []contacts.Department{}, map[string]contacts.Membership{}, nil
+	}
+	org, ok := api.MainOrg(orgs)
+	if !ok || org.OrgID == "" {
+		return []contacts.Contact{}, []contacts.Department{}, map[string]contacts.Membership{}, nil
+	}
+	list, err := contacts.FetchOrgUsers(sealedPosterAdapter{client: f.client}, org.OrgID, f.loginID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	departments, memberships, err := f.fetchDepartmentTree()
-	if err != nil {
-		return nil, nil, nil, err
+	departments, memberships := f.fetchDepartmentTree(org)
+	if len(memberships) == 0 && len(departments) > 0 {
+		for _, contact := range list {
+			memberships[contact.ContactID] = contacts.Membership{
+				DepartmentID:   departments[0].DepartmentID,
+				DepartmentName: departments[0].DepartmentName,
+			}
+		}
 	}
 	return list, departments, memberships, nil
 }
 
-// fetchDepartmentTree starts from the account's current department and walks
-// every child returned by the read-only address-book endpoints.
-func (f *sealContactFetcher) fetchDepartmentTree() ([]contacts.Department, map[string]contacts.Membership, error) {
-	orgs, err := f.client.FetchOrgInfo(map[string]any{"businessId": api.AttendanceAppID, "phone": f.loginID})
-	if err != nil {
-		return nil, nil, fmt.Errorf("获取组织信息失败: %w", err)
-	}
-	if len(orgs) == 0 {
-		return []contacts.Department{}, map[string]contacts.Membership{}, nil
-	}
-	org, ok := api.MainOrg(orgs)
-	if !ok || org.DepartmentID == "" {
-		return []contacts.Department{}, map[string]contacts.Membership{}, nil
-	}
+// fetchDepartmentTree starts from the account's organization and walks every
+// direct child returned by the read-only address-book endpoints. The org-user
+// endpoint supplies all members without department fields, so every contact is
+// assigned to the organization root until a reliable per-department endpoint
+// becomes available.
+func (f *sealContactFetcher) fetchDepartmentTree(org api.OrgInfo) ([]contacts.Department, map[string]contacts.Membership) {
 	memberships := map[string]contacts.Membership{}
 	departments := []contacts.Department{{
-		DepartmentID:   org.DepartmentID,
+		DepartmentID:   org.OrgID,
 		ParentID:       "",
-		DepartmentName: org.DepartmentName,
+		DepartmentName: org.OrgName,
 	}}
 	queue := []contacts.Department{departments[0]}
 	visited := map[string]bool{}
@@ -77,34 +85,12 @@ func (f *sealContactFetcher) fetchDepartmentTree() ([]contacts.Department, map[s
 			continue
 		}
 		visited[current.DepartmentID] = true
-		children, directUsers, err := contacts.FetchChildDepartments(sealedPosterAdapter{client: f.client}, current.DepartmentID)
+		children, err := contacts.FetchChildDepartments(sealedGetterAdapter{client: f.client}, current.DepartmentID)
 		if err != nil {
-			return nil, nil, err
+			continue
 		}
 		departments = append(departments, children...)
-		for _, user := range directUsers {
-			if _, exists := memberships[user.UserID]; !exists {
-				memberships[user.UserID] = contacts.Membership{
-					DepartmentID:   current.DepartmentID,
-					DepartmentName: current.DepartmentName,
-				}
-			}
-		}
-		for _, child := range children {
-			users, err := contacts.FetchDepartmentUsers(sealedPosterAdapter{client: f.client}, child.DepartmentID)
-			if err != nil {
-				return nil, nil, err
-			}
-			for _, user := range users {
-				if _, exists := memberships[user.UserID]; !exists {
-					memberships[user.UserID] = contacts.Membership{
-						DepartmentID:   child.DepartmentID,
-						DepartmentName: child.DepartmentName,
-					}
-				}
-			}
-		}
 		queue = append(queue, children...)
 	}
-	return departments, memberships, nil
+	return departments, memberships
 }
