@@ -33,7 +33,7 @@ type Department struct {
 	DepartmentName string
 }
 
-// DepartmentUser is one member of a department subtree.
+// DepartmentUser is one direct member of a department.
 type DepartmentUser struct {
 	UserID         string
 	UserName       string
@@ -95,22 +95,30 @@ func parseContacts(data []byte) ([]Contact, error) {
 }
 
 // FetchChildDepartments walks one node of the department tree. The endpoint
-// takes a GET query rather than an encrypted POST body.
-func FetchChildDepartments(getter sealedGetter, parentID string) ([]Department, error) {
+// takes a GET query rather than an encrypted POST body, and it answers with
+// both the direct child departments and the direct members of the node.
+func FetchChildDepartments(getter sealedGetter, parentID string) ([]Department, []DepartmentUser, error) {
 	if parentID == "" {
-		return nil, fmt.Errorf("部门 id 为空")
+		return nil, nil, fmt.Errorf("部门 id 为空")
 	}
 	data, err := getter.GetSeal(ChildDepartPath + "?deptId=" + url.QueryEscape(parentID))
 	if err != nil {
-		return nil, fmt.Errorf("获取部门列表失败: %w", err)
+		return nil, nil, fmt.Errorf("获取部门列表失败: %w", err)
 	}
 	var wrapper struct {
 		Data struct {
 			DepartmentList []map[string]any `json:"departmentList"`
+			DepartUserList struct {
+				UserList []map[string]any `json:"userList"`
+				HasNext  bool             `json:"hasNext"`
+			} `json:"departUserList"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(data, &wrapper); err != nil {
-		return nil, fmt.Errorf("部门响应解析失败: %s", preview(data))
+		return nil, nil, fmt.Errorf("部门响应解析失败: %s", preview(data))
+	}
+	if wrapper.Data.DepartUserList.HasNext {
+		return nil, nil, fmt.Errorf("部门接口返回未完成的成员分页")
 	}
 	departments := make([]Department, 0, len(wrapper.Data.DepartmentList))
 	for _, item := range wrapper.Data.DepartmentList {
@@ -124,7 +132,20 @@ func FetchChildDepartments(getter sealedGetter, parentID string) ([]Department, 
 		}
 		departments = append(departments, department)
 	}
-	return departments, nil
+	members := make([]DepartmentUser, 0, len(wrapper.Data.DepartUserList.UserList))
+	for _, item := range wrapper.Data.DepartUserList.UserList {
+		member := DepartmentUser{
+			UserID:         text(item["userId"]),
+			UserName:       text(item["userName"]),
+			DepartmentID:   parentID,
+			DepartmentName: text(item["departmentName"]),
+		}
+		if member.UserID == "" {
+			continue
+		}
+		members = append(members, member)
+	}
+	return departments, members, nil
 }
 
 func postPayload(poster sealedPoster, path string, payload map[string]any) ([]byte, error) {

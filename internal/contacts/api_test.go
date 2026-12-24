@@ -58,16 +58,30 @@ func TestParseContactsAcceptsStringCodeWrapper(t *testing.T) {
 
 func TestFetchChildDepartmentsUsesIdentifier(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"code":"200","data":{"departmentList":[{"id":"demo-child","departmentName":"示例子部门"}]}}`))
+		_, _ = w.Write([]byte(`{"code":"200","data":{"departmentList":[{"id":"demo-child","departmentName":"示例子部门"}],"departUserList":{"userList":[{"userId":"demo-user","userName":"成员","departmentName":"示例子部门"}],"hasNext":false}}}`))
 	}))
 	defer server.Close()
 	getter := &fakeGetter{server: server}
-	departments, err := FetchChildDepartments(getter, "demo parent")
+	departments, members, err := FetchChildDepartments(getter, "demo parent")
 	if err != nil || len(departments) != 1 || departments[0].DepartmentID != "demo-child" || departments[0].ParentID != "demo parent" {
 		t.Fatalf("部门解析不符合: %+v err=%v", departments, err)
 	}
 	if getter.path != ChildDepartPath+"?deptId=demo+parent" {
 		t.Fatalf("部门路径不符合: %q", getter.path)
+	}
+	if len(members) != 1 || members[0].UserID != "demo-user" || members[0].DepartmentID != "demo parent" {
+		t.Fatalf("部门成员解析不符合: %+v", members)
+	}
+}
+
+func TestFetchChildDepartmentsRejectsUnfinishedMemberPage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"code":"200","data":{"departmentList":[],"departUserList":{"userList":[],"hasNext":true}}}`))
+	}))
+	defer server.Close()
+	getter := &fakeGetter{server: server}
+	if _, _, err := FetchChildDepartments(getter, "demo-parent"); err == nil {
+		t.Fatal("应识别未完成的成员分页")
 	}
 }
 

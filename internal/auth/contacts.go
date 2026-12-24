@@ -53,22 +53,22 @@ func (f *sealContactFetcher) Contacts() ([]contacts.Contact, []contacts.Departme
 		return nil, nil, nil, err
 	}
 	departments, memberships := f.fetchDepartmentTree(org)
-	if len(memberships) == 0 && len(departments) > 0 {
-		for _, contact := range list {
-			memberships[contact.ContactID] = contacts.Membership{
-				DepartmentID:   departments[0].DepartmentID,
-				DepartmentName: departments[0].DepartmentName,
-			}
+	for _, contact := range list {
+		if _, exists := memberships[contact.ContactID]; exists {
+			continue
+		}
+		memberships[contact.ContactID] = contacts.Membership{
+			DepartmentID:   org.OrgID,
+			DepartmentName: org.OrgName,
 		}
 	}
 	return list, departments, memberships, nil
 }
 
 // fetchDepartmentTree starts from the account's organization and walks every
-// direct child returned by the read-only address-book endpoints. The org-user
-// endpoint supplies all members without department fields, so every contact is
-// assigned to the organization root until a reliable per-department endpoint
-// becomes available.
+// direct child returned by the read-only address-book endpoints. Each node
+// answers with its child departments and its own direct members, so the
+// membership table is built from the same tree.
 func (f *sealContactFetcher) fetchDepartmentTree(org api.OrgInfo) ([]contacts.Department, map[string]contacts.Membership) {
 	memberships := map[string]contacts.Membership{}
 	departments := []contacts.Department{{
@@ -85,11 +85,17 @@ func (f *sealContactFetcher) fetchDepartmentTree(org api.OrgInfo) ([]contacts.De
 			continue
 		}
 		visited[current.DepartmentID] = true
-		children, err := contacts.FetchChildDepartments(sealedGetterAdapter{client: f.client}, current.DepartmentID)
+		children, members, err := contacts.FetchChildDepartments(sealedGetterAdapter{client: f.client}, current.DepartmentID)
 		if err != nil {
 			continue
 		}
 		departments = append(departments, children...)
+		for _, member := range members {
+			memberships[member.UserID] = contacts.Membership{
+				DepartmentID:   current.DepartmentID,
+				DepartmentName: current.DepartmentName,
+			}
+		}
 		queue = append(queue, children...)
 	}
 	return departments, memberships
