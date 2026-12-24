@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"qmc-attendance/internal/cli"
 	"qmc-attendance/internal/config"
@@ -24,6 +25,15 @@ var (
 
 // errHelp 表示用户要的是帮助信息（--help / -h），不是参数错误。
 var errHelp = errors.New("用户要看帮助")
+
+// init 强制 DNS 解析走纯 Go resolver，不走 cgo 的 getaddrinfo。
+// 有些本机 DNS 工具会占用 127.0.0.1:53，对 getaddrinfo 发的 EDNS 查询
+// 返回 FormatError，cgo resolver 会把结果当成「no such host」；
+// 纯 Go resolver 不发这类查询，能绕开这个坑。必须在最早处设置，
+// 后续所有 Dial（考勤 API、webhook、web 服务）共用这一个 resolver。
+func init() {
+	net.DefaultResolver = &net.Resolver{PreferGo: true}
+}
 
 func main() {
 	os.Exit(run(os.Args[1:]))

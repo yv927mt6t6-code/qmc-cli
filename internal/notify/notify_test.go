@@ -16,34 +16,38 @@ func TestBuildResultMessageIncludesClockedRecord(t *testing.T) {
 		"attCensusNodes": []any{map[string]any{"shiftType": float64(2), "shiftTypeText": "下班", "clockTime": "19:27:07", "normalTime": "17:30:00", "clockStateText": "正常", "clockAddress": "示例园区"}},
 	}
 	message := BuildResultMessage(ResultOptions{Title: "成功", State: state, Slot: api.ShiftOffDuty, HasSlot: true})
+	text := RenderPlain(message)
 	for _, expected := range []string{"示例考勤组", "19:27:07", "正常"} {
-		if !strings.Contains(message, expected) {
-			t.Fatalf("通知里缺少 %q:\n%s", expected, message)
+		if !strings.Contains(text, expected) {
+			t.Fatalf("通知里缺少 %q:\n%s", expected, text)
 		}
 	}
 }
 
 func TestBuildResultMessageOmitsTokenLineWhenUnavailable(t *testing.T) {
 	message := BuildResultMessage(ResultOptions{Title: "跳过", Reason: "非工作日"})
-	if strings.Contains(message, "🔑 token") {
-		t.Fatalf("没有 token 时不该出现 token 行:\n%s", message)
+	text := RenderPlain(message)
+	if strings.Contains(text, "🔑 token") {
+		t.Fatalf("没有 token 时不该出现 token 行:\n%s", text)
 	}
-	if strings.Contains(message, "未知") {
-		t.Fatalf("不该出现「未知」占位:\n%s", message)
+	if strings.Contains(text, "未知") {
+		t.Fatalf("不该出现「未知」占位:\n%s", text)
 	}
 
 	withToken := BuildResultMessage(ResultOptions{Title: "成功", Token: "not-a-jwt"})
-	if strings.Contains(withToken, "🔑 token") {
-		t.Fatalf("无法解析的 token 不该出现 token 行:\n%s", withToken)
+	withTokenText := RenderPlain(withToken)
+	if strings.Contains(withTokenText, "🔑 token") {
+		t.Fatalf("无法解析的 token 不该出现 token 行:\n%s", withTokenText)
 	}
 }
 
 // 没有坐标时（预览通知的场景），地点与坐标两行都该省略，别显示 0,0。
 func TestBuildResultMessageOmitsPlaceAndCoordsWhenUnknown(t *testing.T) {
 	message := BuildResultMessage(ResultOptions{Title: "预览", Reason: "示例"})
+	text := RenderPlain(message)
 	for _, unwanted := range []string{"🏢 考勤点", "📐 提交坐标"} {
-		if strings.Contains(message, unwanted) {
-			t.Fatalf("没有坐标时不该出现 %q:\n%s", unwanted, message)
+		if strings.Contains(text, unwanted) {
+			t.Fatalf("没有坐标时不该出现 %q:\n%s", unwanted, text)
 		}
 	}
 
@@ -53,9 +57,10 @@ func TestBuildResultMessageOmitsPlaceAndCoordsWhenUnknown(t *testing.T) {
 	full := BuildResultMessage(ResultOptions{
 		Title: "预览", Place: place, Coords: &coords, OffsetM: &offset,
 	})
+	fullText := RenderPlain(full)
 	for _, expected := range []string{"示例园区", "121.400000", "偏移 12.5m"} {
-		if !strings.Contains(full, expected) {
-			t.Fatalf("有坐标时该出现 %q:\n%s", expected, full)
+		if !strings.Contains(fullText, expected) {
+			t.Fatalf("有坐标时该出现 %q:\n%s", expected, fullText)
 		}
 	}
 }
@@ -64,20 +69,23 @@ func TestBuildResultMessageOmitsPlaceAndCoordsWhenUnknown(t *testing.T) {
 func TestBuildResultMessageShowsPlaceRange(t *testing.T) {
 	place := map[string]any{"placeName": "示例园区", "placeRange": 100}
 	message := BuildResultMessage(ResultOptions{Title: "打卡结果", Place: place})
-	if !strings.Contains(message, "允许半径 100m") {
-		t.Fatalf("通知里该显示「允许半径 100m」:\n%s", message)
+	text := RenderPlain(message)
+	if !strings.Contains(text, "允许半径 100m") {
+		t.Fatalf("通知里该显示「允许半径 100m」:\n%s", text)
 	}
 
 	floatPlace := map[string]any{"placeName": "示例园区", "placeRange": float64(200)}
 	message = BuildResultMessage(ResultOptions{Title: "打卡结果", Place: floatPlace})
-	if !strings.Contains(message, "允许半径 200m") {
-		t.Fatalf("通知里该显示「允许半径 200m」:\n%s", message)
+	text = RenderPlain(message)
+	if !strings.Contains(text, "允许半径 200m") {
+		t.Fatalf("通知里该显示「允许半径 200m」:\n%s", text)
 	}
 
 	withoutRange := map[string]any{"placeName": "示例园区"}
 	message = BuildResultMessage(ResultOptions{Title: "打卡结果", Place: withoutRange})
-	if !strings.Contains(message, "允许半径 -") {
-		t.Fatalf("半径缺失时该显示「允许半径 -」:\n%s", message)
+	text = RenderPlain(message)
+	if !strings.Contains(text, "允许半径 -") {
+		t.Fatalf("半径缺失时该显示「允许半径 -」:\n%s", text)
 	}
 }
 

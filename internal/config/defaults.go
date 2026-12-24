@@ -26,3 +26,6 @@ const (
 	DefaultLocationJitter     = true
 	DefaultJitterRatio        = 0.75
 )
+
+// DefaultNotifyChannel 是默认的通知渠道：.env 里没写 NOTIFY_CHANNEL 时用它。
+const DefaultNotifyChannel = ChannelTelegram

@@ -68,7 +68,7 @@ func RunAuto(cfg *config.Config, options AutoOptions) int {
 		} else if warmupNote != "" {
 			warmupInfo = warmupNote
 		}
-		notify.SendTelegram(cfg, notify.BuildResultMessage(notify.ResultOptions{
+		notify.SendResult(cfg, notify.BuildResultMessage(notify.ResultOptions{
 			Title:   "🌴 量子密信签到跳过",
 			Reason:  fmt.Sprintf("非工作日（%s）", dayType),
 			DayType: dayType,
@@ -85,7 +85,7 @@ func RunAuto(cfg *config.Config, options AutoOptions) int {
 		if now.After(deadline) {
 			reason := fmt.Sprintf("已过上班卡截止时间 %02d:%02d（当前 %s），本次跳过", limit.Hour, limit.Minute, now.Format("15:04"))
 			log.Info(fmt.Sprintf("⏰ %s", reason))
-			notify.SendTelegram(cfg, notify.BuildResultMessage(notify.ResultOptions{Title: "⏰ 量子密信签到跳过", Reason: reason, DayType: dayType}))
+			notify.SendResult(cfg, notify.BuildResultMessage(notify.ResultOptions{Title: "⏰ 量子密信签到跳过", Reason: reason, DayType: dayType}))
 			return 0
 		}
 		log.Info(fmt.Sprintf("⏰ 上班卡场次（当前 %s），未超过截止时间 %02d:%02d", now.Format("15:04"), limit.Hour, limit.Minute))
@@ -98,7 +98,7 @@ func RunAuto(cfg *config.Config, options AutoOptions) int {
 			reason = "未登录：先跑 qmc login 登录，再重试"
 		}
 		log.Info(fmt.Sprintf("❌ %s: %v", reason, err))
-		notify.SendTelegram(cfg, notify.BuildResultMessage(notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: reason, Error: err.Error(), DayType: dayType}))
+		notify.SendResult(cfg, notify.BuildResultMessage(notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: reason, Error: err.Error(), DayType: dayType}))
 		return 1
 	}
 
@@ -106,21 +106,21 @@ func RunAuto(cfg *config.Config, options AutoOptions) int {
 	state, err := QueryState(client)
 	if err != nil {
 		log.Info(fmt.Sprintf("❌ 查询今日签到状态失败: %v", err))
-		notify.SendTelegram(cfg, notify.BuildResultMessage(notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: "查询今日签到状态失败", Error: err.Error(), DayType: dayType}))
+		notify.SendResult(cfg, notify.BuildResultMessage(notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: "查询今日签到状态失败", Error: err.Error(), DayType: dayType}))
 		return 1
 	}
 
 	slot, reason, shouldRun := DecideSlot(cfg, state, time.Now())
 	log.Info(fmt.Sprintf("场次判断: %s", reason))
 	if !shouldRun {
-		notify.SendTelegram(cfg, notify.BuildResultMessage(notify.ResultOptions{Title: "ℹ️ 量子密信签到跳过", Reason: reason, State: state, Token: token, DayType: dayType}))
+		notify.SendResult(cfg, notify.BuildResultMessage(notify.ResultOptions{Title: "ℹ️ 量子密信签到跳过", Reason: reason, State: state, Token: token, DayType: dayType}))
 		return 0
 	}
 
 	picked, err := client.PickVerifiedLocation(state, cfg.JitterRatio, cfg.PlaceName, cfg.LocationJitter, LocationTries, slot)
 	if err != nil {
 		log.Info(fmt.Sprintf("❌ %v", err))
-		notify.SendTelegram(cfg, notify.BuildResultMessage(notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: "选不出考勤点", Error: err.Error(), DayType: dayType}))
+		notify.SendResult(cfg, notify.BuildResultMessage(notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: "选不出考勤点", Error: err.Error(), DayType: dayType}))
 		return 1
 	}
 	log.Info(fmt.Sprintf("📍 %s", picked.Detail))
@@ -145,7 +145,7 @@ func RunAuto(cfg *config.Config, options AutoOptions) int {
 
 	if options.DryRun {
 		log.Info("--dry-run：跳过提交")
-		notify.SendTelegram(cfg, notify.BuildResultMessage(resultOptions("🧪 量子密信签到 --dry-run")))
+		notify.SendResult(cfg, notify.BuildResultMessage(resultOptions("🧪 量子密信签到 --dry-run")))
 		return 0
 	}
 
@@ -153,7 +153,7 @@ func RunAuto(cfg *config.Config, options AutoOptions) int {
 		log.Info(fmt.Sprintf("❌ 签到失败: %v", err))
 		failure := resultOptions("❌ 量子密信签到失败")
 		failure.Error = err.Error()
-		notify.SendTelegram(cfg, notify.BuildResultMessage(failure))
+		notify.SendResult(cfg, notify.BuildResultMessage(failure))
 		return 1
 	}
 	log.Info("✅ 签到成功")
@@ -169,6 +169,6 @@ func RunAuto(cfg *config.Config, options AutoOptions) int {
 	}
 	success := resultOptions(fmt.Sprintf("✅ 量子密信%s签到成功", label))
 	success.State = finalState
-	notify.SendTelegram(cfg, notify.BuildResultMessage(success))
+	notify.SendResult(cfg, notify.BuildResultMessage(success))
 	return 0
 }
