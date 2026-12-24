@@ -18,6 +18,10 @@ macOS、Linux、Windows 都能跑；定时任务按平台换后端（macOS 用 l
 Linux 用 systemd timer，没有 systemd 就退回 crontab，Windows 用「任务计划程序」，
 其它 POSIX 用 crontab）。
 
+DNS 解析强制走纯 Go resolver（`PreferGo`），不依赖 cgo 的 `getaddrinfo`，
+因此不会受 macOS 上 `getaddrinfo` 特有 EDNS 行为的影响。
+三个平台行为一致；Windows 上没有 cgo resolver，这里只是继续用纯 Go 路径。
+
 - 使用手册：[`docs/使用说明.md`](docs/使用说明.md)
 - 接口与协议记录：[`docs/量子密信接口文档.md`](docs/量子密信接口文档.md)
 
