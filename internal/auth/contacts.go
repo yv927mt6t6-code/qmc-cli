@@ -36,17 +36,17 @@ func newSealContactFetcher(client *api.SealClient, loginID string) *sealContactF
 	return &sealContactFetcher{client: client, loginID: loginID}
 }
 
-func (f *sealContactFetcher) Contacts() ([]contacts.Contact, []contacts.Department, map[string]contacts.Membership, error) {
+func (f *sealContactFetcher) Contacts() ([]contacts.Contact, []contacts.Department, map[string][]contacts.Membership, error) {
 	orgs, err := f.client.FetchOrgInfo(map[string]any{"businessId": api.AttendanceAppID, "phone": f.loginID})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("获取组织信息失败: %w", err)
 	}
 	if len(orgs) == 0 {
-		return []contacts.Contact{}, []contacts.Department{}, map[string]contacts.Membership{}, nil
+		return []contacts.Contact{}, []contacts.Department{}, map[string][]contacts.Membership{}, nil
 	}
 	org, ok := api.MainOrg(orgs)
 	if !ok || org.OrgID == "" {
-		return []contacts.Contact{}, []contacts.Department{}, map[string]contacts.Membership{}, nil
+		return []contacts.Contact{}, []contacts.Department{}, map[string][]contacts.Membership{}, nil
 	}
 	list, err := contacts.FetchOrgUsers(sealedPosterAdapter{client: f.client}, org.OrgID, f.loginID)
 	if err != nil {
@@ -54,13 +54,13 @@ func (f *sealContactFetcher) Contacts() ([]contacts.Contact, []contacts.Departme
 	}
 	departments, memberships := f.fetchDepartmentTree(org)
 	for _, contact := range list {
-		if _, exists := memberships[contact.ContactID]; exists {
+		if len(memberships[contact.ContactID]) > 0 {
 			continue
 		}
-		memberships[contact.ContactID] = contacts.Membership{
+		memberships[contact.ContactID] = append(memberships[contact.ContactID], contacts.Membership{
 			DepartmentID:   org.OrgID,
 			DepartmentName: org.OrgName,
-		}
+		})
 	}
 	return list, departments, memberships, nil
 }
@@ -68,9 +68,10 @@ func (f *sealContactFetcher) Contacts() ([]contacts.Contact, []contacts.Departme
 // fetchDepartmentTree starts from the account's organization and walks every
 // direct child returned by the read-only address-book endpoints. Each node
 // answers with its child departments and its own direct members, so the
-// membership table is built from the same tree.
-func (f *sealContactFetcher) fetchDepartmentTree(org api.OrgInfo) ([]contacts.Department, map[string]contacts.Membership) {
-	memberships := map[string]contacts.Membership{}
+// membership table is built from the same tree. A person can sit in several
+// departments, so every direct membership is kept instead of overwriting.
+func (f *sealContactFetcher) fetchDepartmentTree(org api.OrgInfo) ([]contacts.Department, map[string][]contacts.Membership) {
+	memberships := map[string][]contacts.Membership{}
 	departments := []contacts.Department{{
 		DepartmentID:   org.OrgID,
 		ParentID:       "",
@@ -91,10 +92,10 @@ func (f *sealContactFetcher) fetchDepartmentTree(org api.OrgInfo) ([]contacts.De
 		}
 		departments = append(departments, children...)
 		for _, member := range members {
-			memberships[member.UserID] = contacts.Membership{
+			memberships[member.UserID] = append(memberships[member.UserID], contacts.Membership{
 				DepartmentID:   current.DepartmentID,
 				DepartmentName: current.DepartmentName,
-			}
+			})
 		}
 		queue = append(queue, children...)
 	}

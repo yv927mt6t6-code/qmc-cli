@@ -12,7 +12,7 @@ type fakeFetcher struct {
 	err error
 }
 
-func (f *fakeFetcher) Contacts() ([]contacts.Contact, []contacts.Department, map[string]contacts.Membership, error) {
+func (f *fakeFetcher) Contacts() ([]contacts.Contact, []contacts.Department, map[string][]contacts.Membership, error) {
 	return nil, nil, nil, f.err
 }
 
@@ -20,7 +20,7 @@ type fakeStore struct {
 	err error
 }
 
-func (s *fakeStore) ReplaceAll(contacts []contacts.Contact, departments []contacts.Department, memberships map[string]contacts.Membership) error {
+func (s *fakeStore) ReplaceAll(contacts []contacts.Contact, departments []contacts.Department, memberships map[string][]contacts.Membership) error {
 	return s.err
 }
 

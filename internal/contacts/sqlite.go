@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -49,7 +50,7 @@ func (s *Store) Close() error {
 
 // ReplaceAll writes contacts, departments and memberships in one transaction.
 // It is deliberately a full replacement: every relogin starts clean.
-func (s *Store) ReplaceAll(contacts []Contact, departments []Department, memberships map[string]Membership) error {
+func (s *Store) ReplaceAll(contacts []Contact, departments []Department, memberships map[string][]Membership) error {
 	ctx := context.Background()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -79,7 +80,9 @@ func (s *Store) ReplaceAll(contacts []Contact, departments []Department, members
 	}
 	defer insertContact.Close()
 	now := time.Now().UTC()
+	known := make(map[string]bool, len(contacts))
 	for _, item := range contacts {
+		known[item.ContactID] = true
 		if _, err = insertContact.ExecContext(ctx, item.ContactID, item.UserName, item.ContactName,
 			item.PhoneNumber, item.HeadPhoto, item.Relation, item.Source, item.Mute, item.Pinned,
 			item.EncryptFlag, now); err != nil {
@@ -107,9 +110,31 @@ func (s *Store) ReplaceAll(contacts []Contact, departments []Department, members
 		return fmt.Errorf("准备部门关系插入失败: %w", err)
 	}
 	defer insertMember.Close()
-	for contactID, membership := range memberships {
-		if _, err = insertMember.ExecContext(ctx, contactID, membership.DepartmentID, membership.DepartmentName); err != nil {
-			return fmt.Errorf("写入部门关系失败: %w", err)
+	// 一个人可以属于多个部门，所以一个 contact_id 对应一组部门关系。
+	// 同一对 (contact_id, department_id) 只写一行；contacts 里没有的
+	// contact_id 一律不写，contact_members 不会出现悬空外键。
+	contactIDs := make([]string, 0, len(memberships))
+	for contactID := range memberships {
+		contactIDs = append(contactIDs, contactID)
+	}
+	sort.Strings(contactIDs)
+	written := make(map[string]bool, len(contactIDs))
+	for _, contactID := range contactIDs {
+		if !known[contactID] {
+			continue
+		}
+		for _, membership := range memberships[contactID] {
+			if membership.DepartmentID == "" {
+				continue
+			}
+			pair := contactID + "\x00" + membership.DepartmentID
+			if written[pair] {
+				continue
+			}
+			written[pair] = true
+			if _, err = insertMember.ExecContext(ctx, contactID, membership.DepartmentID, membership.DepartmentName); err != nil {
+				return fmt.Errorf("写入部门关系失败: %w", err)
+			}
 		}
 	}
 	if err = tx.Commit(); err != nil {

@@ -6,7 +6,8 @@ import (
 	"qmc-attendance/internal/log"
 )
 
-// Membership links one contact to one department node.
+// Membership links one contact to one department node. One contact may hold
+// several memberships, so the fetcher returns a slice per contact.
 type Membership struct {
 	DepartmentID   string
 	DepartmentName string
@@ -14,7 +15,7 @@ type Membership struct {
 
 // Fetcher abstracts the network dependency so login tests do not hit network.
 type Fetcher interface {
-	Contacts() ([]Contact, []Department, map[string]Membership, error)
+	Contacts() ([]Contact, []Department, map[string][]Membership, error)
 }
 
 // SyncResult summarizes one successful full replacement.
@@ -33,7 +34,7 @@ type Syncer struct {
 
 // StoreAPI is the SQLite contract used by Syncer.
 type StoreAPI interface {
-	ReplaceAll(contacts []Contact, departments []Department, memberships map[string]Membership) error
+	ReplaceAll(contacts []Contact, departments []Department, memberships map[string][]Membership) error
 	Count() (int, int, int, error)
 	Close() error
 }

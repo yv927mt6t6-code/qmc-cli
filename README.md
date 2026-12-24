@@ -655,7 +655,7 @@ go list -m -u all        # 方括号里是各模块可用的新版本
 | `encoding/json` | \~75 KiB | 考勤接口的报文格式 |
 | `x/text`、`x/net` | \~0.2 MiB | `net/http` 自带的 IDNA / Unicode 规范化 |
 | 本项目代码 | \~129 KiB | 业务逻辑占 1.9% |
-| SQLite 纯 Go 运行时 | 待实测 | 联系人 `contacts.data` 存储 |
+| SQLite 纯 Go 运行时 | \~4.0 MiB | `modernc.org/sqlite`（无 cgo），实测：同构建参数的最小程序引入它前后产物差 4.04 MiB（darwin/arm64）；联系人 `contacts.data` 存储 |
 
 `make size-check` 在超过体积上限时失败，避免二进制以后再膨胀。上限分架构：
 arm64 是 `MAX_SIZE`（默认 `12000000` 字节，约 11.4 MiB），amd64 多带一套汇编实现，
