@@ -1,18 +1,33 @@
 package notify
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/log"
+)
+
+// 签名向量写死在这里：期望值用 Go 标准库与 openssl 两套实现交叉算过，
+// 测试不拿实现自己算期望值，算法被改动就会红。
+const (
+	feishuVectorTimestamp   = int64(1700000000) // 飞书用秒
+	feishuVectorSecret      = "test-secret"
+	feishuVectorSign        = "mbm4Y4oluIPQ00qlBIhX8vAZ0EKv3nw0LuTb91jPL84="
+	dingtalkVectorTimestamp = int64(1700000000000) // 钉钉用毫秒
+	dingtalkVectorSecret    = "test-secret"
+	dingtalkVectorSign      = "BYMqUCZnSqbfPf1GCfZftO7Rg2g6P+Rp3/4+bLNtSGA="
+	// sha256Size 是 HMAC-SHA256 输出的字节数。
+	sha256Size = 32
 )
 
 // capturedRequest 记一个收到的 webhook 请求，方便检查请求体形状。
@@ -39,7 +54,93 @@ func startWebhookServer(t *testing.T, status int, response string) (*httptest.Se
 	return server, &requests
 }
 
-// 配了飞书 webhook 时，请求体要是文档要求的 text 消息；签名参数也要在 URL 上。
+// 飞书签名向量：秒级时间戳，待签串当 HMAC 的密钥、消息为空。
+func TestFeishuSignatureMatchesVector(t *testing.T) {
+	if got := feishuSignature(feishuVectorSecret, feishuVectorTimestamp); got != feishuVectorSign {
+		t.Fatalf("飞书签名不对：%s（期望 %s）", got, feishuVectorSign)
+	}
+}
+
+// 钉钉签名向量：毫秒级时间戳，secret 当 HMAC 的密钥、待签串当消息。
+func TestDingTalkSignatureMatchesVector(t *testing.T) {
+	if got := dingtalkSignature(dingtalkVectorSecret, dingtalkVectorTimestamp); got != dingtalkVectorSign {
+		t.Fatalf("钉钉签名不对：%s（期望 %s）", got, dingtalkVectorSign)
+	}
+}
+
+// 飞书的签名放请求体：timestamp 是秒级，sign 是写死的向量值。
+func TestFeishuPayloadCarriesSignatureInBody(t *testing.T) {
+	body, err := json.Marshal(feishuPayload("测试消息", feishuVectorSecret, feishuVectorTimestamp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		MessageType string `json:"msg_type"`
+		Content     struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		Timestamp int64  `json:"timestamp"`
+		Sign      string `json:"sign"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatalf("解析飞书请求体失败: %v\n%s", err, body)
+	}
+	if payload.MessageType != "text" || payload.Content.Text != "测试消息" {
+		t.Fatalf("飞书请求体形状不对: %#v", payload)
+	}
+	if payload.Timestamp != feishuVectorTimestamp {
+		t.Fatalf("飞书 timestamp 该是秒级 %d，实际 %d", feishuVectorTimestamp, payload.Timestamp)
+	}
+	if payload.Sign != feishuVectorSign {
+		t.Fatalf("飞书请求体里的签名不对：%s（期望 %s）", payload.Sign, feishuVectorSign)
+	}
+
+	// 没填 secret 就不签名：body 里不该出现 timestamp 与 sign。
+	plain, err := json.Marshal(feishuPayload("测试消息", "", feishuVectorTimestamp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), "sign") || strings.Contains(string(plain), "timestamp") {
+		t.Fatalf("没填 secret 时不该带签名：%s", plain)
+	}
+}
+
+// 钉钉的签名放 URL 查询参数：timestamp 是毫秒级，sign 是写死的向量值。
+func TestDingTalkSignedURLCarriesSignatureInQuery(t *testing.T) {
+	signed, err := dingtalkSignedURL("https://oapi.dingtalk.com/robot/send?access_token=<token>", dingtalkVectorSecret, dingtalkVectorTimestamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := parsed.Query()
+	if query.Get("access_token") != "<token>" {
+		t.Fatalf("原有的 access_token 该保留：%s", signed)
+	}
+	if query.Get("timestamp") != "1700000000000" {
+		t.Fatalf("钉钉 timestamp 该是毫秒级 1700000000000，实际 %s", query.Get("timestamp"))
+	}
+	if query.Get("sign") != dingtalkVectorSign {
+		t.Fatalf("钉钉 URL 里的签名不对：%s（期望 %s）", query.Get("sign"), dingtalkVectorSign)
+	}
+	// base64 里的 + 与 / 必须 URL 编码，否则平台收到的是被截断的签名。
+	if strings.Contains(parsed.RawQuery, "+") || strings.Contains(parsed.RawQuery, "/") {
+		t.Fatalf("签名里的 + 与 / 该做 URL 编码：%s", parsed.RawQuery)
+	}
+
+	// 没填 secret 就不加参数。
+	plain, err := dingtalkSignedURL("https://oapi.dingtalk.com/robot/send?access_token=<token>", "", dingtalkVectorTimestamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain, "sign=") || strings.Contains(plain, "timestamp=") {
+		t.Fatalf("没填 secret 时不该加签名参数：%s", plain)
+	}
+}
+
+// 配了飞书 webhook 时，请求体要是 text 消息，签名在 body 里、timestamp 是秒级。
 func TestSendFeishuUsesTextPayloadAndSignature(t *testing.T) {
 	server, requests := startWebhookServer(t, http.StatusOK, `{"code":0}`)
 	endpoint := server.URL + "/webhook?access_token=<token>"
@@ -48,9 +149,11 @@ func TestSendFeishuUsesTextPayloadAndSignature(t *testing.T) {
 		FeishuWebhookURL: endpoint,
 		FeishuSecret:     "secret",
 	}
+	before := time.Now().Unix()
 	if !Send(cfg, "测试消息") {
 		t.Fatal("飞书通知该发送成功")
 	}
+	after := time.Now().Unix()
 	if len(*requests) != 1 {
 		t.Fatalf("该只发一个请求，实际 %d 个", len(*requests))
 	}
@@ -59,6 +162,8 @@ func TestSendFeishuUsesTextPayloadAndSignature(t *testing.T) {
 		Content     struct {
 			Text string `json:"text"`
 		} `json:"content"`
+		Timestamp int64  `json:"timestamp"`
+		Sign      string `json:"sign"`
 	}
 	if err := json.Unmarshal([]byte((*requests)[0].body), &payload); err != nil {
 		t.Fatalf("解析飞书请求体失败: %v\n%s", err, (*requests)[0].body)
@@ -66,21 +171,19 @@ func TestSendFeishuUsesTextPayloadAndSignature(t *testing.T) {
 	if payload.MessageType != "text" || payload.Content.Text != "测试消息" {
 		t.Fatalf("飞书请求体形状不对: %#v", payload)
 	}
-	values, err := url.ParseQuery((*requests)[0].rawQuery)
-	if err != nil {
-		t.Fatal(err)
+	if payload.Timestamp < before || payload.Timestamp > after {
+		t.Fatalf("飞书 timestamp 该是当前秒级时间戳（%d~%d），实际 %d", before, after, payload.Timestamp)
 	}
-	timestamp := values.Get("timestamp")
-	sign := values.Get("sign")
-	if timestamp == "" || sign == "" {
-		t.Fatal("开了签名就该带上 timestamp 与 sign")
+	raw, err := base64.StdEncoding.DecodeString(payload.Sign)
+	if err != nil || len(raw) != sha256Size {
+		t.Fatalf("飞书 sign 该是 base64 的 HMAC-SHA256 结果：%q（%v）", payload.Sign, err)
 	}
-	if sign != signHMAC("secret", timestamp+"\n") {
-		t.Fatalf("飞书签名不对：timestamp=%s sign=%s", timestamp, sign)
+	if strings.Contains((*requests)[0].rawQuery, "sign=") {
+		t.Fatalf("飞书的签名该放 body，不该放 URL：%s", (*requests)[0].rawQuery)
 	}
 }
 
-// 配了钉钉 webhook 时，请求体要是文档要求的 text 消息；加签参数也要在 URL 上。
+// 配了钉钉 webhook 时，请求体要是 text 消息，签名在 URL 查询参数里、timestamp 是毫秒级。
 func TestSendDingTalkUsesTextPayloadAndSignature(t *testing.T) {
 	server, requests := startWebhookServer(t, http.StatusOK, `{"errcode":0}`)
 	endpoint := server.URL + "/robot/send?access_token=<token>"
@@ -89,9 +192,11 @@ func TestSendDingTalkUsesTextPayloadAndSignature(t *testing.T) {
 		DingTalkWebhookURL: endpoint,
 		DingTalkSecret:     "secret",
 	}
+	before := time.Now().UnixMilli()
 	if !Send(cfg, "测试消息") {
 		t.Fatal("钉钉通知该发送成功")
 	}
+	after := time.Now().UnixMilli()
 	if len(*requests) != 1 {
 		t.Fatalf("该只发一个请求，实际 %d 个", len(*requests))
 	}
@@ -107,17 +212,23 @@ func TestSendDingTalkUsesTextPayloadAndSignature(t *testing.T) {
 	if payload.MessageType != "text" || payload.Text.Content != "测试消息" {
 		t.Fatalf("钉钉请求体形状不对: %#v", payload)
 	}
+	if strings.Contains((*requests)[0].body, "sign") {
+		t.Fatalf("钉钉的签名该放 URL，不该放 body：%s", (*requests)[0].body)
+	}
 	values, err := url.ParseQuery((*requests)[0].rawQuery)
 	if err != nil {
 		t.Fatal(err)
 	}
-	timestamp := values.Get("timestamp")
-	sign := values.Get("sign")
-	if timestamp == "" || sign == "" {
-		t.Fatal("开了加签就该带上 timestamp 与 sign")
+	timestamp, err := strconv.ParseInt(values.Get("timestamp"), 10, 64)
+	if err != nil {
+		t.Fatalf("钉钉 URL 该带毫秒级 timestamp：%s", (*requests)[0].rawQuery)
 	}
-	if sign != signHMAC("secret", timestamp+"\n") {
-		t.Fatalf("钉钉签名不对：timestamp=%s sign=%s", timestamp, sign)
+	if timestamp < before || timestamp > after {
+		t.Fatalf("钉钉 timestamp 该是当前毫秒级时间戳（%d~%d），实际 %d", before, after, timestamp)
+	}
+	raw, err := base64.StdEncoding.DecodeString(values.Get("sign"))
+	if err != nil || len(raw) != sha256Size {
+		t.Fatalf("钉钉 sign 该是 base64 的 HMAC-SHA256 结果：%q（%v）", values.Get("sign"), err)
 	}
 }
 
@@ -197,28 +308,6 @@ func TestWebhookNetworkErrorRedactsURLAndToken(t *testing.T) {
 	}
 	if strings.Contains(output, "secret") {
 		t.Fatalf("网络错误日志不该出现 secret：%s", output)
-	}
-}
-
-// 签名按官方约定算：毫秒时间戳 + 空串，HMAC-SHA256 后 base64。
-// 这里对拍一个手工算好的值，防止以后把换行或时间戳单位改错。
-func TestWebhookSignatureMatchesConvention(t *testing.T) {
-	timestamp := time.Unix(0, 1735689600_000_000_000)
-	secret := "secret"
-	expected := signHMAC(secret, "1735689600000\n")
-	feishuURL, err := feishuSignedURL("https://example.com/webhook", secret, timestamp.UnixMilli())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(feishuURL, "sign="+url.QueryEscape(expected)) {
-		t.Fatalf("飞书签名不对：%s（期望 %s）", feishuURL, expected)
-	}
-	dingtalkURL, err := dingtalkSignedURL("https://example.com/robot/send", secret, timestamp.UnixMilli())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(dingtalkURL, "sign="+url.QueryEscape(expected)) {
-		t.Fatalf("钉钉签名不对：%s（期望 %s）", dingtalkURL, expected)
 	}
 }
 

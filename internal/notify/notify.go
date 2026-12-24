@@ -73,13 +73,13 @@ func sendFeishu(cfg *config.Config, message string) bool {
 		log.Info(fmt.Sprintf("⚠️ 未配置 Feishu 凭据，跳过通知: %s", truncateRunes(message, 40)))
 		return false
 	}
-	endpoint, err := feishuSignedURL(cfg.FeishuWebhookURL, cfg.FeishuSecret, time.Now().UnixMilli())
-	if err != nil {
+	// 飞书的签名放请求体里，地址本身不动；这里只校验地址能不能用。
+	if _, err := parseWebhookURL(cfg.FeishuWebhookURL); err != nil {
 		log.Info(fmt.Sprintf("⚠️ Feishu 请求地址无效，跳过通知: %s", truncateRunes(message, 40)))
 		return false
 	}
-	payload := map[string]any{"msg_type": "text", "content": map[string]any{"text": message}}
-	return postWebhook("Feishu", endpoint, payload)
+	payload := feishuPayload(message, cfg.FeishuSecret, time.Now().Unix())
+	return postWebhook("Feishu", cfg.FeishuWebhookURL, payload)
 }
 
 // sendDingTalk 发一条钉钉自定义机器人通知；没配 webhook 或发送失败返回 false。
@@ -88,6 +88,7 @@ func sendDingTalk(cfg *config.Config, message string) bool {
 		log.Info(fmt.Sprintf("⚠️ 未配置 DingTalk 凭据，跳过通知: %s", truncateRunes(message, 40)))
 		return false
 	}
+	// 钉钉的签名放 URL 查询参数里。
 	endpoint, err := dingtalkSignedURL(cfg.DingTalkWebhookURL, cfg.DingTalkSecret, time.Now().UnixMilli())
 	if err != nil {
 		log.Info(fmt.Sprintf("⚠️ DingTalk 请求地址无效，跳过通知: %s", truncateRunes(message, 40)))
