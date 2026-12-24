@@ -11,10 +11,10 @@ package taskid
 
 const (
 	// Label 是本工具的统一标识。
-	Label = "com.qmc.auto-sign"
+	Label = "com.qmc.cli"
 
 	// Short 是去掉域名前缀的短名：systemd unit 名与 crontab 块标记用它。
-	Short = "qmc-auto-sign"
+	Short = "qmc-cli"
 
 	// LogDirName 是默认日志目录名（用户主目录下的隐藏目录）。
 	// 日志目录不再跟着定时任务标识走：日志属于 qmc CLI 本身，而不是

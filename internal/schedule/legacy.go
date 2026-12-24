@@ -8,19 +8,19 @@ import (
 
 // 改名前留下的旧任务要能清掉：新旧两个任务同时挂着的话，一天会打两次卡。
 //
-// 旧的 launchd 标识带个人前缀（形如 com.<用户名>.qmc-sign），
-// 把那个名字写进代码等于把个人信息带进仓库，所以只记「结尾」这一段，
-// 靠模式去认旧任务。
+// 旧的 launchd 标识要么带个人前缀（形如 com.<用户名>.qmc-sign），
+// 要么是上一版统一标识 com.qmc.auto-sign。个人前缀不能写进仓库，
+// 所以只记「结尾」这一段，靠模式去认旧任务。
 
 // legacyLabelSuffixes 是旧标识的结尾。
 // LaunchAgents 目录里凡是标识以这些结尾的 plist，都当成旧任务清掉。
-var legacyLabelSuffixes = []string{".qmc-sign"}
+var legacyLabelSuffixes = []string{".qmc-sign", ".auto-sign"}
 
 // legacySystemdUnitNames 是 systemd unit 用过的旧基名。
-var legacySystemdUnitNames = []string{"qmc-sign"}
+var legacySystemdUnitNames = []string{"qmc-sign", "qmc-auto-sign"}
 
 // legacyCronTaskNames 是 crontab 块标记用过的旧短名。
-var legacyCronTaskNames = []string{"qmc-sign"}
+var legacyCronTaskNames = []string{"qmc-sign", "qmc-auto-sign"}
 
 // isLegacyLabel 判断一个标识是不是改名前留下的旧标识。
 // 当前标识不算：它就是每次装任务都要写的那份。

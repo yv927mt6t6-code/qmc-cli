@@ -23,6 +23,7 @@ DNS 解析强制走纯 Go resolver（`PreferGo`），不依赖 cgo 的 `getaddri
 三个平台行为一致；Windows 上没有 cgo resolver，这里只是继续用纯 Go 路径。
 
 - 使用手册：[`docs/使用说明.md`](docs/使用说明.md)
+- 定时任务：[`docs/定时任务.md`](docs/定时任务.md)
 - 接口与协议记录：[`docs/量子密信接口文档.md`](docs/量子密信接口文档.md)
 
 ## 关于这个项目
@@ -427,10 +428,10 @@ qmc schedule install             # 装定时任务，到点自动签到
 
 | 平台 | 后端 | 装在哪 |
 | --- | --- | --- |
-| macOS | launchd | `~/Library/LaunchAgents/com.qmc.auto-sign.plist` |
-| Linux（有 systemd） | systemd 用户级 timer | `~/.config/systemd/user/qmc-auto-sign.{service,timer}` |
-| Linux（无 systemd） | crontab | crontab 里 `# >>> qmc-auto-sign >>>` 标记的那一段 |
-| Windows | 任务计划程序 | 任务名 `com.qmc.auto-sign` |
+| macOS | launchd | `~/Library/LaunchAgents/com.qmc.cli.plist` |
+| Linux（有 systemd） | systemd 用户级 timer | `~/.config/systemd/user/qmc-cli.{service,timer}` |
+| Linux（无 systemd） | crontab | crontab 里 `# >>> qmc-cli >>>` 标记的那一段 |
+| Windows | 任务计划程序 | 任务名 `com.qmc.cli` |
 | 其它 POSIX | crontab | 同上 |
 
 `install` 会先卸载旧任务再装新的，触发时刻沿用现有配置
@@ -448,10 +449,10 @@ macOS 上装完可以立刻验证一次定时环境（会真的走一遍完整�
 
 ```bash
 # 立即触发定时任务
-launchctl kickstart -k gui/$(id -u)/com.qmc.auto-sign
+launchctl kickstart -k gui/$(id -u)/com.qmc.cli
 
 # 看任务状态与最近的日志
-launchctl print gui/$(id -u)/com.qmc.auto-sign
+launchctl print gui/$(id -u)/com.qmc.cli
 tail -50 ~/.com.qmc.cli/sign.log
 ```
 
