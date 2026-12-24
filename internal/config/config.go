@@ -18,6 +18,11 @@ type Config struct {
 	LogDir             string
 	TelegramToken      string
 	TelegramChatID     string
+	NotifyChannel      string
+	FeishuWebhookURL   string
+	FeishuSecret       string
+	DingTalkWebhookURL string
+	DingTalkSecret     string
 	TianAPIKey         string
 	MorningStart       string
 	MorningEnd         string
@@ -101,6 +106,12 @@ func LoadFrom(envFile string) (*Config, error) {
 
 	randomStart := envBool(values, "RANDOM_START_ENABLED", DefaultRandomStart)
 	locationJitter := envBool(values, "QMC_LOCATION_JITTER", DefaultLocationJitter)
+	// 通知渠道只认清单里的三个名字：写错了就在加载配置时直接报错，
+	// 别等到签到那一刻才发现通知发不出去。
+	notifyChannel, err := NormalizeNotifyChannel(values["NOTIFY_CHANNEL"])
+	if err != nil {
+		return nil, err
+	}
 
 	cfg := &Config{
 		values:             values,
@@ -110,6 +121,11 @@ func LoadFrom(envFile string) (*Config, error) {
 		LogDir:             logDir,
 		TelegramToken:      values["TELEGRAM_BOT_TOKEN"],
 		TelegramChatID:     values["TELEGRAM_CHAT_ID"],
+		NotifyChannel:      notifyChannel,
+		FeishuWebhookURL:   values["FEISHU_WEBHOOK_URL"],
+		FeishuSecret:       values["FEISHU_SECRET"],
+		DingTalkWebhookURL: values["DINGTALK_WEBHOOK_URL"],
+		DingTalkSecret:     values["DINGTALK_SECRET"],
 		TianAPIKey:         values["TIANAPI_KEY"],
 		MorningStart:       envDefault(values, "MORNING_WINDOW_START", DefaultMorningStart),
 		MorningEnd:         envDefault(values, "MORNING_WINDOW_END", DefaultMorningEnd),

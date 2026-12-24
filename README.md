@@ -452,9 +452,19 @@ tail -50 ~/.com.qmc.cli/sign.log
 
 ### 通知
 
-填了 `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHAT_ID` 才会推通知，
-内容里带签到时间、地点、场次、离考勤点中心的距离与失败原因。
-`qmc notify-test` 会真发一条 Telegram（别拿它做冒烟测试）。
+通知渠道由 `NOTIFY_CHANNEL` 选一个，取值是 `telegram` / `feishu` / `dingtalk`，
+默认 `telegram`；没有回退到其他渠道。选中渠道的凭据配齐才会推通知。
+内容由同一条结构化数据渲染，带签到时间、地点、场次、考勤点距离与失败原因。
+
+- **Telegram**：配置 `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHAT_ID`。
+- **飞书**：群里先加「自定义机器人」，复制 webhook 地址。开启「签名校验」时把密钥配到 `FEISHU_SECRET`；未开启则留空。
+- **钉钉**：群里先加「自定义机器人」，安全设置选「加签」，复制 webhook 地址与加签密钥到 `DINGTALK_WEBHOOK_URL` / `DINGTALK_SECRET`。
+
+`qmc notify-test` 只测试当前选中的渠道（会真发一条消息，别拿它做冒烟测试）。
+`qmc doctor` 会显示当前通知渠道和凭据是否已配置。
+
+webhook 地址通常包含 `access_token`，它和签名密钥等同于密码：
+只写 `.env`，不要贴到聊天、截图、日志或代码里；泄漏后必须先删除并重建机器人。
 
 ## 配置
 
@@ -466,7 +476,7 @@ tail -50 ~/.com.qmc.cli/sign.log
 | 账号与登录 | `QMC_PHONE`、`QMC_PASSWORD`、`QMC_ATTENDANCE_TOKEN`、`QMC_ORG_ID`、`QMC_ORG_NAME`、`QMC_ATTENDANCE_REFERER` |
 | 签到点与坐标 | `QMC_PLACE_NAME`、`QMC_LOCATION_JITTER`、`QMC_LOCATION_JITTER_RATIO` |
 | 日志 | `QMC_LOG_DIR`（默认 `~/.com.qmc.cli`） |
-| 通知 | `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`TIANAPI_KEY` |
+| 通知 | `NOTIFY_CHANNEL`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`FEISHU_WEBHOOK_URL`、`FEISHU_SECRET`、`DINGTALK_WEBHOOK_URL`、`DINGTALK_SECRET`、`TIANAPI_KEY` |
 | 时间窗口 | `MORNING_WINDOW_START`、`MORNING_WINDOW_END`、`MORNING_DEADLINE`、`MORNING_SLOT_END_HOUR`、`EVENING_WINDOW_START`、`EVENING_WINDOW_END`、`RANDOM_START_ENABLED`、`WINDOW_LEAD_SECONDS`、`QMC_SCHEDULE_AT` |
 | 接口参数 | `QMC_APP_ID`、`QMC_CLIENT_ID` |
 
@@ -662,7 +672,7 @@ internal/
   schedule/         定时任务：plist / systemd unit / crontab / 任务计划 XML
                     的生成与装卸（逻辑跨平台可测，外部命令按平台接线）
   workday/          节假日判断与随机签到时刻规划
-  notify/           Telegram 通知
+  notify/           Telegram / 飞书 / 钉钉通知
   clock/            「时:分」时刻解析与比较
   geo/              测地线距离、圆内随机取点与校验
   mcp/              MCP 服务：JSON-RPC 协议层与暴露给大模型的签到工具
@@ -683,7 +693,7 @@ internal/
 | `internal/config` | `.env` 读写（自动保持 600 权限）与配置项清单 |
 | `internal/schedule` | 定时任务：配置生成（plist / unit / crontab / XML）与各平台装卸 |
 | `internal/workday` | 节假日判断、随机时刻规划 |
-| `internal/notify` | Telegram 通知 |
+| `internal/notify` | Telegram / 飞书 / 钉钉通知 |
 | `internal/clock` | 「时:分」时刻解析与比较 |
 | `internal/geo` | 测地线距离、圆内随机取点与合法性校验 |
 | `internal/mcp` | MCP 服务与暴露给大模型的签到工具 |

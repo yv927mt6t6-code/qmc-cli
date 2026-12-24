@@ -49,6 +49,7 @@ func RunAction(cfg *config.Config, action string, options Options) int {
 	// doctor 只回答「凭据还能不能用」，拿到结论就收工。
 	if action == "doctor" {
 		fmt.Printf("凭据可用：%s\n", reason)
+		printNotifyChannel(cfg)
 		return 0
 	}
 	// 查今天的记录不需要坐标：记录来自考勤组，跟当前在哪没关系。
@@ -120,7 +121,23 @@ func printCheckinRecords(state map[string]any, orgID string, jsonOut bool) {
 	}
 }
 
-// runNotifyTest 发一条示例通知，确认 Telegram 通道是通的。
+// printNotifyChannel 告诉用户当前用的是哪个通知渠道，以及凭据配好了没有。
+// 一次只发一个渠道：NOTIFY_CHANNEL 选谁就发谁，不自动换渠道。
+func printNotifyChannel(cfg *config.Config) {
+	label := notifyChannelLabel(cfg.NotifyChannel)
+	ready := false
+	switch cfg.NotifyChannel {
+	case config.ChannelFeishu:
+		ready = cfg.FeishuWebhookURL != ""
+	case config.ChannelDingTalk:
+		ready = cfg.DingTalkWebhookURL != ""
+	default:
+		ready = cfg.TelegramToken != "" && cfg.TelegramChatID != ""
+	}
+	fmt.Printf("通知渠道：%s（凭据%s）\n", label, map[bool]string{true: "已配置", false: "未配置"}[ready])
+}
+
+// runNotifyTest 发一条示例通知，确认当前选中的通知渠道是通的。
 // 没有坐标也能跑：照样查一次今日状态，预览里省略坐标与考勤点。
 func runNotifyTest(cfg *config.Config, client *api.AttendanceClient, options Options, token string) int {
 	result, err := client.QueryClock()
@@ -154,10 +171,23 @@ func runNotifyTest(cfg *config.Config, client *api.AttendanceClient, options Opt
 		Token:      token,
 		DayType:    workday.DayType(cfg),
 	})
-	if !notify.SendTelegram(cfg, message) {
-		fmt.Println("通知发送: 失败（未配置 Telegram 凭据？）")
+	if !notify.Send(cfg, message) {
+		fmt.Printf("通知发送: 失败（未配置 %s 凭据？）\n", notifyChannelLabel(cfg.NotifyChannel))
 		return 1
 	}
 	fmt.Println("通知发送: 成功")
 	return 0
+}
+
+// notifyChannelLabel 把渠道配置值翻译成给人看的渠道名。
+// 加载配置时已经把取值校验过了，这里没匹配上就按 Telegram 处理。
+func notifyChannelLabel(channel string) string {
+	switch channel {
+	case config.ChannelFeishu:
+		return "Feishu"
+	case config.ChannelDingTalk:
+		return "DingTalk"
+	default:
+		return "Telegram"
+	}
 }

@@ -19,6 +19,9 @@ const notifyTimeout = 30 * time.Second
 // htmlEscaper 转义 Telegram HTML 模式里的特殊字符。
 var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
+// previewLimit 是错误信息里响应摘要的最大长度。
+const previewLimit = 200
+
 // truncateRunes 按字符（不是字节）截断字符串，超长时补一个省略号。
 // 按字节截会把 emoji 劈成半个，终端里就是一串乱码。
 func truncateRunes(text string, limit int) string {
@@ -27,6 +30,19 @@ func truncateRunes(text string, limit int) string {
 		return text
 	}
 	return string(runes[:limit]) + "…"
+}
+
+// Send 发一条通知到 .env 里选中的渠道；渠道没配凭据或发送失败返回 false。
+// 一次只发一个渠道：NOTIFY_CHANNEL 指定谁就是谁，不回退到别的渠道。
+func Send(cfg *config.Config, message string) bool {
+	switch cfg.NotifyChannel {
+	case config.ChannelFeishu:
+		return sendFeishu(cfg, message)
+	case config.ChannelDingTalk:
+		return sendDingTalk(cfg, message)
+	default:
+		return SendTelegram(cfg, message)
+	}
 }
 
 // SendTelegram 发一条 Telegram 通知；没配凭据或发送失败返回 false。
@@ -45,10 +61,68 @@ func SendTelegram(cfg *config.Config, message string) bool {
 		return false
 	}
 	if status != http.StatusOK {
-		log.Info(fmt.Sprintf("⚠️ Telegram 发送失败 HTTP %d: %s", status, api.PreviewText(string(data), 200)))
+		log.Info(fmt.Sprintf("⚠️ Telegram 发送失败 HTTP %d: %s", status, api.PreviewText(string(data), previewLimit)))
 		return false
 	}
 	return true
+}
+
+// sendFeishu 发一条飞书自定义机器人通知；没配 webhook 或发送失败返回 false。
+func sendFeishu(cfg *config.Config, message string) bool {
+	if cfg.FeishuWebhookURL == "" {
+		log.Info(fmt.Sprintf("⚠️ 未配置 Feishu 凭据，跳过通知: %s", truncateRunes(message, 40)))
+		return false
+	}
+	endpoint, err := feishuSignedURL(cfg.FeishuWebhookURL, cfg.FeishuSecret, time.Now().UnixMilli())
+	if err != nil {
+		log.Info(fmt.Sprintf("⚠️ Feishu 请求地址无效，跳过通知: %s", truncateRunes(message, 40)))
+		return false
+	}
+	payload := map[string]any{"msg_type": "text", "content": map[string]any{"text": message}}
+	return postWebhook("Feishu", endpoint, payload)
+}
+
+// sendDingTalk 发一条钉钉自定义机器人通知；没配 webhook 或发送失败返回 false。
+func sendDingTalk(cfg *config.Config, message string) bool {
+	if cfg.DingTalkWebhookURL == "" {
+		log.Info(fmt.Sprintf("⚠️ 未配置 DingTalk 凭据，跳过通知: %s", truncateRunes(message, 40)))
+		return false
+	}
+	endpoint, err := dingtalkSignedURL(cfg.DingTalkWebhookURL, cfg.DingTalkSecret, time.Now().UnixMilli())
+	if err != nil {
+		log.Info(fmt.Sprintf("⚠️ DingTalk 请求地址无效，跳过通知: %s", truncateRunes(message, 40)))
+		return false
+	}
+	payload := map[string]any{"msgtype": "text", "text": map[string]any{"content": message}}
+	return postWebhook("DingTalk", endpoint, payload)
+}
+
+// postWebhook 发 webhook 请求并按渠道名记日志。
+// 日志里只写状态码与截断的响应摘要，完整 webhook（含 token）绝不出现。
+func postWebhook(name, endpoint string, payload any) bool {
+	client := api.NewHTTPClient(notifyTimeout)
+	status, _, data, err := client.DoJSON(http.MethodPost, endpoint,
+		map[string]string{"Content-Type": "application/json"}, payload, "")
+	if err != nil {
+		log.Info(fmt.Sprintf("%s 发送失败: %s", name, webError(err, endpoint)))
+		return false
+	}
+	if status != http.StatusOK {
+		log.Info(fmt.Sprintf("⚠️ %s 发送失败 HTTP %d: %s", name, status, api.PreviewText(string(data), previewLimit)))
+		return false
+	}
+	return true
+}
+
+// webError 把 HTTP 客户端错误里夹带的完整地址换成安全说明。
+// 客户端的错误文本里可能带 endpoint（通常含 access_token 或签名），
+// 不能原样进日志；替换不到的部分再统一按请求错误处理。
+func webError(err error, endpoint string) string {
+	text := strings.ReplaceAll(err.Error(), endpoint, "<webhook>")
+	if strings.Contains(text, "<webhook>") {
+		return text
+	}
+	return "构造 webhook 请求失败"
 }
 
 // escapeHTML 转义 Telegram HTML 模式里的特殊字符。
@@ -113,31 +187,33 @@ type ResultOptions struct {
 }
 
 func BuildResultMessage(options ResultOptions) string {
-	parts := []string{fmt.Sprintf("<b>%s</b>", escapeHTML(options.Title))}
 	record, hasRecord := api.RecordForSlot(options.State, options.Slot)
+	message := Message{Title: options.Title}
+	addLine := func(label, value string) {
+		message.Lines = append(message.Lines, MessageLine{Label: label, Value: value})
+	}
 	if options.HasSlot && hasRecord {
 		clock := record.ClockTime
 		if clock != "" {
-			parts = append(parts, fmt.Sprintf("🕐 签到时刻  %s", escapeHTML(clock)))
+			addLine("🕐 签到时刻", clock)
 		}
 		if record.Address != "" {
-			parts = append(parts, fmt.Sprintf("📍 签到地点  %s", escapeHTML(record.Address)))
+			addLine("📍 签到地点", record.Address)
 		}
-		parts = append(parts, fmt.Sprintf("🧭 场次      %s（正常时间 %s）",
-			escapeHTML(record.Shift), escapeHTML(record.NormalTime)))
+		addLine("🧭 场次", fmt.Sprintf("%s（正常时间 %s）", record.Shift, record.NormalTime))
 		statusText := record.State
 		if record.OutWork {
 			statusText += " · 外勤"
 		}
-		parts = append(parts, fmt.Sprintf("📋 状态      %s", escapeHTML(statusText)))
+		addLine("📋 状态", statusText)
 		if offsetText := record.Offset; offsetText != "" {
-			parts = append(parts, fmt.Sprintf("⏱  偏差      %s", escapeHTML(offsetText)))
+			addLine("⏱  偏差", offsetText)
 		}
 		if record.Way != "" {
-			parts = append(parts, fmt.Sprintf("📷 签到方式  %s", escapeHTML(record.Way)))
+			addLine("📷 签到方式", record.Way)
 		}
 		if record.RecordID != "" {
-			parts = append(parts, fmt.Sprintf("🆔 记录 ID   %s", escapeHTML(record.RecordID)))
+			addLine("🆔 记录 ID", record.RecordID)
 		}
 	}
 	groupName := ""
@@ -145,7 +221,7 @@ func BuildResultMessage(options ResultOptions) string {
 		groupName = geo.StringValue(userInfo["groupName"])
 	}
 	if groupName != "" {
-		parts = append(parts, fmt.Sprintf("👥 考勤组    %s", escapeHTML(groupName)))
+		addLine("👥 考勤组", groupName)
 	}
 	if options.Place != nil {
 		rangeText := "-"
@@ -154,44 +230,45 @@ func BuildResultMessage(options ResultOptions) string {
 		if radius := geo.FloatValue(options.Place["placeRange"], 0); radius > 0 {
 			rangeText = strconv.FormatFloat(radius, 'f', -1, 64) + "m"
 		}
-		parts = append(parts, fmt.Sprintf("🏢 考勤点    %s（允许半径 %s）", escapeHTML(geo.StringValue(options.Place["placeName"])), escapeHTML(rangeText)))
+		addLine("🏢 考勤点", fmt.Sprintf("%s（允许半径 %s）", geo.StringValue(options.Place["placeName"]), rangeText))
 	}
 	if options.Coords != nil {
 		offsetText := ""
 		if options.OffsetM != nil {
 			offsetText = fmt.Sprintf("（偏移 %.1fm）", *options.OffsetM)
 		}
-		parts = append(parts, fmt.Sprintf("📐 提交坐标  %.6f, %.6f %s", options.Coords[0], options.Coords[1], offsetText))
+		addLine("📐 提交坐标", fmt.Sprintf("%.6f, %.6f %s", options.Coords[0], options.Coords[1], offsetText))
 	}
 	if options.WindowDesc != "" {
-		parts = append(parts, fmt.Sprintf("🎲 时刻区间  %s", escapeHTML(options.WindowDesc)))
+		addLine("🎲 时刻区间", options.WindowDesc)
 	}
 	if effectiveTime, ok := options.State["effectiveTime"].([]any); ok && len(effectiveTime) > 0 {
 		values := []string{}
 		for _, item := range effectiveTime {
 			values = append(values, geo.StringValue(item))
 		}
-		parts = append(parts, fmt.Sprintf("🕒 有效时段  %s", escapeHTML(strings.Join(values, " / "))))
+		addLine("🕒 有效时段", strings.Join(values, " / "))
 	}
-	if records := formatRecords(options.State); len(records) > 0 {
-		parts = append(parts, "📊 今日记录")
-		parts = append(parts, records...)
-	}
+	message.Notes = formatRecords(options.State)
 	if options.DayType != "" {
-		parts = append(parts, fmt.Sprintf("🗓 今日      %s", escapeHTML(options.DayType)))
+		addLine("🗓 今日", options.DayType)
 	}
 	if options.Reason != "" {
-		parts = append(parts, fmt.Sprintf("💬 说明      %s", escapeHTML(options.Reason)))
+		addLine("💬 说明", options.Reason)
 	}
 	if options.Error != "" {
-		parts = append(parts, fmt.Sprintf("❗ 错误      %s", escapeHTML(options.Error)))
+		addLine("❗ 错误", options.Error)
 	}
 	if options.Note != "" {
-		parts = append(parts, fmt.Sprintf("ℹ️ 备注      %s", escapeHTML(options.Note)))
+		addLine("ℹ️ 备注", options.Note)
 	}
 	// 拿不到 token 时（比如非工作日跳过）整行省略，不显示无意义的占位符。
 	if expiryText := tokenExpiryText(options.Token); expiryText != "" {
-		parts = append(parts, fmt.Sprintf("🔑 token     %s", escapeHTML(expiryText)))
+		addLine("🔑 token", expiryText)
 	}
-	return strings.Join(parts, "\n")
+	// 今日记录的表头要插在记录行前面；没有记录时整段省略。
+	if len(message.Notes) > 0 {
+		message.Notes = append([]string{"📊 今日记录"}, message.Notes...)
+	}
+	return RenderTelegram(message)
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -25,7 +26,9 @@ func TestEveryReadKeyIsRegistered(t *testing.T) {
 		"QMC_ORG_ID",
 		"QMC_ORG_NAME",
 		"QMC_PLACE_NAME", "QMC_LOCATION_JITTER", "QMC_LOCATION_JITTER_RATIO",
-		"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TIANAPI_KEY",
+		"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "NOTIFY_CHANNEL",
+		"FEISHU_WEBHOOK_URL", "FEISHU_SECRET",
+		"DINGTALK_WEBHOOK_URL", "DINGTALK_SECRET", "TIANAPI_KEY",
 		"MORNING_WINDOW_START", "MORNING_WINDOW_END", "MORNING_DEADLINE", "MORNING_SLOT_END_HOUR",
 		"EVENING_WINDOW_START", "EVENING_WINDOW_END",
 		"QMC_SCHEDULE_AT",
@@ -86,6 +89,10 @@ func TestValidateValue(t *testing.T) {
 		{"QMC_SCHEDULE_AT", "08:15,25:00", false},
 		{"QMC_SCHEDULE_AT", "08:15,,19:20", false},
 		{"QMC_PLACE_NAME", "示例园区", true},
+		{"NOTIFY_CHANNEL", "telegram", true},
+		{"NOTIFY_CHANNEL", "FEISHU", true},
+		{"NOTIFY_CHANNEL", "DingTalk", true},
+		{"NOTIFY_CHANNEL", "飞书", false},
 	}
 	for _, item := range cases {
 		spec, ok := FindKey(item.key)
@@ -100,6 +107,53 @@ func TestValidateValue(t *testing.T) {
 			t.Errorf("%s=%s 该被拒掉", item.key, item.value)
 		}
 	}
+}
+
+// 枚举项忽略大小写校验，加载时规整成小写；写错渠道名要报错，不能当成没写。
+func TestNotifyChannelValidationAndLoad(t *testing.T) {
+	spec, ok := FindKey("NOTIFY_CHANNEL")
+	if !ok {
+		t.Fatal("清单里少了 NOTIFY_CHANNEL")
+	}
+	if spec.Secret {
+		t.Error("NOTIFY_CHANNEL 不是敏感项，不该打码")
+	}
+	for _, value := range []string{"Telegram", "Feishu", "DingTalk"} {
+		if err := spec.ValidateValue(value); err != nil {
+			t.Errorf("%s 该合法：%v", value, err)
+		}
+	}
+	if err := spec.ValidateValue("飞书"); err == nil {
+		t.Error("不存在的渠道名该被拒掉")
+	}
+
+	envFile := filepath.Join(t.TempDir(), ".env")
+	cfg, err := LoadFrom(envFile)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.NotifyChannel != DefaultNotifyChannel {
+		t.Errorf("没写渠道时该用默认值 %q，实际 %q", DefaultNotifyChannel, cfg.NotifyChannel)
+	}
+
+	cfg.Set("NOTIFY_CHANNEL", "Feishu")
+	cfg, err = LoadFrom(writeTempEnv(t, "NOTIFY_CHANNEL=Feishu"))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.NotifyChannel != "feishu" {
+		t.Errorf("渠道名该规整成小写，实际 %q", cfg.NotifyChannel)
+	}
+}
+
+// writeTempEnv 把一行 KEY=VALUE 写进临时 .env，返回文件路径。
+func writeTempEnv(t *testing.T, content string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
 }
 
 // 默认值只有一处：清单里登记的默认值，跟程序实际用的完全一致。

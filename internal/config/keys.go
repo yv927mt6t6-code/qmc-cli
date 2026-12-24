@@ -24,6 +24,8 @@ const (
 	KindTime
 	// KindTimeList 是逗号分隔的多个「时:分」时刻。
 	KindTimeList
+	// KindEnum 只能取 Choices 里的某一个值。
+	KindEnum
 )
 
 // KeySpec 描述 .env 里允许出现的一个配置项。
@@ -33,6 +35,8 @@ type KeySpec struct {
 	Description string
 	Secret      bool
 	Kind        KeyKind
+	// Choices 是 KindEnum 的全部取值，顺序就是报错时列出的顺序。
+	Choices []string
 	// Default 是程序内置的默认值：.env 里没写这一项时就用它。
 	// nil 表示没有默认值（必填项）。展示时按类型格式化，布尔显示成 1/0。
 	Default any
@@ -54,6 +58,11 @@ var AllowedKeys = []KeySpec{
 
 	{Key: "TELEGRAM_BOT_TOKEN", Group: "通知", Description: "Telegram Bot token", Secret: true},
 	{Key: "TELEGRAM_CHAT_ID", Group: "通知", Description: "Telegram 会话 id"},
+	{Key: "NOTIFY_CHANNEL", Group: "通知", Description: "用哪个通知渠道：telegram / feishu / dingtalk", Kind: KindEnum, Choices: NotifyChannels, Default: DefaultNotifyChannel},
+	{Key: "FEISHU_WEBHOOK_URL", Group: "通知", Description: "飞书自定义机器人 webhook 地址", Secret: true},
+	{Key: "FEISHU_SECRET", Group: "通知", Description: "飞书机器人签名密钥，留空不签名", Secret: true},
+	{Key: "DINGTALK_WEBHOOK_URL", Group: "通知", Description: "钉钉自定义机器人 webhook 地址", Secret: true},
+	{Key: "DINGTALK_SECRET", Group: "通知", Description: "钉钉机器人加签密钥，留空不签名", Secret: true},
 	{Key: "TIANAPI_KEY", Group: "通知", Description: "节假日接口的 key，留空用本地兜底表", Secret: true},
 
 	{Key: "MORNING_WINDOW_START", Group: "时间窗口", Description: "上班卡随机窗口起点", Kind: KindTime, Default: DefaultMorningStart},
@@ -139,8 +148,23 @@ func (s KeySpec) ValidateValue(value string) error {
 				return fmt.Errorf("每一项都必须是「时:分」形式，用逗号分隔，例如 08:15,19:20")
 			}
 		}
+	case KindEnum:
+		if !containsChoice(s.Choices, value) {
+			return fmt.Errorf("只能是 %s 之一", strings.Join(s.Choices, " / "))
+		}
 	}
 	return nil
+}
+
+// containsChoice 判断值是不是清单里的某一项（忽略大小写与首尾空白）。
+func containsChoice(choices []string, value string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(value))
+	for _, item := range choices {
+		if trimmed == item {
+			return true
+		}
+	}
+	return false
 }
 
 // isBoolValue 判断一个字符串能不能当开关用。
