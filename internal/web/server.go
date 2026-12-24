@@ -201,16 +201,20 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg.Phone = user
 	s.cfg.Password = request.Password
-	token, err := auth.LoginForToken(s.cfg)
-	if err != nil {
+	loginToken, loginErr := auth.LoginForToken(s.cfg)
+	if loginErr != nil {
 		writeError(w, http.StatusUnauthorized, "登录失败：账号或密码不对，或服务不可用")
 		return
 	}
-	if err := config.SaveValue(s.cfg, "QMC_ATTENDANCE_TOKEN", token); err != nil {
+	if err := config.SaveValue(s.cfg, "QMC_ATTENDANCE_TOKEN", loginToken); err != nil {
 		writeError(w, http.StatusInternalServerError, "登录成功，但保存 token 失败")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"loggedIn": true})
+	response := map[string]any{"loggedIn": true, "contactSynced": loginErr == nil}
+	if loginErr != nil {
+		response["contactSyncError"] = loginErr.Error()
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {

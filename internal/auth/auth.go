@@ -133,6 +133,10 @@ func LoginForTokenAndTicket(cfg *config.Config) (string, string, error) {
 	} else {
 		log.Verbose("组织信息已写入 .env")
 	}
+	// 联系人同步失败不影响登录，但必须在调用方看到明确的状态错误。
+	if err := contactsSync(cfg, ticket); err != nil {
+		return ticket, token, fmt.Errorf("%w（登录已成功）", err)
+	}
 	return ticket, token, nil
 }
 

@@ -10,8 +10,9 @@
 [「关于这个项目」](#关于这个项目)）。
 
 目前这个命令行客户端落地的主要能力是**考勤签到**：登录、查状态、列考勤点、
-在指定考勤点签到、装定时任务、管配置、推通知，另外还能以 MCP 服务的形式
-接进大模型客户端。考勤是这个客户端的第一块拼图，不是它的全部。
+在指定考勤点签到、装定时任务、管配置、推通知。登录成功后还会调用 App
+联系人接口做**全量同步**，把联系人和只读部门树存进 `.env` 同目录的
+DuckDB 文件 `contacts.data`；同步失败不影响登录结果，但 CLI / 网页面板会明确报错。
 
 代码全是 Go，编译产物是单个二进制 `qmc`，拷到别的机器上配好 `.env` 就能跑。
 macOS、Linux、Windows 都能跑；定时任务按平台换后端（macOS 用 launchd，
@@ -599,18 +600,18 @@ qmc version              # 打印编译进去的 commit，用来确认在跑哪�
 | 阶段 | 做什么 |
 | --- | --- |
 | `check` | `gofmt` 检查、`go vet`、`go test`、换时区再跑一遍测试、竞态检测 |
-| `build` | 交叉编译六个平台，逐个查体积，linux/amd64 额外跑一次 `qmc version` 冒烟 |
-| `package` | 汇总六个产物，生成 `SHA256SUMS`，打成 `qmc-binaries` artifact |
-| `release` | 只在打 `v*` 标签时跑，把六个二进制和 `SHA256SUMS` 挂到 GitHub Release，发完自动触发 `homebrew.yml` 更新 Formula |
+| `build` | 交叉编译受 DuckDB 支持的五个平台，逐个查体积，linux/amd64 额外跑一次 `qmc version` 冒烟 |
+| `package` | 汇总产物，生成 `SHA256SUMS`，打成 `qmc-binaries` artifact |
+| `release` | 只在打 `v*` 标签时跑，把产物和 `SHA256SUMS` 挂到 GitHub Release，发完自动触发 `homebrew.yml` 更新 Formula |
 
 打完标签不用管 Homebrew：Release 发出来后 CI 会自动更新 `Formula/qmc.rb`
-里的版本号和六个平台的 sha256，`brew update && brew upgrade qmc` 就能拿到新版。
+里的版本号和各平台 sha256，`brew update && brew upgrade qmc` 就能拿到新版。
 
-六个平台是 darwin / linux / windows × amd64 / arm64，产物是静态单文件，
-不依赖目标机器上装 Go。哪个平台编译失败，只有那一个矩阵项挂掉。
+DuckDB 官方 Go 驱动提供 darwin / linux 的 amd64 / arm64 与 windows/amd64
+的静态库；windows/arm64 没有预编译静态库，本轮不做产物。
 
 ```bash
-# 本地复现 CI 的六个产物
+# 本地复现 CI 的产物
 make build-all && make size-check-dist
 
 # 打标签发 Release
@@ -625,11 +626,12 @@ Homebrew 的 Formula 由 `homebrew.yml` 在 Release 发布后自动更新，不�
 | 模块 | 版本 | 用途 |
 | --- | --- | --- |
 | `github.com/emmansun/gmsm` | v0.45.6 | 国密 SM3 / SM4 |
+| `github.com/marcboeker/go-duckdb` | v1.8.5 | 联系人与部门树的本机 DuckDB 存储 |
 | `github.com/tidwall/geodesic` | v1.52.4 | 大地线测地计算（考勤点半径换算） |
 | `howett.net/plist` | v1.0.1 | 生成 launchd 配置 |
 | `github.com/joho/godotenv` | v1.5.1 | 仅测试用：当 `.env` 解析器的差分基准，不进二进制 |
 
-生产路径只依赖前三个模块。`.env` 解析和文本扫描是自带的实现，
+生产路径只依赖前四个模块。`.env` 解析和文本扫描是自带的实现，
 二进制里不带正则引擎（`regexp/syntax` 约 250 KB）。
 
 上表版本都是各自主线上已发布的**最新正式版**（2026-12-22 核对）。
@@ -644,7 +646,7 @@ go list -m -u all        # 方括号里是各模块可用的新版本
 
 ## 产物体积
 
-`qmc` 是 6.5 MiB 左右的单文件二进制（darwin/arm64）。体积构成：
+`qmc` 约 37.8 MiB（darwin/arm64）。DuckDB 引入后体积大幅增加。体积构成：
 
 | 组成 | 大小 | 说明 |
 | --- | --- | --- |
@@ -654,10 +656,11 @@ go list -m -u all        # 方括号里是各模块可用的新版本
 | `encoding/json` | \~75 KiB | 考勤接口的报文格式 |
 | `x/text`、`x/net` | \~0.2 MiB | `net/http` 自带的 IDNA / Unicode 规范化 |
 | 本项目代码 | \~129 KiB | 业务逻辑占 1.9% |
+| DuckDB 静态库 | \~32 MB | 联系人 `contacts.data` 存储；按预编译库整段链接 |
 
 `make size-check` 在超过体积上限时失败，避免二进制以后再膨胀。上限分架构：
-arm64 是 `MAX_SIZE`（默认 `7000000` 字节，约 6.7 MiB），amd64 多带一套汇编实现，
-用 `MAX_SIZE_AMD64`（默认 `7900000` 字节，约 7.5 MiB）。
+arm64 是 `MAX_SIZE`（默认 `42000000` 字节，约 40 MiB），amd64 多带一套汇编实现，
+用 `MAX_SIZE_AMD64`（默认 `50000000` 字节，约 47.7 MiB）。
 `-s -w` 已经砍掉 3.1 MB 的 DWARF 调试信息与符号表（不砍是 9.6 MiB）。
 
 Go 1.25 之后 `encoding/json` 的默认实现换成了 `json/v2`，光这一项多 400 多 KB。

@@ -8,6 +8,7 @@ import (
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/flow"
 	"strings"
 )
@@ -45,6 +46,10 @@ func RunLogin(cfg *config.Config, options Options) int {
 		printLoginHint(err)
 		return 1
 	}
+	var contactSyncErr error
+	if loginErr, ok := err.(contacts.LoginError); ok {
+		contactSyncErr = loginErr
+	}
 
 	// 登录成功才写 .env：失败时别把错的密码留在文件里，
 	// 不然定时任务会一直拿这个错密码去续期。
@@ -76,6 +81,11 @@ func RunLogin(cfg *config.Config, options Options) int {
 		profile.Phone = user
 	}
 	fmt.Printf("用户 %s 已登录。\n", user)
+	if contactSyncErr != nil {
+		fmt.Printf("%v\n", contactSyncErr)
+	} else {
+		fmt.Println("联系人已全量同步到 contacts.data。")
+	}
 	printProfile(profile)
 	return 0
 }
