@@ -1,10 +1,41 @@
 package contacts
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
+
+type fakeGetter struct {
+	path   string
+	server *httptest.Server
+}
+
+func (g *fakeGetter) GetSeal(path string) ([]byte, error) {
+	g.path = path
+	response, err := http.Get(g.server.URL + "/seal")
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	return io.ReadAll(response.Body)
+}
+
+func TestFetchContactsUsesListEndpoint(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"code":"200","data":[{"contactId":"demo-contact","userName":"李四"}]}`))
+	}))
+	defer server.Close()
+	getter := &fakeGetter{server: server}
+	contacts, err := FetchContacts(getter)
+	if err != nil {
+		t.Fatalf("fetch contacts: %v", err)
+	}
+	if getter.path != ListPath || len(contacts) != 1 || contacts[0].ContactID != "demo-contact" {
+		t.Fatalf("unexpected contact fetch: path=%q contacts=%+v", getter.path, contacts)
+	}
+}
 
 type fakePoster struct {
 	path   string

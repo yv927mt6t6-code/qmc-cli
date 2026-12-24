@@ -8,6 +8,14 @@ import (
 	"qmc-attendance/internal/contacts"
 )
 
+type sealedGetterAdapter struct {
+	client *api.SealClient
+}
+
+func (a sealedGetterAdapter) GetSeal(path string) ([]byte, error) {
+	return a.client.GetSeal(path)
+}
+
 // contactsSync is injectable so login tests never touch network or files.
 var contactsSync = func(cfg *config.Config, ticket string) error {
 	return contacts.LoginSync(cfg, ticket, func() (contacts.Fetcher, error) {
@@ -29,8 +37,7 @@ func newSealContactFetcher(client *api.SealClient, loginID string) *sealContactF
 }
 
 func (f *sealContactFetcher) Contacts() ([]contacts.Contact, []contacts.Department, map[string]contacts.Membership, error) {
-	poster := sealedPosterAdapter{client: f.client}
-	list, err := contacts.FetchContacts(poster)
+	list, err := contacts.FetchContacts(sealedGetterAdapter{client: f.client})
 	if err != nil {
 		return nil, nil, nil, err
 	}

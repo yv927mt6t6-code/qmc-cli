@@ -7,18 +7,18 @@ import (
 	"path/filepath"
 	"time"
 
-	_ "github.com/marcboeker/go-duckdb"
+	_ "modernc.org/sqlite"
 )
 
-// Store persists contacts and department tree in a DuckDB file.
+// Store persists contacts and department tree in a SQLite file.
 type Store struct {
 	db *sql.DB
 }
 
-// OpenStore opens (or creates) the contacts.data database next to envFile.
+// OpenStore opens (or creates) the contacts.data SQLite database next to envFile.
 func OpenStore(envFile string) (*Store, error) {
 	path := filepath.Join(filepath.Dir(envFile), "contacts.data")
-	db, err := sql.Open("duckdb", path)
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, fmt.Errorf("打开联系人数据库失败: %w", err)
 	}
@@ -30,7 +30,7 @@ func OpenStore(envFile string) (*Store, error) {
 	return store, nil
 }
 
-// Close releases the DuckDB connection pool.
+// Close releases the SQLite connection pool.
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil

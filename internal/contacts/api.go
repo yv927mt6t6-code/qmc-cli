@@ -46,17 +46,17 @@ type DepartmentUser struct {
 	DepartmentName string
 }
 
-type sealedPoster interface {
-	PostSeal(path string, plain string) ([]byte, error)
-}
-
 type sealedGetter interface {
 	GetSeal(path string) ([]byte, error)
 }
 
+type sealedPoster interface {
+	PostSeal(path string, plain string) ([]byte, error)
+}
+
 // FetchContacts downloads the full friend contact response.
-func FetchContacts(poster sealedPoster) ([]Contact, error) {
-	data, err := poster.PostSeal(ListPath, "")
+func FetchContacts(getter sealedGetter) ([]Contact, error) {
+	data, err := getter.GetSeal(ListPath)
 	if err != nil {
 		return nil, fmt.Errorf("获取联系人列表失败: %w", err)
 	}

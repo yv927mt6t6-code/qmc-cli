@@ -26,6 +26,7 @@ type OrgInfo struct {
 type SealClient struct {
 	http       *HTTPClient
 	session    *SealSession
+	baseURL    string
 	loginID    string
 	ticket     string
 	appID      string
@@ -40,6 +41,7 @@ func NewSealClient(loginID, ticket, appID, orgID string, timeout time.Duration) 
 	return &SealClient{
 		http:       NewHTTPClient(timeout),
 		sessionFor: NewSealSession,
+		baseURL:    SealBase,
 		loginID:    loginID,
 		ticket:     ticket,
 		appID:      appID,
@@ -80,8 +82,8 @@ func MainOrg(list []OrgInfo) (OrgInfo, bool) {
 	return list[0], true
 }
 
-// post 发一次加密请求：明文进、密文 JSON 出。
-func (c *SealClient) post(path, plain string) ([]byte, error) {
+// PostSeal 发一次加密请求：明文进、解密后的 JSON 出。
+func (c *SealClient) PostSeal(path, plain string) ([]byte, error) {
 	encrypted, err := c.session.EncryptBody([]byte(plain))
 	if err != nil {
 		return nil, fmt.Errorf("加密请求体失败: %w", err)
@@ -108,7 +110,46 @@ func (c *SealClient) post(path, plain string) ([]byte, error) {
 	if c.orgID != "" {
 		headers["X-Cas-OrgId"] = c.orgID
 	}
-	status, _, data, err := c.http.DoJSON(http.MethodPost, SealBase+path, headers, nil, body)
+	status, _, data, err := c.http.DoJSON(http.MethodPost, c.baseURL+path, headers, nil, body)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("请求 %s 失败: HTTP %d: %s", path, status, PreviewText(string(data), 200))
+	}
+	return c.decryptResponse(data)
+}
+
+// GetSeal 发一次无参数的加密 GET 请求：响应仍是加密信封。
+func (c *SealClient) GetSeal(path string) ([]byte, error) {
+	if c.session == nil {
+		session, err := c.sessionFor()
+		if err != nil {
+			return nil, err
+		}
+		c.session = session
+	}
+	timestamp := time.Now().UnixMilli()
+	headers := map[string]string{
+		"X-Timestamp":       strconv.FormatInt(timestamp, 10),
+		"X-Key-Cipher":      c.session.Cipher(),
+		"X-Encrypt-Type":    "1",
+		"X-Encrypt-Version": "2",
+		"Sign":              SealSign(c.session, timestamp, c.loginID, c.ticket, ""),
+		"X-Cas-AppId":       c.appID,
+		"X-Cas-LoginId":     c.loginID,
+		"X-Cas-Ticket":      c.ticket,
+		"X-User-ID":         c.loginID,
+		"X-Brand-Model":     "iPhone16_2,27.2",
+		"deviceType":        "1",
+		"X-Origin":          "ios",
+		"app-version":       SealAppVersion,
+		"User-Agent":        SealUserAgent,
+	}
+	if c.orgID != "" {
+		headers["X-Cas-OrgId"] = c.orgID
+	}
+	status, _, data, err := c.http.DoJSON(http.MethodGet, c.baseURL+path, headers, nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +212,11 @@ func parseOrgInfo(plain []byte) ([]OrgInfo, error) {
 		})
 	}
 	return list, nil
+}
+
+// post 是包内既有加密请求入口。
+func (c *SealClient) post(path, plain string) ([]byte, error) {
+	return c.PostSeal(path, plain)
 }
 
 // boolValue 把 1/0、true/false、"1"/"0" 都认成布尔值。

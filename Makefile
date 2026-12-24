@@ -10,11 +10,10 @@ DEPLOY_DIR ?= $(HOME)/Projects/python/test
 # PATH 里放 qmc 链接的目录
 LINK_DIR   ?= $(HOME)/.local/bin
 # 产物体积上限（字节）。超过说明二进制又胖了，CI 用它守住。
-# DuckDB 静态库进入二进制后体积大幅增加；按当前实测，
-# 本机 arm64 约 39.6 MB、amd64 更大。预算按这些实测值放宽，
+# modernc SQLite 是纯 Go 实现，会带来额外运行时；预算按新产物实测放宽，
 # 仍用于发现异常膨胀。
-MAX_SIZE       ?= 42000000
-MAX_SIZE_AMD64 ?= 50000000
+MAX_SIZE       ?= 12000000
+MAX_SIZE_AMD64 ?= 14000000
 # 每次 fuzz 的时长
 FUZZTIME   ?= 30s
 
@@ -29,7 +28,7 @@ LDFLAGS := -s -w \
 	-X main.buildTime=$(BUILD_TIME)
 
 # 需要交叉编译的目标平台
-PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64
+PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
 GO ?= go
 # 可选的混淆编译器：go install mvdan.cc/garble@latest
@@ -117,7 +116,7 @@ define BUILD_TARGET
 .PHONY: build-$(1)-$(2)
 build-$(1)-$(2): ## 交叉编译 $(1)/$(2)
 	@mkdir -p $(DIST_DIR)
-	CGO_ENABLED=1 GOOS=$(1) GOARCH=$(2) $(GOENV) $(GO) build $(GO_TAGS) -trimpath -ldflags '$(LDFLAGS)' \
+	CGO_ENABLED=0 GOOS=$(1) GOARCH=$(2) $(GOENV) $(GO) build $(GO_TAGS) -trimpath -ldflags '$(LDFLAGS)' \
 		-o $(DIST_DIR)/$(BINARY)-$(1)-$(2)$(if $(filter windows,$(1)),.exe) $(PKG)
 endef
 

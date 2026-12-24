@@ -7,5 +7,5 @@ type sealedPosterAdapter struct {
 }
 
 func (a sealedPosterAdapter) PostSeal(path string, plain string) ([]byte, error) {
-	return a.client.PostContactSeal(path, plain)
+	return a.client.PostSeal(path, plain)
 }

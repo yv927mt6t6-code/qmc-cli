@@ -31,7 +31,7 @@ type Syncer struct {
 	closeStore func(StoreAPI)
 }
 
-// StoreAPI is the DuckDB contract used by Syncer.
+// StoreAPI is the SQLite contract used by Syncer.
 type StoreAPI interface {
 	ReplaceAll(contacts []Contact, departments []Department, memberships map[string]Membership) error
 	Count() (int, int, int, error)

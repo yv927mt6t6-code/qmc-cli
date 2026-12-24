@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-func TestDuckDBFullReplacement(t *testing.T) {
+func TestSQLiteFullReplacement(t *testing.T) {
 	envFile := filepath.Join(t.TempDir(), ".env")
 	store, err := OpenStore(envFile)
 	if err != nil {
-		t.Fatalf("打开 DuckDB 失败: %v", err)
+		t.Fatalf("打开 SQLite 失败: %v", err)
 	}
 	defer store.Close()
 
