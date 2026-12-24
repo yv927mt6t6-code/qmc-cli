@@ -31,7 +31,7 @@ func systemdAvailable() bool {
 	return true
 }
 
-// buildSystemdService 生成 qmc-auto-sign.service（跑一次 qmc auto）。
+// buildSystemdService 生成 qmc-cli.service（跑一次 qmc auto）。
 func buildSystemdService(projectDir, logDir string) string {
 	var builder strings.Builder
 	builder.WriteString("[Unit]\n")
@@ -46,7 +46,7 @@ func buildSystemdService(projectDir, logDir string) string {
 	return builder.String()
 }
 
-// buildSystemdTimer 生成 qmc-auto-sign.timer（每天两个时刻各触发一次）。
+// buildSystemdTimer 生成 qmc-cli.timer（每天两个时刻各触发一次）。
 func buildSystemdTimer(triggers []clock.Clock) string {
 	var builder strings.Builder
 	builder.WriteString("[Unit]\n")

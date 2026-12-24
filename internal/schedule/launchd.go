@@ -30,7 +30,7 @@ type launchdPlist struct {
 }
 
 // launchdBackend 用 launchd 管定时任务：配置写在
-// ~/Library/LaunchAgents/com.qmc.auto-sign.plist。
+// ~/Library/LaunchAgents/com.qmc.cli.plist。
 type launchdBackend struct {
 	cfg *config.Config
 	run commandRunner
