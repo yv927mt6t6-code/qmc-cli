@@ -456,10 +456,11 @@ systemd 用 `systemctl --user daemon-reload` + `enable --now`，
 定时任务执行的就是那一份二进制。日志在 `~/.com.qmc.cli/sign.log`。
 
 用 Homebrew 装时，运行目录在版本目录（`/opt/homebrew/Cellar/qmc/<版本>/bin`）
-里，`brew upgrade` 会换掉它。所以 macOS 上装 launchd 任务会改用稳定链接
-`/opt/homebrew/bin/qmc`，升级后任务仍然有效，不用重装。旧版本装的任务仍钉在
-版本目录上，升级后会失效：`qmc schedule status` 会报「指向的二进制不存在」，
-重跑一次 `qmc schedule install` 就换成稳定路径。
+里，`brew upgrade` 会换掉它。所以 macOS 上装 launchd 任务会把二进制路径固定
+写成稳定链接 `/opt/homebrew/bin/qmc`（不展开成版本目录），升级后任务仍然有效，
+不用重装。旧版本装的任务仍钉在版本目录上，升级后会失效：
+`qmc schedule status` 会报「指向的二进制不存在」，重跑一次
+`qmc schedule install` 就换成稳定路径。
 
 macOS 上任务正在跑的时候（`status` 显示「运行中（PID n）」），
 `qmc schedule install` 与 `uninstall` 只写配置、不重载，免得打断正在等签到时刻

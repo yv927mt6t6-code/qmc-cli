@@ -20,7 +20,9 @@ type runtimePaths struct {
 // 默认是运行目录里的 qmc。但运行目录落在 Homebrew 的版本目录里时
 // （/opt/homebrew/Cellar/<formula>/<version>/...），brew upgrade 会换掉
 // 那个目录，旧目录没了定时任务就静默失效。
-// 这时改用前缀下的稳定链接（/opt/homebrew/bin/qmc）：升级后依然指向新版。
+// 这时 plist 的二进制路径直接固定写成前缀下的稳定链接
+// （/opt/homebrew/bin/qmc）：不再展开符号链接，升级后依然指向新版。
+// 工作目录跟着换成稳定链接所在的 bin 目录。
 // 稳定链接不存在、或者根本不是 Homebrew 布局，就退回原行为，不报错。
 func resolveRuntimePaths(projectDir string) runtimePaths {
 	paths := runtimePaths{Binary: runtimeBinary(projectDir), WorkDir: projectDir}
