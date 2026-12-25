@@ -204,3 +204,36 @@ func (s *Store) migrate() error {
 func DataPath(envFile string) string {
 	return filepath.Join(filepath.Dir(envFile), "contacts.data")
 }
+
+// SavePhoneNumber updates one contact's phone number in place. The number is
+// fetched on demand from the user-detail endpoint, so we persist it to avoid
+// re-fetching on the next query. A no-op when the contact id is unknown.
+func (s *Store) SavePhoneNumber(contactID, phone string) error {
+	if contactID == "" || phone == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE contacts SET phone_number = ? WHERE contact_id = ?`, phone, contactID)
+	if err != nil {
+		return fmt.Errorf("保存手机号失败: %w", err)
+	}
+	return nil
+}
+
+// ResolvePhoneNumber picks the complete phone field and persists it to the
+// writable contact store. Saving is best-effort: the caller still gets the
+// resolved number when the local database is unavailable.
+func ResolvePhoneNumber(detail *UserDetail, contactID string, envFile string) (string, error) {
+	phone := detail.Phone
+	if phone == "" {
+		phone = detail.PhoneNumber
+	}
+	if phone == "" {
+		return "", nil
+	}
+	store, err := OpenStore(envFile)
+	if err != nil {
+		return phone, fmt.Errorf("打开联系人数据库失败: %w", err)
+	}
+	defer store.Close()
+	return phone, store.SavePhoneNumber(contactID, phone)
+}

@@ -17,6 +17,7 @@ type phoneResolver struct {
 	client       *api.SealClient
 	orgID        string
 	ownContactID string
+	envFile      string
 }
 
 var newPhoneResolver = func(cfg *config.Config) (*phoneResolver, error) {
@@ -32,6 +33,7 @@ var newPhoneResolver = func(cfg *config.Config) (*phoneResolver, error) {
 		client:       client,
 		orgID:        cfg.OrgID,
 		ownContactID: cfg.OwnContactID,
+		envFile:      cfg.EnvFile,
 	}, nil
 }
 
@@ -42,13 +44,7 @@ func (r *phoneResolver) resolve(contactID string) (string, error) {
 		return "", err
 	}
 	log.Verbose(fmt.Sprintf("user-detail 返回: phone=%q phoneNumber=%q loginId=%q hidePhone=%q", detail.Phone, detail.PhoneNumber, detail.LoginID, detail.HidePhone))
-	if detail.Phone != "" {
-		return detail.Phone, nil
-	}
-	if detail.PhoneNumber != "" {
-		return detail.PhoneNumber, nil
-	}
-	return "", nil
+	return contacts.ResolvePhoneNumber(detail, contactID, r.envFile)
 }
 
 func (r *phoneResolver) close() {

@@ -3,7 +3,6 @@ package contacts
 import (
 	"errors"
 	"fmt"
-
 	"time"
 
 	"qmc-attendance/internal/api"
@@ -188,9 +187,10 @@ func (p sealedClientPoster) PostSeal(path string, plain string) ([]byte, error) 
 
 // contactPhoneResolver resolves phone numbers via user-detail on demand.
 type ContactPhoneResolver struct {
-	client *api.SealClient
-	orgID  string
-	ownID  string
+	client  *api.SealClient
+	orgID   string
+	ownID   string
+	envFile string
 }
 
 // NewPhoneResolver builds a resolver around a fresh login.
@@ -208,9 +208,10 @@ func NewPhoneResolver(cfg *config.Config) (*ContactPhoneResolver, func(), error)
 		return nil, func() {}, err
 	}
 	return &ContactPhoneResolver{
-		client: client,
-		orgID:  cfg.OrgID,
-		ownID:  cfg.OwnContactID,
+		client:  client,
+		orgID:   cfg.OrgID,
+		ownID:   cfg.OwnContactID,
+		envFile: cfg.EnvFile,
 	}, func() {}, nil
 }
 
@@ -219,10 +220,11 @@ func (r *ContactPhoneResolver) resolve(contactID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if detail.Phone != "" {
-		return detail.Phone, nil
+	phone := detail.Phone
+	if phone == "" {
+		phone = detail.PhoneNumber
 	}
-	return detail.PhoneNumber, nil
+	return ResolvePhoneNumber(detail, contactID, r.envFile)
 }
 
 // peoplePayloadWithResolver is peoplePayload plus on-demand phone lookups.
