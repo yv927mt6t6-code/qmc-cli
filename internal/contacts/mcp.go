@@ -13,10 +13,6 @@ import (
 // 告诉它下一步该做什么，而不是只报一个错误码。
 var ErrMissingData = errors.New("还没有联系人数据，先让用户跑 qmc login 或 qmc contacts --refresh")
 
-// ErrOwnContactIDRequired explains the extra configuration needed before a
-// user-detail lookup can identify the requesting contact.
-var ErrOwnContactIDRequired = errors.New("还没配置 QMC_OWN_CONTACT_ID，先在 .env 里写入登录用户自己的联系人 id")
-
 // QueryMCP 是 qmc_contacts 的查询入口：CLI 与 MCP 共用一份查询实现，
 // 这里只负责把结果整理成稳定的 JSON 结构（键始终都在）。
 // sync 为 nil 时不支持 refresh，refresh=true 会报错。
