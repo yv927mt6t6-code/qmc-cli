@@ -241,11 +241,15 @@ func shiftClock(hour, minute, delta int) clock.Clock {
 
 // runtimeBinary 返回运行目录里的二进制路径。
 func runtimeBinary(projectDir string) string {
-	name := "qmc"
+	return filepath.Join(projectDir, runtimeBinaryName())
+}
+
+// runtimeBinaryName 返回二进制文件名：Windows 上带 .exe 后缀。
+func runtimeBinaryName() string {
 	if runtime.GOOS == "windows" {
-		name = "qmc.exe"
+		return "qmc.exe"
 	}
-	return filepath.Join(projectDir, name)
+	return "qmc"
 }
 
 // checkRuntimeDir 检查运行目录里该有的东西在不在。
