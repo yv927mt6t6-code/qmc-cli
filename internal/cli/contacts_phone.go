@@ -53,10 +53,10 @@ func (r *phoneResolver) close() {
 // syncMissingPhones walks the local snapshot and resolves every contact whose
 // phone number is still unknown. The shared contacts layer throttles each
 // detail request so a bulk run stays gentle on the API.
-func syncMissingPhones(cfg *config.Config) (int, error) {
+func syncMissingPhones(cfg *config.Config) (int, int, error) {
 	resolver, err := newPhoneResolver(cfg)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer resolver.close()
 	backfill, err := contacts.OpenPhoneBackfillSync(cfg, 2*time.Second, func(contactID string) (*contacts.UserDetail, error) {
@@ -73,9 +73,10 @@ func syncMissingPhones(cfg *config.Config) (int, error) {
 		return nil, fmt.Errorf("user-detail 重试 3 次后仍失败: contactId=%s", contactID)
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return backfill()
+	saved, failed, err := backfill()
+	return saved, failed, err
 }
 
 func sealedPosterFor(client *api.SealClient) sealedPoster {

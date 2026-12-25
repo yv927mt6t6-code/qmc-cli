@@ -35,7 +35,7 @@ func RunContacts(cfg *config.Config, options Options) int {
 	}
 
 	if options.SyncPhones {
-		saved, err := syncMissingPhones(cfg)
+		saved, failed, err := syncMissingPhones(cfg)
 		if err != nil {
 			if options.JSONOut {
 				fmt.Fprintln(os.Stderr, err.Error())
@@ -45,9 +45,9 @@ func RunContacts(cfg *config.Config, options Options) int {
 			return 1
 		}
 		if options.JSONOut {
-			fmt.Printf(`{"synced":%d}`+"\n", saved)
+			fmt.Printf(`{"synced":%d,"failed":%d}`+"\n", saved, failed)
 		} else {
-			fmt.Printf("手机号批量补齐完成：保存 %d 个。\n", saved)
+			fmt.Printf("手机号批量补齐完成：保存 %d 个，失败 %d 个。\n", saved, failed)
 		}
 		return 0
 	}

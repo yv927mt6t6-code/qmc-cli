@@ -270,7 +270,7 @@ func ResolvePhoneNumber(detail *UserDetail, contactID string, envFile string) (s
 // OpenPhoneBackfillSync builds a rate-limited resolver for bulk phone
 // backfills. It keeps the same detail-to-database path as single lookups,
 // while giving the CLI a small delay so the endpoint is not hammered.
-func OpenPhoneBackfillSync(cfg *config.Config, delay time.Duration, detail FetchUserDetailFunc) (func() (int, error), error) {
+func OpenPhoneBackfillSync(cfg *config.Config, delay time.Duration, detail FetchUserDetailFunc) (func() (int, int, error), error) {
 	if cfg.OwnContactID == "" {
 		return nil, ErrOwnContactIDRequired
 	}
@@ -293,9 +293,10 @@ func OpenPhoneBackfillSync(cfg *config.Config, delay time.Duration, detail Fetch
 		_ = store.Close()
 		return nil, err
 	}
-	return func() (int, error) {
+	return func() (int, int, error) {
 		defer store.Close()
 		saved := 0
+		failed := 0
 		people := snapshot.PeopleWithoutKnownPhone()
 		for index, person := range people {
 			if index > 0 {
@@ -303,17 +304,19 @@ func OpenPhoneBackfillSync(cfg *config.Config, delay time.Duration, detail Fetch
 			}
 			current, err := detail(person.ContactID)
 			if err != nil {
-				return saved, err
+				failed++
+				continue
 			}
 			phone, err := ResolvePhoneNumberWith(current, person.ContactID, store)
 			if err != nil {
-				return saved, err
+				failed++
+				continue
 			}
 			if phone != "" {
 				saved++
 			}
 		}
-		return saved, nil
+		return saved, failed, nil
 	}, nil
 }
 
