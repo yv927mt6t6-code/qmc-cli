@@ -20,13 +20,6 @@ var knownCommands = []string{
 	"web-serve",
 }
 
-// hiddenCommands 是「保留可用但不公开」的实验性命令：
-// 实现保留、可以直接敲 `qmc <命令>` 使用，但不在用法输出与文档里出现。
-// 测试用它守住这条边界，避免以后不小心又暴露出去。
-var hiddenCommands = []string{
-	"urgent",
-}
-
 // renamedCommands 记着改过名的老命令：用户敲老名字时直接告诉他新名字。
 var renamedCommands = map[string]string{
 	"query":     "status",
