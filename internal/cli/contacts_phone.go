@@ -60,7 +60,17 @@ func syncMissingPhones(cfg *config.Config) (int, error) {
 	}
 	defer resolver.close()
 	backfill, err := contacts.OpenPhoneBackfillSync(cfg, 2*time.Second, func(contactID string) (*contacts.UserDetail, error) {
-		return contacts.FetchUserDetail(sealedPosterFor(resolver.client), contactID, resolver.orgID, resolver.ownContactID)
+		for attempt := 0; attempt < 3; attempt++ {
+			if attempt > 0 {
+				time.Sleep(5 * time.Second)
+			}
+			detail, err := contacts.FetchUserDetail(sealedPosterFor(resolver.client), contactID, resolver.orgID, resolver.ownContactID)
+			if err == nil {
+				return detail, nil
+			}
+			log.Verbose(fmt.Sprintf("user-detail 第 %d 次失败: %v", attempt+1, err))
+		}
+		return nil, fmt.Errorf("user-detail 重试 3 次后仍失败: contactId=%s", contactID)
 	})
 	if err != nil {
 		return 0, err
