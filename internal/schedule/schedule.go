@@ -28,7 +28,7 @@ import (
 )
 
 // Usage 是 qmc schedule 的用法说明。
-const Usage = "用法：qmc schedule install|status|uninstall|print [--at 上班时刻,下班时刻]"
+const Usage = "用法：qmc schedule install|status|uninstall|print [--at 上班时刻,下班时刻] [--force]"
 
 // taskLabel 是定时任务的统一标识：launchd 的 plist 名、systemd 的 unit 前缀、
 // 任务计划程序的任务名都用它。名字都从 internal/taskid 来，别处再抄一份。
@@ -60,6 +60,8 @@ type backend interface {
 type Options struct {
 	// At 是用户在命令行上给的触发时刻（逗号分隔的「时:分」）；没给就是空串。
 	At string
+	// Force 表示任务正在运行时也照旧重载或卸载：会打断正在跑的那次签到。
+	Force bool
 }
 
 // Command 处理 qmc schedule 的各个子命令。
@@ -76,6 +78,12 @@ func Command(cfg *config.Config, action string, options Options) int {
 		fmt.Println(Usage)
 		return 2
 	}
+	// --force 只跟着 install / uninstall 走：status 与 print 不动系统，没有东西可强制。
+	if options.Force && action != "install" && action != "uninstall" {
+		fmt.Println("--force 只用于 qmc schedule install 和 qmc schedule uninstall")
+		fmt.Println(Usage)
+		return 2
+	}
 	// 时刻写进 .env 得赶在 newBackend 之前：后端装任务时会读它。
 	if action == "install" && strings.TrimSpace(options.At) != "" {
 		if err := saveScheduleAt(cfg, options.At); err != nil {
@@ -84,6 +92,7 @@ func Command(cfg *config.Config, action string, options Options) int {
 		}
 	}
 	be := newBackend(cfg)
+	applyForce(be, options.Force)
 	switch action {
 	case "install":
 		return be.Install()
@@ -95,6 +104,19 @@ func Command(cfg *config.Config, action string, options Options) int {
 		return be.Print()
 	}
 	return 2
+}
+
+// forceAware 是能判断任务是否正在运行、并支持 --force 的后端。
+// 目前只有 launchd：重载会杀掉正在等待签到时刻的进程，所以要先问一句。
+type forceAware interface {
+	setForce(force bool)
+}
+
+// applyForce 把 --force 交给支持它的后端；不做运行中检测的后端忽略它。
+func applyForce(be backend, force bool) {
+	if aware, ok := be.(forceAware); ok {
+		aware.setForce(force)
+	}
 }
 
 // BackendName 返回本机用的定时任务后端名，给用法提示用。
@@ -273,6 +295,16 @@ func printTriggers(triggers []clock.Clock) {
 	for _, item := range triggers {
 		fmt.Printf("  触发时刻: %02d:%02d\n", item.Hour, item.Minute)
 	}
+}
+
+// printRunningStatus 打印运行状态一行，各后端口径一致：
+// 有进程号就是「运行中（PID n）」，读不到就按「未运行」显示。
+func printRunningStatus(pid int) {
+	if pid > 0 {
+		fmt.Printf("运行状态: 运行中（PID %d）\n", pid)
+		return
+	}
+	fmt.Println("运行状态: 未运行")
 }
 
 // shellQuote 把路径包成 shell 里安全的单引号形式。

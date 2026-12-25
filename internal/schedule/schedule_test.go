@@ -205,6 +205,21 @@ func TestCommandRejectsAtOutsideInstall(t *testing.T) {
 	}
 }
 
+// --force 只跟着 install / uninstall 走：status 与 print 不动系统。
+func TestCommandRejectsForceOutsideInstallUninstall(t *testing.T) {
+	cfg := &config.Config{}
+	for _, action := range []string{"status", "print"} {
+		output := captureOutput(t, func() {
+			if code := Command(cfg, action, Options{Force: true}); code != 2 {
+				t.Errorf("%s 该返回 2，实际 %d", action, code)
+			}
+		})
+		if !strings.Contains(output, "--force 只用于") {
+			t.Errorf("该说明 --force 的适用范围：%q", output)
+		}
+	}
+}
+
 // 不带参数的 install 要沿用 .env 里的时刻，不能退回默认值。
 func TestTriggerTimesUsesSavedValueWithoutFlag(t *testing.T) {
 	dir := t.TempDir()

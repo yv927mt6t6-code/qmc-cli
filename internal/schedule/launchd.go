@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"qmc-attendance/internal/clock"
 	"qmc-attendance/internal/config"
+	"strconv"
+	"strings"
 )
 
 // launchdCalendarItem 是 StartCalendarInterval 里的一项。
@@ -34,7 +36,12 @@ type launchdPlist struct {
 type launchdBackend struct {
 	cfg *config.Config
 	run commandRunner
+	// force 为真时，任务正在运行也照旧重载或卸载（会打断正在跑的这次签到）。
+	force bool
 }
+
+// setForce 记下用户有没有给 --force。
+func (b *launchdBackend) setForce(force bool) { b.force = force }
 
 // launchdPlistPath 返回 launchd 任务的安装路径。
 func launchdPlistPath(home string) string {
@@ -87,6 +94,34 @@ func launchdPlistBinary(path string) string {
 	return document.ProgramArguments[0]
 }
 
+// parseLaunchdPID 从 `launchctl list <标识>` 的输出里读出正在运行的进程号。
+// 每行是「PID 状态 标识」：正在运行时第一列是数字，没运行时是「-」。
+// 找不到本任务那一行、或者第一列不是正整数，就返回 0（当作没在跑）。
+func parseLaunchdPID(output string) int {
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[len(fields)-1] != taskLabel {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || pid <= 0 {
+			return 0
+		}
+		return pid
+	}
+	return 0
+}
+
+// runningPID 返回定时任务正在运行的进程号；
+// 没在跑、任务没加载或输出读不懂时都返回 0。
+func (b *launchdBackend) runningPID() int {
+	code, output := b.runner()("list", taskLabel)
+	if code != 0 {
+		return 0
+	}
+	return parseLaunchdPID(output)
+}
+
 // parseLaunchdTriggers 解析 plist 里的触发时刻；解析不了返回空。
 func parseLaunchdTriggers(data []byte) []clock.Clock {
 	var document launchdPlist
@@ -134,6 +169,19 @@ func (b *launchdBackend) Install() int {
 		fmt.Printf("%v\n", err)
 		return 1
 	}
+	pid := b.runningPID()
+	if pid > 0 && !b.force {
+		// 重载要 bootout 正在跑的进程：它可能正在等随机签到时刻，
+		// 被打断这次卡就丢了。配置已经写盘，等它跑完再重装一次就生效。
+		fmt.Printf("定时任务正在运行（PID %d），已更新配置但没有重载；等这次跑完后再执行一次 qmc schedule install 生效\n", pid)
+		printTriggers(triggers)
+		fmt.Printf("  运行目录: %s\n", project)
+		reportDeferredLegacyJobs(home, project)
+		return 0
+	}
+	if pid > 0 {
+		fmt.Printf("定时任务正在运行（PID %d），按 --force 立刻重载，会打断当前这次运行\n", pid)
+	}
 	uid := os.Getuid()
 	b.runner()("bootout", fmt.Sprintf("gui/%d/%s", uid, taskLabel))
 	code, output := b.runner()("bootstrap", fmt.Sprintf("gui/%d", uid), target)
@@ -156,6 +204,14 @@ func (b *launchdBackend) Uninstall() int {
 		return 1
 	}
 	target := launchdPlistPath(home)
+	pid := b.runningPID()
+	if pid > 0 && !b.force {
+		fmt.Printf("定时任务正在运行（PID %d），没有卸载；等这次跑完后再执行一次 qmc schedule uninstall，或加 --force 立刻卸载（会打断当前这次运行）\n", pid)
+		return 0
+	}
+	if pid > 0 {
+		fmt.Printf("定时任务正在运行（PID %d），按 --force 立刻卸载，会打断当前这次运行\n", pid)
+	}
 	uid := os.Getuid()
 	b.runner()("bootout", fmt.Sprintf("gui/%d/%s", uid, taskLabel))
 	b.removeLegacyJobs(home, b.cfg.ProjectDir)
@@ -169,6 +225,30 @@ func (b *launchdBackend) Uninstall() int {
 	}
 	fmt.Printf("已移除 %s\n", target)
 	return 0
+}
+
+// reportDeferredLegacyJobs 提示还有旧标识任务没清：
+// 任务正在运行时跳过了重载，顺手清理旧任务也一并跳过——
+// 清理要 bootout 旧任务，同样可能打断正在跑的签到进程。
+func reportDeferredLegacyJobs(home, project string) {
+	dirs := []string{filepath.Join(home, "Library", "LaunchAgents")}
+	if project != "" {
+		dirs = append(dirs, project)
+	}
+	seen := map[string]bool{}
+	var labels []string
+	for _, dir := range dirs {
+		for _, label := range findLegacyPlistLabels(dir) {
+			if seen[label] {
+				continue
+			}
+			seen[label] = true
+			labels = append(labels, label)
+		}
+	}
+	if len(labels) > 0 {
+		fmt.Printf("提示：还有旧标识任务（%s）没清理，等这次跑完后的重装会顺手清掉\n", strings.Join(labels, "、"))
+	}
 }
 
 // removeLegacyJobs 卸载并删掉改名前留下的旧任务。
@@ -197,7 +277,7 @@ func (b *launchdBackend) Status() int {
 	project := b.cfg.ProjectDir
 	target := launchdPlistPath(homeDir())
 	installed := fileExists(target)
-	code, _ := b.runner()("list", taskLabel)
+	code, output := b.runner()("list", taskLabel)
 	fmt.Printf("运行目录: %s\n", project)
 	fmt.Printf("定时任务配置: %s（%s）\n", target, installedText(installed))
 	if code == 0 {
@@ -205,6 +285,11 @@ func (b *launchdBackend) Status() int {
 	} else {
 		fmt.Println("加载状态: 未加载")
 	}
+	pid := 0
+	if code == 0 {
+		pid = parseLaunchdPID(output)
+	}
+	printRunningStatus(pid)
 	printTriggers(triggerTimes(b.cfg, readLaunchdTriggers(project, target)))
 	return b.checkInstalledBinary(target, installed)
 }

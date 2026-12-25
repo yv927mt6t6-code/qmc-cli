@@ -207,6 +207,8 @@ func (b *schtasksBackend) Status() int {
 	} else {
 		fmt.Println("加载状态: 未注册")
 	}
+	// 任务计划程序后端不做运行中检测：口径与其它后端一致，读不到就显示未运行。
+	printRunningStatus(0)
 	printTriggers(triggerTimes(b.cfg, b.readTriggers()))
 	return 0
 }

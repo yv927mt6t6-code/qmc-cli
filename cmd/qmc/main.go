@@ -136,7 +136,7 @@ func run(args []string) int {
 		if len(remaining) > 0 {
 			action = remaining[0]
 		}
-		return schedule.Command(cfg, action, schedule.Options{At: options.ScheduleAt})
+		return schedule.Command(cfg, action, schedule.Options{At: options.ScheduleAt, Force: options.ScheduleForce})
 
 	default:
 		usage()

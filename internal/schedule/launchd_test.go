@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"fmt"
 	"howett.net/plist"
 	"os"
 	"path/filepath"
@@ -8,6 +9,30 @@ import (
 	"strings"
 	"testing"
 )
+
+// fakePID 是测试里用的假进程号，不是这台机器上的真实 PID。
+const fakePID = 4242
+
+// runningListOutput 是「任务正在运行」时 launchctl list 的输出。
+func runningListOutput() string {
+	return fmt.Sprintf("%d\t0\t%s", fakePID, taskLabel)
+}
+
+// idleListOutput 是「任务没在跑」时 launchctl list 的输出。
+func idleListOutput() string {
+	return "-\t0\t" + taskLabel
+}
+
+// fakeListRunner 造一个只会回答 `launchctl list` 的假 runner，
+// 其它命令一律成功返回。
+func fakeListRunner(output string) *fakeRunner {
+	return &fakeRunner{reply: func(args []string) (int, string) {
+		if len(args) > 0 && args[0] == "list" {
+			return 0, output
+		}
+		return 0, ""
+	}}
+}
 
 // launchd 的 plist 写出再读回，触发时刻要一模一样。
 func TestLaunchdPlistRoundTrip(t *testing.T) {
@@ -174,5 +199,183 @@ func TestLaunchdStatusHintsAtCellarPath(t *testing.T) {
 	}
 	if !strings.Contains(output, "qmc schedule install") {
 		t.Fatalf("该提示重装换成稳定路径：%q", output)
+	}
+}
+
+// launchctl list 的输出要能读出进程号：数字是正在跑，「-」是没在跑。
+func TestParseLaunchdPID(t *testing.T) {
+	cases := []struct {
+		name   string
+		output string
+		want   int
+	}{
+		{name: "正在运行", output: runningListOutput(), want: fakePID},
+		{name: "没有运行", output: idleListOutput(), want: 0},
+		{name: "空输出", output: "", want: 0},
+		{name: "看不懂的输出", output: "Could not find service", want: 0},
+		{
+			name:   "多行里挑本任务那行",
+			output: "111\t0\tcom.example.other\n" + runningListOutput(),
+			want:   fakePID,
+		},
+		{
+			name:   "本任务那行没在跑",
+			output: "111\t0\tcom.example.other\n" + idleListOutput(),
+			want:   0,
+		},
+	}
+	for _, item := range cases {
+		if got := parseLaunchdPID(item.output); got != item.want {
+			t.Errorf("%s：parseLaunchdPID = %d，应为 %d", item.name, got, item.want)
+		}
+	}
+}
+
+// 任务正在跑的时候装：只写盘不重载。重载会杀掉正在等签到时刻的进程。
+func TestLaunchdInstallSkipsReloadWhileRunning(t *testing.T) {
+	home := fakeHome(t)
+	project := fakeRuntimeDir(t)
+	runner := fakeListRunner(runningListOutput())
+	backend := &launchdBackend{cfg: testConfig(project), run: runner.run}
+
+	var code int
+	output := captureOutput(t, func() { code = backend.Install() })
+	if code != 0 {
+		t.Fatalf("只写盘也算成功，实际 %d：%q", code, output)
+	}
+	if runner.called("bootout") || runner.called("bootstrap") {
+		t.Fatalf("正在运行时不该重载，实际调用：%v", runner.calls)
+	}
+	if !fileExists(launchdPlistPath(home)) {
+		t.Fatal("配置该照常写盘")
+	}
+	if !strings.Contains(output, fmt.Sprintf("定时任务正在运行（PID %d）", fakePID)) {
+		t.Fatalf("该说明任务正在运行：%q", output)
+	}
+	if !strings.Contains(output, "已更新配置但没有重载") {
+		t.Fatalf("该说明没有重载：%q", output)
+	}
+	if !strings.Contains(output, "等这次跑完后再执行一次 qmc schedule install") {
+		t.Fatalf("该说明什么时候再装一次：%q", output)
+	}
+}
+
+// --force 是逃生口：正在跑也照旧重载，但要说明会打断当前这次运行。
+func TestLaunchdInstallForceReloadsWhileRunning(t *testing.T) {
+	fakeHome(t)
+	project := fakeRuntimeDir(t)
+	runner := fakeListRunner(runningListOutput())
+	backend := &launchdBackend{cfg: testConfig(project), run: runner.run, force: true}
+
+	var code int
+	output := captureOutput(t, func() { code = backend.Install() })
+	if code != 0 {
+		t.Fatalf("强制重载该成功，实际 %d：%q", code, output)
+	}
+	if !runner.called("bootout") || !runner.called("bootstrap") {
+		t.Fatalf("--force 该照旧重载，实际调用：%v", runner.calls)
+	}
+	if !strings.Contains(output, "--force") {
+		t.Fatalf("该说明是 --force 触发的：%q", output)
+	}
+	if !strings.Contains(output, "会打断") {
+		t.Fatalf("该说明会打断当前这次运行：%q", output)
+	}
+}
+
+// 任务没在跑的时候装：照旧写盘加重载。
+func TestLaunchdInstallReloadsWhenNotRunning(t *testing.T) {
+	fakeHome(t)
+	project := fakeRuntimeDir(t)
+	runner := fakeListRunner(idleListOutput())
+	backend := &launchdBackend{cfg: testConfig(project), run: runner.run}
+
+	output := captureOutput(t, func() { backend.Install() })
+	if !runner.called("bootout") || !runner.called("bootstrap") {
+		t.Fatalf("没在跑时该照旧重载，实际调用：%v", runner.calls)
+	}
+	if strings.Contains(output, "正在运行") {
+		t.Fatalf("没在跑时不该说正在运行：%q", output)
+	}
+}
+
+// 任务正在跑的时候卸载：默认不卸载，等它跑完。
+func TestLaunchdUninstallKeepsTaskWhileRunning(t *testing.T) {
+	home := fakeHome(t)
+	project := fakeRuntimeDir(t)
+	target := launchdPlistPath(home)
+	writeLaunchdPlistForTest(t, target, runtimeBinary(project), project)
+	runner := fakeListRunner(runningListOutput())
+	backend := &launchdBackend{cfg: testConfig(project), run: runner.run}
+
+	var code int
+	output := captureOutput(t, func() { code = backend.Uninstall() })
+	if code != 0 {
+		t.Fatalf("按预期跳过不该报错，实际 %d：%q", code, output)
+	}
+	if runner.called("bootout") {
+		t.Fatalf("正在运行时不该卸载，实际调用：%v", runner.calls)
+	}
+	if !fileExists(target) {
+		t.Fatal("任务该留着没删")
+	}
+	if !strings.Contains(output, "没有卸载") {
+		t.Fatalf("该说明没有卸载：%q", output)
+	}
+	if !strings.Contains(output, fmt.Sprintf("PID %d", fakePID)) {
+		t.Fatalf("该说明是哪个进程在跑：%q", output)
+	}
+}
+
+// --force 才强制卸载正在跑的任务。
+func TestLaunchdUninstallForceRemovesWhileRunning(t *testing.T) {
+	home := fakeHome(t)
+	project := fakeRuntimeDir(t)
+	target := launchdPlistPath(home)
+	writeLaunchdPlistForTest(t, target, runtimeBinary(project), project)
+	runner := fakeListRunner(runningListOutput())
+	backend := &launchdBackend{cfg: testConfig(project), run: runner.run, force: true}
+
+	var code int
+	output := captureOutput(t, func() { code = backend.Uninstall() })
+	if code != 0 {
+		t.Fatalf("强制卸载该成功，实际 %d：%q", code, output)
+	}
+	if !runner.called("bootout") {
+		t.Fatalf("--force 该照旧卸载，实际调用：%v", runner.calls)
+	}
+	if fileExists(target) {
+		t.Fatal("plist 该被删掉")
+	}
+	if !strings.Contains(output, "--force") {
+		t.Fatalf("该说明是 --force 触发的：%q", output)
+	}
+}
+
+// status 要说清任务此刻在不在跑：在跑就带上进程号。
+func TestLaunchdStatusShowsRunningPID(t *testing.T) {
+	home := fakeHome(t)
+	project := fakeRuntimeDir(t)
+	writeLaunchdPlistForTest(t, launchdPlistPath(home), runtimeBinary(project), project)
+	runner := fakeListRunner(runningListOutput())
+	backend := &launchdBackend{cfg: testConfig(project), run: runner.run}
+
+	output := captureOutput(t, func() { backend.Status() })
+	if !strings.Contains(output, fmt.Sprintf("运行状态: 运行中（PID %d）", fakePID)) {
+		t.Fatalf("该显示运行中的进程号：%q", output)
+	}
+}
+
+// 任务没在跑时 status 显示「未运行」。
+func TestLaunchdStatusShowsNotRunning(t *testing.T) {
+	home := fakeHome(t)
+	project := fakeRuntimeDir(t)
+	writeLaunchdPlistForTest(t, launchdPlistPath(home), runtimeBinary(project), project)
+	runner := fakeListRunner(idleListOutput())
+	backend := &launchdBackend{cfg: testConfig(project), run: runner.run}
+
+	output := captureOutput(t, func() { backend.Status() })
+	if !strings.Contains(output, "运行状态: 未运行") {
+		t.Fatalf("该显示未运行：%q", output)
 	}
 }

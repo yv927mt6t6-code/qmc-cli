@@ -336,6 +336,8 @@ type scheduleState struct {
 	Loaded    bool     `json:"loaded"`
 	Stale     bool     `json:"stale"`
 	Binary    string   `json:"binary"`
+	Running   bool     `json:"running"`
+	PID       int      `json:"pid"`
 	Triggers  []string `json:"triggers"`
 	Error     string   `json:"error"`
 }
@@ -348,6 +350,8 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		Loaded:    inspection.Loaded,
 		Stale:     inspection.Stale,
 		Binary:    inspection.Binary,
+		Running:   inspection.Running,
+		PID:       inspection.PID,
 		Triggers:  schedule.InspectionTriggers(inspection),
 		Error:     inspection.Error,
 	}

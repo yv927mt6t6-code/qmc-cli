@@ -227,6 +227,8 @@ func (b *cronBackend) Status() int {
 	_, _, found := cronBlockBounds(current)
 	fmt.Printf("运行目录: %s\n", b.cfg.ProjectDir)
 	fmt.Printf("定时任务配置: crontab（%s）\n", installedText(found))
+	// crontab 后端不做运行中检测：口径与其它后端一致，读不到就显示未运行。
+	printRunningStatus(0)
 	printTriggers(triggerTimes(b.cfg, parseCronTriggers(current)))
 	return 0
 }

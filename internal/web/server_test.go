@@ -299,7 +299,7 @@ func TestScheduleEndpointReportsStaleField(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("定时任务读取该返回 200，实际 %d：%s", code, body)
 	}
-	for _, field := range []string{`"stale"`, `"binary"`} {
+	for _, field := range []string{`"stale"`, `"binary"`, `"running"`, `"pid"`} {
 		if !strings.Contains(body, field) {
 			t.Fatalf("定时任务响应该包含 %s：%s", field, body)
 		}

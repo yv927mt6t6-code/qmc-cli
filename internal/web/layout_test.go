@@ -71,3 +71,22 @@ func TestSchedulePageShowsStaleState(t *testing.T) {
 		}
 	}
 }
+
+// 面板要能看出任务此刻在不在跑：在跑时显示「运行中」并带上进程号。
+func TestSchedulePageShowsRunningState(t *testing.T) {
+	page, err := layoutStatic.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	_, loader, found := strings.Cut(source, "async function loadSchedule()")
+	if !found {
+		t.Fatal("定时任务页缺加载器")
+	}
+	loader = strings.Split(loader, "function page(")[0]
+	for _, expected := range []string{"s.running", "运行中", "未运行"} {
+		if !strings.Contains(loader, expected) {
+			t.Fatalf("定时任务页缺运行状态展示（%s）：%s", expected, loader)
+		}
+	}
+}

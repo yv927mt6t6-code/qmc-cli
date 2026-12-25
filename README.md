@@ -461,6 +461,11 @@ systemd 用 `systemctl --user daemon-reload` + `enable --now`，
 版本目录上，升级后会失效：`qmc schedule status` 会报「指向的二进制不存在」，
 重跑一次 `qmc schedule install` 就换成稳定路径。
 
+macOS 上任务正在跑的时候（`status` 显示「运行中（PID n）」），
+`qmc schedule install` 与 `uninstall` 只写配置、不重载，免得打断正在等签到时刻
+的那次运行；等它跑完再执行一次就生效。确实要立刻重载（会打断当前这次签到），
+加 `--force`。
+
 macOS 上装完可以立刻验证一次定时环境（会真的走一遍完整流程，
 注意当天是否已经签过到）：
 
