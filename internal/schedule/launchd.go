@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"qmc-attendance/internal/clock"
 	"qmc-attendance/internal/config"
+	"strconv"
+	"strings"
 )
 
 // launchdCalendarItem 是 StartCalendarInterval 里的一项。
@@ -34,7 +36,12 @@ type launchdPlist struct {
 type launchdBackend struct {
 	cfg *config.Config
 	run commandRunner
+	// force 为真时，任务正在运行也照旧重载或卸载（会打断正在跑的这次签到）。
+	force bool
 }
+
+// setForce 记下用户有没有给 --force。
+func (b *launchdBackend) setForce(force bool) { b.force = force }
 
 // launchdPlistPath 返回 launchd 任务的安装路径。
 func launchdPlistPath(home string) string {
@@ -44,11 +51,13 @@ func launchdPlistPath(home string) string {
 // buildLaunchdPlist 生成 launchd 定时任务配置（XML 格式）。
 // 二进制固定取运行目录下的 qmc：不能用 os.Executable()，
 // 否则 go run 或在源码目录里跑会把临时路径写进 plist，定时任务就指向错的地方。
+// 运行目录在 Homebrew 版本目录里时改用稳定链接，升级后依然有效。
 func buildLaunchdPlist(projectDir, logDir string, triggers []clock.Clock) (string, error) {
 	items := make([]launchdCalendarItem, 0, len(triggers))
 	for _, item := range triggers {
 		items = append(items, launchdCalendarItem{Hour: item.Hour, Minute: item.Minute})
 	}
+	paths := resolveRuntimePaths(projectDir)
 	document := launchdPlist{
 		EnvironmentVariables: map[string]string{
 			"PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -56,17 +65,61 @@ func buildLaunchdPlist(projectDir, logDir string, triggers []clock.Clock) (strin
 		Label:                  taskLabel,
 		LimitLoadToSessionType: "Aqua",
 		ProcessType:            "Interactive",
-		ProgramArguments:       []string{runtimeBinary(projectDir), "auto"},
+		ProgramArguments:       []string{paths.Binary, "auto"},
 		StandardErrorPath:      filepath.Join(logDir, "launchd.err.log"),
 		StandardOutPath:        filepath.Join(logDir, "launchd.out.log"),
 		StartCalendarInterval:  items,
-		WorkingDirectory:       projectDir,
+		WorkingDirectory:       paths.WorkDir,
 	}
 	data, err := plist.MarshalIndent(document, plist.XMLFormat, "\t")
 	if err != nil {
 		return "", fmt.Errorf("生成 plist 失败: %w", err)
 	}
 	return string(data), nil
+}
+
+// launchdPlistBinary 读回已装 plist 里指向的二进制路径；读不到返回空串。
+func launchdPlistBinary(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var document launchdPlist
+	if _, err := plist.Unmarshal(data, &document); err != nil {
+		return ""
+	}
+	if len(document.ProgramArguments) == 0 {
+		return ""
+	}
+	return document.ProgramArguments[0]
+}
+
+// parseLaunchdPID 从 `launchctl list <标识>` 的输出里读出正在运行的进程号。
+// 每行是「PID 状态 标识」：正在运行时第一列是数字，没运行时是「-」。
+// 找不到本任务那一行、或者第一列不是正整数，就返回 0（当作没在跑）。
+func parseLaunchdPID(output string) int {
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[len(fields)-1] != taskLabel {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || pid <= 0 {
+			return 0
+		}
+		return pid
+	}
+	return 0
+}
+
+// runningPID 返回定时任务正在运行的进程号；
+// 没在跑、任务没加载或输出读不懂时都返回 0。
+func (b *launchdBackend) runningPID() int {
+	code, output := b.runner()("list", taskLabel)
+	if code != 0 {
+		return 0
+	}
+	return parseLaunchdPID(output)
 }
 
 // parseLaunchdTriggers 解析 plist 里的触发时刻；解析不了返回空。
@@ -116,6 +169,19 @@ func (b *launchdBackend) Install() int {
 		fmt.Printf("%v\n", err)
 		return 1
 	}
+	pid := b.runningPID()
+	if pid > 0 && !b.force {
+		// 重载要 bootout 正在跑的进程：它可能正在等随机签到时刻，
+		// 被打断这次卡就丢了。配置已经写盘，等它跑完再重装一次就生效。
+		fmt.Printf("定时任务正在运行（PID %d），已更新配置但没有重载；等这次跑完后再执行一次 qmc schedule install 生效\n", pid)
+		printTriggers(triggers)
+		fmt.Printf("  运行目录: %s\n", project)
+		reportDeferredLegacyJobs(home, project)
+		return 0
+	}
+	if pid > 0 {
+		fmt.Printf("定时任务正在运行（PID %d），按 --force 立刻重载，会打断当前这次运行\n", pid)
+	}
 	uid := os.Getuid()
 	b.runner()("bootout", fmt.Sprintf("gui/%d/%s", uid, taskLabel))
 	code, output := b.runner()("bootstrap", fmt.Sprintf("gui/%d", uid), target)
@@ -138,6 +204,14 @@ func (b *launchdBackend) Uninstall() int {
 		return 1
 	}
 	target := launchdPlistPath(home)
+	pid := b.runningPID()
+	if pid > 0 && !b.force {
+		fmt.Printf("定时任务正在运行（PID %d），没有卸载；等这次跑完后再执行一次 qmc schedule uninstall，或加 --force 立刻卸载（会打断当前这次运行）\n", pid)
+		return 0
+	}
+	if pid > 0 {
+		fmt.Printf("定时任务正在运行（PID %d），按 --force 立刻卸载，会打断当前这次运行\n", pid)
+	}
 	uid := os.Getuid()
 	b.runner()("bootout", fmt.Sprintf("gui/%d/%s", uid, taskLabel))
 	b.removeLegacyJobs(home, b.cfg.ProjectDir)
@@ -151,6 +225,30 @@ func (b *launchdBackend) Uninstall() int {
 	}
 	fmt.Printf("已移除 %s\n", target)
 	return 0
+}
+
+// reportDeferredLegacyJobs 提示还有旧标识任务没清：
+// 任务正在运行时跳过了重载，顺手清理旧任务也一并跳过——
+// 清理要 bootout 旧任务，同样可能打断正在跑的签到进程。
+func reportDeferredLegacyJobs(home, project string) {
+	dirs := []string{filepath.Join(home, "Library", "LaunchAgents")}
+	if project != "" {
+		dirs = append(dirs, project)
+	}
+	seen := map[string]bool{}
+	var labels []string
+	for _, dir := range dirs {
+		for _, label := range findLegacyPlistLabels(dir) {
+			if seen[label] {
+				continue
+			}
+			seen[label] = true
+			labels = append(labels, label)
+		}
+	}
+	if len(labels) > 0 {
+		fmt.Printf("提示：还有旧标识任务（%s）没清理，等这次跑完后的重装会顺手清掉\n", strings.Join(labels, "、"))
+	}
 }
 
 // removeLegacyJobs 卸载并删掉改名前留下的旧任务。
@@ -174,12 +272,12 @@ func (b *launchdBackend) removeLegacyJobs(home, project string) {
 	}
 }
 
-// Status 打印安装与加载状态。
+// Status 打印安装与加载状态，并体检任务指向的二进制还在不在。
 func (b *launchdBackend) Status() int {
 	project := b.cfg.ProjectDir
 	target := launchdPlistPath(homeDir())
 	installed := fileExists(target)
-	code, _ := b.runner()("list", taskLabel)
+	code, output := b.runner()("list", taskLabel)
 	fmt.Printf("运行目录: %s\n", project)
 	fmt.Printf("定时任务配置: %s（%s）\n", target, installedText(installed))
 	if code == 0 {
@@ -187,8 +285,36 @@ func (b *launchdBackend) Status() int {
 	} else {
 		fmt.Println("加载状态: 未加载")
 	}
+	pid := 0
+	if code == 0 {
+		pid = parseLaunchdPID(output)
+	}
+	printRunningStatus(pid)
 	printTriggers(triggerTimes(b.cfg, readLaunchdTriggers(project, target)))
-	return 0
+	return b.checkInstalledBinary(target, installed)
+}
+
+// checkInstalledBinary 体检已装任务指向的二进制还在不在。
+// 「装了但跑不起来」最容易悄悄发生：升级后版本目录被换掉，
+// 任务还挂着，但到点执行会失败。这种情况必须显眼，退出码也要非零。
+func (b *launchdBackend) checkInstalledBinary(target string, installed bool) int {
+	if !installed {
+		return 0
+	}
+	binary := launchdPlistBinary(target)
+	if binary == "" {
+		return 0
+	}
+	exitCode := 0
+	if !executableFile(binary) {
+		fmt.Printf("定时任务指向的二进制不存在（升级后路径可能已变化）：%s\n", binary)
+		fmt.Println("请重新安装：qmc schedule install")
+		exitCode = 1
+	}
+	if isCellarVersionPath(binary) {
+		fmt.Println("提示：定时任务指向 Homebrew 版本目录，升级后可能失效；重新安装一次即可换成稳定路径：qmc schedule install")
+	}
+	return exitCode
 }
 
 // Print 打印定时任务的配置内容，不动系统。

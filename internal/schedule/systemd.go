@@ -204,6 +204,8 @@ func (b *systemdBackend) Status() int {
 	} else {
 		fmt.Println("加载状态: 未加载")
 	}
+	// systemd 后端不做运行中检测：口径与其它后端一致，读不到就显示未运行。
+	printRunningStatus(0)
 	printTriggers(triggerTimes(b.cfg, readSystemdTriggers(timer)))
 	return 0
 }

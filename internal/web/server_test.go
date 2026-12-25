@@ -292,6 +292,20 @@ func TestScheduleEndpointIsReadOnly(t *testing.T) {
 	}
 }
 
+// 定时任务的状态字段要能表达「任务已失效」：面板靠它提示重装。
+func TestScheduleEndpointReportsStaleField(t *testing.T) {
+	server, _ := testServer(t, testEnv)
+	code, body := get(t, server.URL+"/api/schedule")
+	if code != http.StatusOK {
+		t.Fatalf("定时任务读取该返回 200，实际 %d：%s", code, body)
+	}
+	for _, field := range []string{`"stale"`, `"binary"`, `"running"`, `"pid"`} {
+		if !strings.Contains(body, field) {
+			t.Fatalf("定时任务响应该包含 %s：%s", field, body)
+		}
+	}
+}
+
 func TestDecodeJSONRejectsInvalidInput(t *testing.T) {
 	server, _ := testServer(t, testEnv)
 	code, body := postJSON(t, server.URL+"/api/configs", `{bad`)

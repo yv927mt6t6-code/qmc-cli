@@ -12,6 +12,7 @@ import (
 var knownCommands = []string{
 	"auto", "checkin",
 	"doctor", "status", "list", "contacts",
+	"urgent",
 	"configs",
 	"login",
 	"notify-test", "schedule", "version",
@@ -53,27 +54,35 @@ func isKnownCommand(name string) bool {
 // 只给当前子命令注册它真正用得到的 flag，
 // 这样 `qmc list --help` 里不会再冒出 `--at` 这种无关参数。
 type flagSet struct {
-	dryRun      *bool
-	noDelay     *bool
-	noProbe     *bool
-	printOnly   *bool
-	jsonOut     *bool
-	passStdin   *bool
-	verbose     *bool
-	phone       *string
-	user        *string
-	pass        *string
-	at          *string
-	scheduleAt  *string
-	use         *string
-	sets        *setValues
-	showSecrets *bool
-	addr        *string
-	dept        *string
-	search      *string
-	recursive   *bool
-	refresh     *bool
-	showPhone   *bool
+	dryRun        *bool
+	noDelay       *bool
+	noProbe       *bool
+	printOnly     *bool
+	jsonOut       *bool
+	passStdin     *bool
+	verbose       *bool
+	phone         *string
+	user          *string
+	pass          *string
+	at            *string
+	scheduleAt    *string
+	scheduleForce *bool
+	use           *string
+	sets          *setValues
+	showSecrets   *bool
+	addr          *string
+	dept          *string
+	search        *string
+	recursive     *bool
+	refresh       *bool
+	showPhone     *bool
+	person        *string
+	group         *string
+	message       *string
+	userID        *string
+	groupID       *string
+	msgID         *string
+	msgTime       *string
 }
 
 // newFlagSet 按子命令注册 flag。
@@ -124,8 +133,22 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.showPhone = flags.Bool("show-phone", false, "显示完整手机号（默认打码）")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
+	case "urgent":
+		set.person = flags.String("person", "", "给谁发加急：姓名（优先精确匹配，再模糊）或 IM 用户 id")
+		set.group = flags.String("group", "", "给哪个群发加急：群名或群 id")
+		set.dept = flags.String("dept", "", "给哪个部门的全部联系人发加急：部门名（支持部分匹配）或部门 id")
+		set.userID = flags.String("user-id", "", "person 命中多人时用这个 IM 用户 id 精确指定")
+		set.groupID = flags.String("group-id", "", "group 命中多个群时用这个群 id 精确指定")
+		set.message = flags.String("message", "", "加急内容（必填）")
+		set.msgID = flags.String("msg-id", "", "被加急 IM 消息的 messageUId（必填）")
+		set.msgTime = flags.String("msg-time", "", "被加急消息的 createTime，毫秒时间戳（必填）")
+		set.dryRun = flags.Bool("dry-run", false, "只打印将要发送的请求，不调接口")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
 	case "schedule":
 		set.scheduleAt = flags.String("at", "", "触发时刻，上班、下班各一个，逗号分隔，例如 --at 08:15,19:20")
+		set.scheduleForce = flags.Bool("force", false, "任务正在运行时也照旧重载或卸载（会打断正在跑的这次签到）")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "configs":
@@ -186,6 +209,9 @@ func (s *flagSet) options() cli.Options {
 	if s.scheduleAt != nil {
 		options.ScheduleAt = *s.scheduleAt
 	}
+	if s.scheduleForce != nil {
+		options.ScheduleForce = *s.scheduleForce
+	}
 	if s.use != nil {
 		options.Use = *s.use
 	}
@@ -212,6 +238,27 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.showPhone != nil {
 		options.ShowPhone = *s.showPhone
+	}
+	if s.person != nil {
+		options.Person = *s.person
+	}
+	if s.group != nil {
+		options.Group = *s.group
+	}
+	if s.message != nil {
+		options.Message = *s.message
+	}
+	if s.userID != nil {
+		options.UserID = *s.userID
+	}
+	if s.groupID != nil {
+		options.GroupID = *s.groupID
+	}
+	if s.msgID != nil {
+		options.MsgID = *s.msgID
+	}
+	if s.msgTime != nil {
+		options.MsgTime = *s.msgTime
 	}
 	return options
 }
