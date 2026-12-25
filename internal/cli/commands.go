@@ -8,6 +8,7 @@ import (
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/flow"
 	"strings"
 )
@@ -41,6 +42,22 @@ func RunLogin(cfg *config.Config, options Options) int {
 	cfg.Password = password
 	_, token, err := loginForToken(cfg)
 	if err != nil {
+		// 联系人同步失败时登录本身已经成功：登录链把这类错误包成
+		// contacts.LoginError 带回来。不能因为联系人没同步上就当没登录，
+		// 凭据与 token 照常落盘，同步失败单独报一句。
+		var syncErr contacts.LoginError
+		if token != "" && errors.As(err, &syncErr) {
+			if saveErr := persistLogin(cfg, user, password, token); saveErr != nil {
+				fmt.Printf("保存登录凭据失败: %v\n", saveErr)
+				return 1
+			}
+			profile, _ := fetchProfile(cfg, token)
+			fillProfileFromConfig(cfg, &profile, user)
+			fmt.Printf("用户 %s 已登录。\n", user)
+			fmt.Printf("%v\n", syncErr)
+			printProfile(profile)
+			return 0
+		}
 		fmt.Printf("%v\n", err)
 		printLoginHint(err)
 		return 1
@@ -48,21 +65,35 @@ func RunLogin(cfg *config.Config, options Options) int {
 
 	// 登录成功才写 .env：失败时别把错的密码留在文件里，
 	// 不然定时任务会一直拿这个错密码去续期。
-	if err := config.UpdateFile(cfg, map[string]string{
-		"QMC_PHONE":    user,
-		"QMC_PASSWORD": password,
-	}); err != nil {
+	if err := persistLogin(cfg, user, password, token); err != nil {
 		fmt.Printf("保存登录凭据失败: %v\n", err)
-		return 1
-	}
-	if err := config.SaveValue(cfg, "QMC_ATTENDANCE_TOKEN", token); err != nil {
-		fmt.Printf("保存 token 失败: %v\n", err)
 		return 1
 	}
 
 	profile, _ := fetchProfile(cfg, token)
-	// 组织信息以 .env 里存的为准：那是登录时从密信接口取回来的「当前组织」，
-	// 考勤接口 get/user 的 companyId 只是顺带给的同一个值，通常不带组织名。
+	fillProfileFromConfig(cfg, &profile, user)
+	fmt.Printf("用户 %s 已登录。\n", user)
+	fmt.Println("联系人已全量同步到 contacts.data。")
+	printProfile(profile)
+	return 0
+}
+
+// persistLogin 把登录成功的凭据与考勤 token 写进 .env。
+// 登录失败时不走这里：错的密码留在文件里的话，定时任务会一直拿它去续期。
+func persistLogin(cfg *config.Config, user, password, token string) error {
+	if err := config.UpdateFile(cfg, map[string]string{
+		"QMC_PHONE":    user,
+		"QMC_PASSWORD": password,
+	}); err != nil {
+		return err
+	}
+	return config.SaveValue(cfg, "QMC_ATTENDANCE_TOKEN", token)
+}
+
+// fillProfileFromConfig 用 .env 里的组织信息补齐账号资料：
+// 组织信息以 .env 里存的为准 —— 那是登录时从密信接口取回来的「当前组织」，
+// 考勤接口 get/user 的 companyId 只是顺带给的同一个值，通常不带组织名。
+func fillProfileFromConfig(cfg *config.Config, profile *api.UserProfile, user string) {
 	if cfg.OrgID != "" {
 		profile.OrgID = cfg.OrgID
 	}
@@ -75,9 +106,6 @@ func RunLogin(cfg *config.Config, options Options) int {
 	if profile.Phone == "" {
 		profile.Phone = user
 	}
-	fmt.Printf("用户 %s 已登录。\n", user)
-	printProfile(profile)
-	return 0
 }
 
 // resolveAccount 按优先级找账号：--user/--phone → .env 里的 QMC_PHONE → 提示输入。

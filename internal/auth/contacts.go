@@ -1,0 +1,103 @@
+package auth
+
+import (
+	"fmt"
+
+	"qmc-attendance/internal/api"
+	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/contacts"
+)
+
+type sealedGetterAdapter struct {
+	client *api.SealClient
+}
+
+func (a sealedGetterAdapter) GetSeal(path string) ([]byte, error) {
+	return a.client.GetSeal(path)
+}
+
+// contactsSync is injectable so login tests never touch network or files.
+var contactsSync = func(cfg *config.Config, ticket string) (contacts.SyncResult, error) {
+	return contacts.LoginSync(cfg, ticket, func() (contacts.Fetcher, error) {
+		client, err := api.NewSealClient(cfg.Phone, ticket, cfg.AppID, cfg.OrgID, loginTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("创建联系人客户端失败: %w", err)
+		}
+		return newSealContactFetcher(client, cfg.Phone), nil
+	})
+}
+
+type sealContactFetcher struct {
+	client  *api.SealClient
+	loginID string
+}
+
+func newSealContactFetcher(client *api.SealClient, loginID string) *sealContactFetcher {
+	return &sealContactFetcher{client: client, loginID: loginID}
+}
+
+func (f *sealContactFetcher) Contacts() ([]contacts.Contact, []contacts.Department, map[string][]contacts.Membership, error) {
+	orgs, err := f.client.FetchOrgInfo(map[string]any{"businessId": api.AttendanceAppID, "phone": f.loginID})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("获取组织信息失败: %w", err)
+	}
+	if len(orgs) == 0 {
+		return []contacts.Contact{}, []contacts.Department{}, map[string][]contacts.Membership{}, nil
+	}
+	org, ok := api.MainOrg(orgs)
+	if !ok || org.OrgID == "" {
+		return []contacts.Contact{}, []contacts.Department{}, map[string][]contacts.Membership{}, nil
+	}
+	list, err := contacts.FetchOrgUsers(sealedPosterAdapter{client: f.client}, org.OrgID, f.loginID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	departments, memberships := f.fetchDepartmentTree(org)
+	for _, contact := range list {
+		if len(memberships[contact.ContactID]) > 0 {
+			continue
+		}
+		memberships[contact.ContactID] = append(memberships[contact.ContactID], contacts.Membership{
+			DepartmentID:   org.OrgID,
+			DepartmentName: org.OrgName,
+		})
+	}
+	return list, departments, memberships, nil
+}
+
+// fetchDepartmentTree starts from the account's organization and walks every
+// direct child returned by the read-only address-book endpoints. Each node
+// answers with its child departments and its own direct members, so the
+// membership table is built from the same tree. A person can sit in several
+// departments, so every direct membership is kept instead of overwriting.
+func (f *sealContactFetcher) fetchDepartmentTree(org api.OrgInfo) ([]contacts.Department, map[string][]contacts.Membership) {
+	memberships := map[string][]contacts.Membership{}
+	departments := []contacts.Department{{
+		DepartmentID:   org.OrgID,
+		ParentID:       "",
+		DepartmentName: org.OrgName,
+	}}
+	queue := []contacts.Department{departments[0]}
+	visited := map[string]bool{}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		if visited[current.DepartmentID] {
+			continue
+		}
+		visited[current.DepartmentID] = true
+		children, members, err := contacts.FetchChildDepartments(sealedGetterAdapter{client: f.client}, current.DepartmentID)
+		if err != nil {
+			continue
+		}
+		departments = append(departments, children...)
+		for _, member := range members {
+			memberships[member.UserID] = append(memberships[member.UserID], contacts.Membership{
+				DepartmentID:   current.DepartmentID,
+				DepartmentName: current.DepartmentName,
+			})
+		}
+		queue = append(queue, children...)
+	}
+	return departments, memberships
+}

@@ -10,8 +10,10 @@
 [「关于这个项目」](#关于这个项目)）。
 
 目前这个命令行客户端落地的主要能力是**考勤签到**：登录、查状态、列考勤点、
-在指定考勤点签到、装定时任务、管配置、推通知，另外还能以 MCP 服务的形式
-接进大模型客户端。考勤是这个客户端的第一块拼图，不是它的全部。
+在指定考勤点签到、装定时任务、管配置、推通知。登录成功后还会调用 App
+联系人接口做**全量同步**，把联系人和只读部门树存进 `.env` 同目录的
+SQLite 文件 `contacts.data`；同步失败不影响登录结果，但 CLI / 网页面板会明确报错。
+同步下来的数据可以用 `qmc contacts` 只读查询：部门树、按部门看人、按关键字搜人。
 
 代码全是 Go，编译产物是单个二进制 `qmc`，拷到别的机器上配好 `.env` 就能跑。
 macOS、Linux、Windows 都能跑；定时任务按平台换后端（macOS 用 launchd，
@@ -323,6 +325,13 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc status` | 查今天的签到记录 |
 | `qmc list` | 列出可签到的考勤点 |
 | `qmc list --use <地点>` | 选一个考勤点设为默认（写进 `.env` 的 `QMC_PLACE_NAME`） |
+| `qmc contacts` | 看联系人部门树：每层部门名 + 直属人数 + 含子部门人数 |
+| `qmc contacts --dept <部门名或部门ID>` | 列出该部门的人（部门名支持部分匹配，匹配到多个会列出候选） |
+| `qmc contacts --dept <部门名> --recursive` | 连子部门的人一起列 |
+| `qmc contacts --search <关键字>` | 按姓名、手机号、用户 id 搜人，结果带所属部门（一人可多部门） |
+| `qmc contacts --refresh` | 先重新登录并整表重建联系人数据，再查询（`.env` 里要有账号密码） |
+| `qmc contacts --show-phone` | 显示完整手机号（默认打码成 `138****0000`） |
+| `qmc contacts --json` | 结构化输出：部门树、人、所属部门、计数 |
 | `qmc checkin --at <地点>` | 在指定考勤点签到 |
 | `qmc configs` | 看 `.env` 里的配置项与当前值 |
 | `qmc configs --set KEY=VALUE` | 改一项配置（只认清单里的名字） |
@@ -343,7 +352,9 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `--dry-run` | `auto` / `checkin` / `doctor` / `status` / `notify-test` | 只演练，不真的提交 |
 | `--no-delay` | `auto` | 跳过随机等待，立刻执行 |
 | `--no-probe` | `auto` / `doctor` / `status` / `notify-test` / `list` | 不探测 token 可用性，直接用现成的 |
-| `--json` | `doctor` / `status` / `notify-test` / `list` / `configs` | 以 JSON 输出，便于脚本消费 |
+| `--json` | `doctor` / `status` / `notify-test` / `list` / `contacts` / `configs` | 以 JSON 输出，便于脚本消费 |
+| `--refresh` | `contacts` | 先重新登录并整表重建联系人数据，再查询 |
+| `--show-phone` | `contacts` | 显示完整手机号（默认打码） |
 | `--verbose` | 除 `version` 外的全部子命令 | 输出更多过程信息 |
 | `--show-secrets` | `configs` | 显示敏感项的真实值（默认打码） |
 
@@ -604,13 +615,12 @@ qmc version              # 打印编译进去的 commit，用来确认在跑哪�
 | `release` | 只在打 `v*` 标签时跑，把六个二进制和 `SHA256SUMS` 挂到 GitHub Release，发完自动触发 `homebrew.yml` 更新 Formula |
 
 打完标签不用管 Homebrew：Release 发出来后 CI 会自动更新 `Formula/qmc.rb`
-里的版本号和六个平台的 sha256，`brew update && brew upgrade qmc` 就能拿到新版。
+里的版本号和各平台 sha256，`brew update && brew upgrade qmc` 就能拿到新版。
 
-六个平台是 darwin / linux / windows × amd64 / arm64，产物是静态单文件，
-不依赖目标机器上装 Go。哪个平台编译失败，只有那一个矩阵项挂掉。
+SQLite 驱动使用纯 Go 实现，六个平台都可以 `CGO_ENABLED=0` 交叉构建。
 
 ```bash
-# 本地复现 CI 的六个产物
+# 本地复现 CI 的产物
 make build-all && make size-check-dist
 
 # 打标签发 Release
@@ -625,11 +635,12 @@ Homebrew 的 Formula 由 `homebrew.yml` 在 Release 发布后自动更新，不�
 | 模块 | 版本 | 用途 |
 | --- | --- | --- |
 | `github.com/emmansun/gmsm` | v0.45.6 | 国密 SM3 / SM4 |
+| `modernc.org/sqlite` | 见 go.mod | 联系人与部门树的本机 SQLite 存储（纯 Go） |
 | `github.com/tidwall/geodesic` | v1.52.4 | 大地线测地计算（考勤点半径换算） |
 | `howett.net/plist` | v1.0.1 | 生成 launchd 配置 |
 | `github.com/joho/godotenv` | v1.5.1 | 仅测试用：当 `.env` 解析器的差分基准，不进二进制 |
 
-生产路径只依赖前三个模块。`.env` 解析和文本扫描是自带的实现，
+生产路径只依赖 SQLite 模块。`.env` 解析和文本扫描是自带的实现，
 二进制里不带正则引擎（`regexp/syntax` 约 250 KB）。
 
 上表版本都是各自主线上已发布的**最新正式版**（2026-12-22 核对）。
@@ -644,7 +655,7 @@ go list -m -u all        # 方括号里是各模块可用的新版本
 
 ## 产物体积
 
-`qmc` 是 6.5 MiB 左右的单文件二进制（darwin/arm64）。体积构成：
+`qmc` 引入 SQLite 后按实际产物体积；体积构成：
 
 | 组成 | 大小 | 说明 |
 | --- | --- | --- |
@@ -654,10 +665,11 @@ go list -m -u all        # 方括号里是各模块可用的新版本
 | `encoding/json` | \~75 KiB | 考勤接口的报文格式 |
 | `x/text`、`x/net` | \~0.2 MiB | `net/http` 自带的 IDNA / Unicode 规范化 |
 | 本项目代码 | \~129 KiB | 业务逻辑占 1.9% |
+| SQLite 纯 Go 运行时 | \~4.0 MiB | `modernc.org/sqlite`（无 cgo），实测：同构建参数的最小程序引入它前后产物差 4.04 MiB（darwin/arm64）；联系人 `contacts.data` 存储 |
 
 `make size-check` 在超过体积上限时失败，避免二进制以后再膨胀。上限分架构：
-arm64 是 `MAX_SIZE`（默认 `7000000` 字节，约 6.7 MiB），amd64 多带一套汇编实现，
-用 `MAX_SIZE_AMD64`（默认 `7900000` 字节，约 7.5 MiB）。
+arm64 是 `MAX_SIZE`（默认 `12000000` 字节，约 11.4 MiB），amd64 多带一套汇编实现，
+用 `MAX_SIZE_AMD64`（默认 `14000000` 字节，约 13.4 MiB）。
 `-s -w` 已经砍掉 3.1 MB 的 DWARF 调试信息与符号表（不砍是 9.6 MiB）。
 
 Go 1.25 之后 `encoding/json` 的默认实现换成了 `json/v2`，光这一项多 400 多 KB。

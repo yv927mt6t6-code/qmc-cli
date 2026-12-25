@@ -3,6 +3,11 @@
 # 由主 App 二进制（PlayCover 运行版，未加壳）字符串表静态提取，未逐条实测。
 # 提取方法见 docs/量子密信接口文档.md 第 8 节。
 # 共 321 条，按模块分组。
+#
+# 注意：这是「App 里出现过哪些路径」的清单，不是本工具在用哪些。
+# 通讯录同步实测可用的是 api/address-book/v3/org-users 与
+# api/address-book/v3/child-depart（规格见接口文档 §5.2 / §5.3），
+# im-account/v1/contact/list 本工具没有用过。
 
 ## im-account (119)  账号 / 群组 / 消息 / 设置
 

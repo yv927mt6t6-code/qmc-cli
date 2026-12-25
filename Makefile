@@ -10,11 +10,10 @@ DEPLOY_DIR ?= $(HOME)/Projects/python/test
 # PATH 里放 qmc 链接的目录
 LINK_DIR   ?= $(HOME)/.local/bin
 # 产物体积上限（字节）。超过说明二进制又胖了，CI 用它守住。
-# 6.8 MB 上下：Go 运行时 + net/http + crypto/tls 占了大头，
-# 本项目自己的代码只有一百多 KiB。
-# amd64 产物因为多带一套汇编实现会大 0.7 MB 左右，所以分架构设上限。
-MAX_SIZE       ?= 7000000
-MAX_SIZE_AMD64 ?= 7900000
+# modernc SQLite 是纯 Go 实现，会带来额外运行时；预算按新产物实测放宽，
+# 仍用于发现异常膨胀。
+MAX_SIZE       ?= 12000000
+MAX_SIZE_AMD64 ?= 14000000
 # 每次 fuzz 的时长
 FUZZTIME   ?= 30s
 

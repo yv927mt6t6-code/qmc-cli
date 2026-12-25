@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/geo"
 	"qmc-attendance/internal/log"
 	"strings"
@@ -117,14 +118,39 @@ func LoginForToken(cfg *config.Config) (string, error) {
 // LoginForTokenAndTicket 用账号密码登录，换考勤 token 的同时把 CAS 票据也带回来。
 // 票据要留给密信那套加密接口（组织 id 从那里取），只在内存里现取现用。
 func LoginForTokenAndTicket(cfg *config.Config) (string, string, error) {
+	ticket, token, _, err := loginAndSyncContacts(cfg)
+	return ticket, token, err
+}
+
+// SyncContacts 重新登录一次换 CAS 票据，然后把联系人数据整表重建一遍。
+// 票据只在登录时下发、.env 里没有，所以刷新必须走一遍登录链；
+// 登录链本身就会顺手同步一次联系人，这里把那次的计数带出去，
+// 不再重复拉一遍接口。同步失败时返回错误，调用方必须报错退出，
+// 不能拿旧数据冒充新数据。
+func SyncContacts(cfg *config.Config) (contacts.SyncResult, error) {
+	_, token, result, err := loginAndSyncContacts(cfg)
+	if token != "" {
+		// 顺手把刚换到的考勤 token 写回 .env，免得刷新完还留着旧 token。
+		// 写不进去不影响联系人数据，只记一行详细日志。
+		if saveErr := config.SaveValue(cfg, "QMC_ATTENDANCE_TOKEN", token); saveErr != nil {
+			log.Verbose(fmt.Sprintf("保存考勤 token 失败：%v", saveErr))
+		}
+	}
+	return result, err
+}
+
+// loginAndSyncContacts 是「登录 + 顺手同步联系人」这条链的唯一实现：
+// 登录换票据与考勤 token，用票据取组织信息，再用票据全量重建联系人。
+// 联系人同步失败不影响登录，错误里带着「登录已成功」。
+func loginAndSyncContacts(cfg *config.Config) (string, string, contacts.SyncResult, error) {
 	phone := strings.TrimSpace(cfg.Phone)
 	password := strings.TrimSpace(cfg.Password)
 	if phone == "" || password == "" {
-		return "", "", newNotLoggedInError("没有可用的登录凭据（.env 里需要 QMC_PHONE 与 QMC_PASSWORD）")
+		return "", "", contacts.SyncResult{}, newNotLoggedInError("没有可用的登录凭据（.env 里需要 QMC_PHONE 与 QMC_PASSWORD）")
 	}
-	ticket, token, err := loginByPassword(cfg, phone, password, cfg.AppID, cfg.ClientID)
+	ticket, token, err := loginWithPassword(cfg, phone, password)
 	if err != nil {
-		return "", "", err
+		return "", "", contacts.SyncResult{}, err
 	}
 	// 登录成功就顺手把组织信息取回来存进 .env：之后要用就从 .env 读，
 	// 不用再连一次密信接口。取不到不影响登录 —— 组织信息只影响展示。
@@ -133,7 +159,17 @@ func LoginForTokenAndTicket(cfg *config.Config) (string, string, error) {
 	} else {
 		log.Verbose("组织信息已写入 .env")
 	}
-	return ticket, token, nil
+	// 联系人同步失败不影响登录，但必须在调用方看到明确的状态错误。
+	result, syncErr := contactsSync(cfg, ticket)
+	if syncErr != nil {
+		return ticket, token, result, fmt.Errorf("%w（登录已成功）", syncErr)
+	}
+	return ticket, token, result, nil
+}
+
+// loginWithPassword 是个变量，测试里换成假的：登录链要联网，单元测试不许联网。
+var loginWithPassword = func(cfg *config.Config, phone, password string) (string, string, error) {
+	return loginByPassword(cfg, phone, password, cfg.AppID, cfg.ClientID)
 }
 
 // loginWithTicket 用 CAS 票据走 seal 登录链，再换考勤 token。
