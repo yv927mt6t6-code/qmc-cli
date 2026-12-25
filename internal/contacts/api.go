@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+
+	"qmc-attendance/internal/api"
 )
 
 // ChildDepartPath returns direct child departments for a department id.
@@ -11,6 +13,9 @@ const ChildDepartPath = "/mobile/api/address-book/v3/child-depart"
 
 // OrgUsersPath returns the account's visible organization members.
 const OrgUsersPath = "/mobile/api/address-book/v3/org-users"
+
+// UserDetailPath returns one person's detail from the read-only address book.
+const UserDetailPath = "/mobile/api/address-book/v3/user-detail"
 
 // Contact is one entry from the contact list endpoint.
 type Contact struct {
@@ -23,6 +28,21 @@ type Contact struct {
 	Source      int64
 	Mute        bool
 	Pinned      int64
+	EncryptFlag bool
+}
+
+// UserDetail is one person's full detail returned by the user-detail endpoint.
+type UserDetail struct {
+	UserID      string
+	UserName    string
+	Phone       string
+	HidePhone   string
+	PhoneNumber string
+	LoginID     string
+	Email       string
+	Position    string
+	OrgID       string
+	OrgName     string
 	EncryptFlag bool
 }
 
@@ -154,4 +174,60 @@ func postPayload(poster sealedPoster, path string, payload map[string]any) ([]by
 		return nil, fmt.Errorf("序列化请求体失败: %w", err)
 	}
 	return poster.PostSeal(path, string(plain))
+}
+
+// FetchUserDetail calls the read-only user-detail endpoint for one contact id.
+func FetchUserDetail(poster sealedPoster, contactID string, orgID string, ownContactID string) (*UserDetail, error) {
+	payload := map[string]any{
+		"businessId": api.AttendanceAppID,
+		"contactId":  contactID,
+		"orgId":      orgID,
+		"userId":     ownContactID,
+	}
+	data, err := postPayload(poster, UserDetailPath, payload)
+	if err != nil {
+		return nil, fmt.Errorf("获取联系人详情失败: %w", err)
+	}
+	return parseUserDetail(data)
+}
+
+// parseUserDetail extracts the phone fields from the user-detail response.
+func parseUserDetail(data []byte) (*UserDetail, error) {
+	var wrapper struct {
+		Success bool `json:"success"`
+		Code    int  `json:"code"`
+		Data    struct {
+			UserID      string `json:"userId"`
+			UserName    string `json:"userName"`
+			Phone       string `json:"phone"`
+			HidePhone   string `json:"hidePhone"`
+			PhoneNumber string `json:"phoneNumber"`
+			LoginID     string `json:"loginId"`
+			Email       string `json:"email"`
+			Position    string `json:"position"`
+			OrgID       string `json:"orgId"`
+			OrgName     string `json:"orgName"`
+			EncryptFlag bool   `json:"encryptFlag"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &wrapper); err != nil {
+		return nil, fmt.Errorf("联系人详情解析失败: %s", preview(data))
+	}
+	if !wrapper.Success || wrapper.Code != 200 {
+		return nil, fmt.Errorf("联系人详情接口返回 code %d", wrapper.Code)
+	}
+	d := wrapper.Data
+	return &UserDetail{
+		UserID:      d.UserID,
+		UserName:    d.UserName,
+		Phone:       d.Phone,
+		HidePhone:   d.HidePhone,
+		PhoneNumber: d.PhoneNumber,
+		LoginID:     d.LoginID,
+		Email:       d.Email,
+		Position:    d.Position,
+		OrgID:       d.OrgID,
+		OrgName:     d.OrgName,
+		EncryptFlag: d.EncryptFlag,
+	}, nil
 }

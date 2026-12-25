@@ -41,6 +41,7 @@ type Config struct {
 	Password           string
 	OrgID              string
 	OrgName            string
+	OwnContactID       string
 	AppID              string
 	ClientID           string
 	Referer            string
@@ -143,6 +144,7 @@ func LoadFrom(envFile string) (*Config, error) {
 		Password:           values["QMC_PASSWORD"],
 		OrgID:              values["QMC_ORG_ID"],
 		OrgName:            values["QMC_ORG_NAME"],
+		OwnContactID:       values["QMC_OWN_CONTACT_ID"],
 		AppID:              envDefault(values, "QMC_APP_ID", api.AttendanceAppID),
 		ClientID:           envDefault(values, "QMC_CLIENT_ID", api.AttendanceClientID),
 		Referer:            values["QMC_ATTENDANCE_REFERER"],

@@ -86,6 +86,13 @@ func MainOrg(list []OrgInfo) (OrgInfo, bool) {
 
 // PostSeal 发一次加密请求：明文进、解密后的 JSON 出。
 func (c *SealClient) PostSeal(path, plain string) ([]byte, error) {
+	if c.session == nil {
+		session, err := c.sessionFor()
+		if err != nil {
+			return nil, err
+		}
+		c.session = session
+	}
 	encrypted, err := c.session.EncryptBody([]byte(plain))
 	if err != nil {
 		return nil, fmt.Errorf("加密请求体失败: %w", err)
@@ -103,7 +110,7 @@ func (c *SealClient) PostSeal(path, plain string) ([]byte, error) {
 		"X-Cas-LoginId":     c.loginID,
 		"X-Cas-Ticket":      c.ticket,
 		"X-User-ID":         c.loginID,
-		"X-Brand-Model":     "iPhone16_2,27.2",
+		"X-Brand-Model":     "iPhone16_2,27.3",
 		"deviceType":        "1",
 		"X-Origin":          "ios",
 		"app-version":       SealAppVersion,
@@ -142,7 +149,7 @@ func (c *SealClient) GetSeal(path string) ([]byte, error) {
 		"X-Cas-LoginId":     c.loginID,
 		"X-Cas-Ticket":      c.ticket,
 		"X-User-ID":         c.loginID,
-		"X-Brand-Model":     "iPhone16_2,27.2",
+		"X-Brand-Model":     "iPhone16_2,27.3",
 		"deviceType":        "1",
 		"X-Origin":          "ios",
 		"app-version":       SealAppVersion,

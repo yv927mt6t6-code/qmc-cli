@@ -69,6 +69,15 @@ func RunContacts(cfg *config.Config, options Options) int {
 		refreshed: refreshed,
 		dataPath:  contacts.DataPath(cfg.EnvFile),
 	}
+	if options.ShowPhone {
+		resolver, err := newPhoneResolver(cfg)
+		if err != nil {
+			reportContactsProblem(options, fmt.Sprintf("准备手机号查询失败：%v", err))
+			return 1
+		}
+		defer resolver.close()
+		view.resolver = resolver.resolve
+	}
 	switch {
 	case options.Dept != "":
 		return view.showDepartment()
@@ -85,6 +94,7 @@ type contactsView struct {
 	options   Options
 	refreshed *contacts.SyncResult
 	dataPath  string
+	resolver  func(contactID string) (string, error)
 }
 
 // reportContactsProblem 报错：--json 时走标准错误，
@@ -195,11 +205,16 @@ func matchPayloadOf(match contacts.DepartmentMatch) departmentPayload {
 
 // personPayloadOf 把人转成 JSON；手机号默认打码，--show-phone 才给完整的。
 func (v contactsView) personPayloadOf(person contacts.Person) personPayload {
+	phone := person.PhoneNumber
+	if phone == "" && v.resolver != nil {
+		resolved, _ := v.resolver(person.ContactID)
+		phone = resolved
+	}
 	payload := personPayload{
 		ID:          person.ContactID,
 		UserName:    person.UserName,
 		ContactName: person.ContactName,
-		Phone:       v.phoneOf(person.PhoneNumber),
+		Phone:       v.phoneOf(phone),
 		Departments: []departmentRef{},
 	}
 	for _, item := range person.Departments {
@@ -340,7 +355,12 @@ func (v contactsView) showSearch() int {
 // printPeople 打印人名、手机号与所属部门（一个人可能多个部门）。
 func (v contactsView) printPeople(people []contacts.Person) {
 	for index, person := range people {
-		phone := v.phoneOf(person.PhoneNumber)
+		phone := person.PhoneNumber
+		if phone == "" && v.resolver != nil {
+			resolved, _ := v.resolver(person.ContactID)
+			phone = resolved
+		}
+		phone = v.phoneOf(phone)
 		if phone == "" {
 			phone = "-"
 		}

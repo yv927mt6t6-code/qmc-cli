@@ -62,7 +62,7 @@ const (
 	SealSM2PubKeyY = "3a874e573703b523e7b0f447e7acbbe4bda48b1b104d4a2dea734709b73d5dac"
 	// SealAppVersion / SealUserAgent 是密信 App 的客户端标识。
 	SealAppVersion = "3.16.0"
-	SealUserAgent  = "CTQIMApplication/20 CFNetwork/3896.200.61 Darwin/27.2.0"
+	SealUserAgent  = "CTQIMApplication/20 CFNetwork/3896.300.71.1.4 Darwin/27.3.0"
 )
 
 // ShiftOnDuty / ShiftOffDuty 是服务端场次代码：1 = 上班卡，2 = 下班卡。

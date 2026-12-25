@@ -160,6 +160,16 @@ func TestRunContactsDepartmentMasksPhoneByDefault(t *testing.T) {
 // --show-phone 才显示完整手机号。
 func TestRunContactsShowPhoneRevealsFullNumber(t *testing.T) {
 	cfg := contactsFixture(t)
+	originalLogin := loginForToken
+	loginForToken = func(*config.Config) (string, string, error) {
+		return "test-ticket", "test-token", nil
+	}
+	defer func() { loginForToken = originalLogin }()
+	originalResolver := newPhoneResolver
+	newPhoneResolver = func(*config.Config) (*phoneResolver, error) {
+		return &phoneResolver{}, nil
+	}
+	defer func() { newPhoneResolver = originalResolver }()
 	var code int
 	output := captureStdout(t, func() {
 		code = RunContacts(cfg, Options{Dept: "d-platform", ShowPhone: true})
