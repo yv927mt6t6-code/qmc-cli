@@ -29,6 +29,79 @@ func TestStaticPageMaintainsUniformVerticalSpacing(t *testing.T) {
 	}
 }
 
+func TestStaticPageUsesLightProductivityTheme(t *testing.T) {
+	page, err := layoutStatic.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	for _, expected := range []string{
+		"color-scheme:light",
+		"--bg:#f4f7fb", "--fg:#162b48", "--muted:#546983",
+		"--primary:#245ad6", "--accent:#087e69",
+		"--shadow-soft:", "--shadow-card:",
+	} {
+		if !strings.Contains(source, expected) {
+			t.Errorf("浅色主题缺少定义：%s", expected)
+		}
+	}
+}
+
+func TestStaticPageKeepsInlineSunriseBanner(t *testing.T) {
+	page, err := layoutStatic.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	for _, expected := range []string{
+		`id="art-defs"`, `<symbol id="qmc-sunrise"`, `aria-label="原创插画：山湖日出"`,
+		`href="#qmc-sunrise"`, `class="workbench-hero"`, `class="login-banner"`,
+	} {
+		if !strings.Contains(source, expected) {
+			t.Errorf("横幅契约缺少：%s", expected)
+		}
+	}
+}
+
+func TestStaticPageKeepsProductivityLayoutAndStates(t *testing.T) {
+	page, err := layoutStatic.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	for _, expected := range []string{
+		`class="workbench-hero-body"`, `class="login-banner-body"`,
+		`id="status-kpis"`, `id="status-body"`,
+		`class="notice ${kind}" role="alert"`, `class="empty"`, `class="chip mono"`,
+		`role="dialog"`, `aria-modal="true"`, `id="confirm-overlay"`,
+		`id="confirm-text"`, `!=='确认'`, `aria-live="polite"`,
+	} {
+		if !strings.Contains(source, expected) {
+			t.Errorf("生产力布局或状态契约缺少：%s", expected)
+		}
+	}
+}
+
+func TestContactsPageUsesLocalDirectory(t *testing.T) {
+	page, err := layoutStatic.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	for _, expected := range []string{
+		`data-page="contacts"`, `id="page-contacts"`, `contacts:'组织架构'`,
+		`if(name==='contacts')loadContacts()`, `jsonFetch('/api/contacts')`,
+		`id="department-tree"`, `class="dept-id">${escapeHTML(node.id)}`,
+		`id="contacts-list"`, `id="contacts-recursive" checked`,
+		`person.departments.some(item=>ids.has(item.id))`, `escapeHTML(text(person.phone))`,
+		`$('contacts-refresh').addEventListener('click',loadContacts)`,
+	} {
+		if !strings.Contains(source, expected) {
+			t.Errorf("组织架构页缺少：%s", expected)
+		}
+	}
+}
+
 func TestConfigRowsUseActualSetStateColor(t *testing.T) {
 	page, err := layoutStatic.ReadFile("static/index.html")
 	if err != nil {

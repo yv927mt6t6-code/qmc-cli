@@ -1,0 +1,115 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+
+	"qmc-attendance/internal/contacts"
+)
+
+func getContacts(test *testing.T, server *Server) *responseRecorder {
+	test.Helper()
+	request, err := http.NewRequest(http.MethodGet, "/api/contacts?show_phone=true&refresh=true", nil)
+	if err != nil {
+		test.Fatal(err)
+	}
+	response := &responseRecorder{}
+	server.Handler().ServeHTTP(response, request)
+	if response.Header().Get("Cache-Control") != "no-store" {
+		test.Fatal("通讯录响应不应被缓存")
+	}
+	return response
+}
+
+func TestContactsDirectory(test *testing.T) {
+	cfg := testConfig(test, "")
+	store, err := contacts.OpenStore(cfg.EnvFile)
+	if err != nil {
+		test.Fatal(err)
+	}
+	defer store.Close()
+	people := []contacts.Contact{{ContactID: "u-1", UserName: "张三", PhoneNumber: "13800000001"}}
+	departments := []contacts.Department{
+		{DepartmentID: "d-root", DepartmentName: "示例公司"},
+		{DepartmentID: "d-team", ParentID: "d-root", DepartmentName: "示例小组"},
+	}
+	members := map[string][]contacts.Membership{
+		"u-1": {{DepartmentID: "d-root"}, {DepartmentID: "d-team"}},
+	}
+	if err := store.ReplaceAll(people, departments, members); err != nil {
+		test.Fatal(err)
+	}
+	server := NewServer(cfg, "test")
+	response := getContacts(test, server)
+	if response.code != http.StatusOK || strings.Contains(response.body, people[0].PhoneNumber) {
+		test.Fatal("应成功返回脱敏通讯录")
+	}
+	type node struct {
+		ID          string
+		Name        string
+		DirectCount int
+		TotalCount  int
+		Children    []node
+	}
+	var result struct {
+		Counts map[string]int
+		Tree   []node
+		People []struct {
+			ID          string
+			UserName    string
+			Phone       string
+			Departments []node
+		}
+	}
+	if err := json.Unmarshal([]byte(response.body), &result); err != nil {
+		test.Fatal(err)
+	}
+	if result.Counts["contacts"] != 1 || result.Counts["departments"] != 2 || result.Counts["members"] != 2 {
+		test.Fatalf("通讯录计数不对：%v", result.Counts)
+	}
+	if len(result.Tree) != 1 || len(result.Tree[0].Children) != 1 || len(result.People) != 1 {
+		test.Fatal("应返回一棵父子部门树和一名联系人")
+	}
+	root := result.Tree[0]
+	child := root.Children[0]
+	if root.ID != "d-root" || root.TotalCount != 1 || child.ID != "d-team" || child.Name != "示例小组" || child.DirectCount != 1 {
+		test.Fatalf("部门树或人数不对：%+v", root)
+	}
+	person := result.People[0]
+	if person.ID != "u-1" || person.UserName != "张三" || person.Phone != "138****0001" {
+		test.Fatal("联系人字段或手机号打码不对")
+	}
+	seen := map[string]bool{}
+	for _, department := range person.Departments {
+		seen[department.ID] = true
+	}
+	if len(person.Departments) != 2 || !seen[root.ID] || !seen[child.ID] {
+		test.Fatal("一个人应保留多个部门归属")
+	}
+	if code, _ := postJSONToMux(test, server.Handler(), "/api/contacts", "{}"); code != http.StatusMethodNotAllowed {
+		test.Fatalf("通讯录不应允许 POST，实际状态码 %d", code)
+	}
+}
+
+func TestContactsMissingAndInvalidDatabase(test *testing.T) {
+	cfg := testConfig(test, "")
+	server := NewServer(cfg, "test")
+	path := contacts.DataPath(cfg.EnvFile)
+	missing := getContacts(test, server)
+	if missing.code != http.StatusNotFound || !strings.Contains(missing.body, "qmc contacts --refresh") {
+		test.Fatal("未同步时应返回 404 并给出同步指引")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		test.Fatal("只读查询不应创建数据库")
+	}
+	if err := os.WriteFile(path, []byte("invalid database"), 0o600); err != nil {
+		test.Fatal(err)
+	}
+	failure := getContacts(test, server)
+	if failure.code != http.StatusInternalServerError || strings.Contains(failure.body, "contacts.data") || strings.Contains(failure.body, "SQL") {
+		test.Fatal("数据库不可读时应返回 500，且不暴露内部错误细节")
+	}
+}
