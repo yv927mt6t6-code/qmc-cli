@@ -17,7 +17,7 @@ func (a sealedGetterAdapter) GetSeal(path string) ([]byte, error) {
 }
 
 // contactsSync is injectable so login tests never touch network or files.
-var contactsSync = func(cfg *config.Config, ticket string) error {
+var contactsSync = func(cfg *config.Config, ticket string) (contacts.SyncResult, error) {
 	return contacts.LoginSync(cfg, ticket, func() (contacts.Fetcher, error) {
 		client, err := api.NewSealClient(cfg.Phone, ticket, cfg.AppID, cfg.OrgID, loginTimeout)
 		if err != nil {

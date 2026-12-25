@@ -13,6 +13,7 @@
 在指定考勤点签到、装定时任务、管配置、推通知。登录成功后还会调用 App
 联系人接口做**全量同步**，把联系人和只读部门树存进 `.env` 同目录的
 SQLite 文件 `contacts.data`；同步失败不影响登录结果，但 CLI / 网页面板会明确报错。
+同步下来的数据可以用 `qmc contacts` 只读查询：部门树、按部门看人、按关键字搜人。
 
 代码全是 Go，编译产物是单个二进制 `qmc`，拷到别的机器上配好 `.env` 就能跑。
 macOS、Linux、Windows 都能跑；定时任务按平台换后端（macOS 用 launchd，
@@ -324,6 +325,13 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc status` | 查今天的签到记录 |
 | `qmc list` | 列出可签到的考勤点 |
 | `qmc list --use <地点>` | 选一个考勤点设为默认（写进 `.env` 的 `QMC_PLACE_NAME`） |
+| `qmc contacts` | 看联系人部门树：每层部门名 + 直属人数 + 含子部门人数 |
+| `qmc contacts --dept <部门名或部门ID>` | 列出该部门的人（部门名支持部分匹配，匹配到多个会列出候选） |
+| `qmc contacts --dept <部门名> --recursive` | 连子部门的人一起列 |
+| `qmc contacts --search <关键字>` | 按姓名、手机号、用户 id 搜人，结果带所属部门（一人可多部门） |
+| `qmc contacts --refresh` | 先重新登录并整表重建联系人数据，再查询（`.env` 里要有账号密码） |
+| `qmc contacts --show-phone` | 显示完整手机号（默认打码成 `138****0000`） |
+| `qmc contacts --json` | 结构化输出：部门树、人、所属部门、计数 |
 | `qmc checkin --at <地点>` | 在指定考勤点签到 |
 | `qmc configs` | 看 `.env` 里的配置项与当前值 |
 | `qmc configs --set KEY=VALUE` | 改一项配置（只认清单里的名字） |
@@ -344,7 +352,9 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `--dry-run` | `auto` / `checkin` / `doctor` / `status` / `notify-test` | 只演练，不真的提交 |
 | `--no-delay` | `auto` | 跳过随机等待，立刻执行 |
 | `--no-probe` | `auto` / `doctor` / `status` / `notify-test` / `list` | 不探测 token 可用性，直接用现成的 |
-| `--json` | `doctor` / `status` / `notify-test` / `list` / `configs` | 以 JSON 输出，便于脚本消费 |
+| `--json` | `doctor` / `status` / `notify-test` / `list` / `contacts` / `configs` | 以 JSON 输出，便于脚本消费 |
+| `--refresh` | `contacts` | 先重新登录并整表重建联系人数据，再查询 |
+| `--show-phone` | `contacts` | 显示完整手机号（默认打码） |
 | `--verbose` | 除 `version` 外的全部子命令 | 输出更多过程信息 |
 | `--show-secrets` | `configs` | 显示敏感项的真实值（默认打码） |
 

@@ -17,4 +17,9 @@ type Options struct {
 	Sets        []string
 	ShowSecrets bool
 	Addr        string
+	Dept        string
+	Search      string
+	Recursive   bool
+	Refresh     bool
+	ShowPhone   bool
 }

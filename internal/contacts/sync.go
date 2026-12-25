@@ -96,15 +96,16 @@ func (e LoginError) Unwrap() error {
 
 // LoginSync runs the contact sync after login. A failure is returned as
 // LoginError so callers can finish login but report the sync clearly.
-func LoginSync(cfg *config.Config, ticket string, fetcherFactory func() (Fetcher, error)) error {
+// 成功时把这次全量重建的计数带回去，调用方好告诉用户刷了多少数据。
+func LoginSync(cfg *config.Config, ticket string, fetcherFactory func() (Fetcher, error)) (SyncResult, error) {
 	fetcher, err := fetcherFactory()
 	if err != nil {
-		return LoginError{Err: err}
+		return SyncResult{}, LoginError{Err: err}
 	}
-	_, err = NewSyncer(fetcher, cfg.EnvFile).Sync()
+	result, err := NewSyncer(fetcher, cfg.EnvFile).Sync()
 	if err != nil {
-		return LoginError{Err: err}
+		return SyncResult{}, LoginError{Err: err}
 	}
 	log.Verbose("联系人已全量同步到 contacts.data")
-	return nil
+	return result, nil
 }

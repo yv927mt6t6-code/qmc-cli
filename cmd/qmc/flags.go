@@ -11,7 +11,7 @@ import (
 // main 用它判断子命令是否存在，测试用它跟文档核对。
 var knownCommands = []string{
 	"auto", "checkin",
-	"doctor", "status", "list",
+	"doctor", "status", "list", "contacts",
 	"configs",
 	"login",
 	"notify-test", "schedule", "version",
@@ -69,6 +69,11 @@ type flagSet struct {
 	sets        *setValues
 	showSecrets *bool
 	addr        *string
+	dept        *string
+	search      *string
+	recursive   *bool
+	refresh     *bool
+	showPhone   *bool
 }
 
 // newFlagSet 按子命令注册 flag。
@@ -108,6 +113,15 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.use = flags.String("use", "", "把某个考勤点设为默认（写进 .env 的 QMC_PLACE_NAME）")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "contacts":
+		set.dept = flags.String("dept", "", "只看某个部门：部门名（支持部分匹配，不区分大小写）或部门 id")
+		set.search = flags.String("search", "", "按姓名、手机号或用户 id 搜人")
+		set.recursive = flags.Bool("recursive", false, "配合 --dept：把子部门的人也算进来")
+		set.refresh = flags.Bool("refresh", false, "先重新登录并整表重建联系人数据，再查询")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.showPhone = flags.Bool("show-phone", false, "显示完整手机号（默认打码）")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "schedule":
@@ -183,6 +197,21 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.addr != nil {
 		options.Addr = *s.addr
+	}
+	if s.dept != nil {
+		options.Dept = *s.dept
+	}
+	if s.search != nil {
+		options.Search = *s.search
+	}
+	if s.recursive != nil {
+		options.Recursive = *s.recursive
+	}
+	if s.refresh != nil {
+		options.Refresh = *s.refresh
+	}
+	if s.showPhone != nil {
+		options.ShowPhone = *s.showPhone
 	}
 	return options
 }

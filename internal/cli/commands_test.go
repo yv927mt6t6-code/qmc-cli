@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/contacts"
 	"strings"
 	"testing"
 )
@@ -221,6 +223,53 @@ func TestRunLoginExplainsWrongPassword(t *testing.T) {
 	})
 	if !strings.Contains(output, "提示输入密码") {
 		t.Errorf("该给出交互式登录的写法：%q", output)
+	}
+}
+
+// 联系人同步失败时登录本身已经成功：凭据照常落盘、退出码 0，
+// 同步失败单独报一句（文档写的就是「同步失败不影响登录」）。
+func TestRunLoginKeepsSuccessWhenContactSyncFails(t *testing.T) {
+	directory := t.TempDir()
+	envFile := filepath.Join(directory, ".env")
+	if err := os.WriteFile(envFile, []byte(""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFrom(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	original := loginForToken
+	loginForToken = func(cfg *config.Config) (string, string, error) {
+		return "ticket", "token", fmt.Errorf("%w（登录已成功）", contacts.LoginError{Err: errors.New("占位同步错误")})
+	}
+	defer func() { loginForToken = original }()
+
+	originalProfile := fetchProfile
+	fetchProfile = func(cfg *config.Config, token string) (api.UserProfile, error) {
+		return api.UserProfile{Name: "张三"}, nil
+	}
+	defer func() { fetchProfile = originalProfile }()
+
+	var code int
+	output := captureStdout(t, func() {
+		code = RunLogin(cfg, Options{User: "13800000000", Pass: "占位密码"})
+	})
+	if code != 0 {
+		t.Errorf("联系人同步失败不该让登录失败，实际 %d（%q）", code, output)
+	}
+	if !strings.Contains(output, "已登录") {
+		t.Errorf("该说明登录成功：%q", output)
+	}
+	if !strings.Contains(output, "联系人同步失败") {
+		t.Errorf("该把同步失败单独报出来：%q", output)
+	}
+	data, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "QMC_ATTENDANCE_TOKEN=token") {
+		t.Errorf("登录成功就该把 token 写进 .env：\n%s", data)
 	}
 }
 
