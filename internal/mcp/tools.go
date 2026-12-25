@@ -47,7 +47,7 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 		{
-			Name:        "qmc_status",
+			Name:        "qmc_checkin_status",
 			Description: "看今天的签到记录、当前该打哪个场次，以及凭据是否可用。只读，不会签到。",
 			Properties:  map[string]any{},
 		},
@@ -66,7 +66,7 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 		{
-			Name:        "qmc_list",
+			Name:        "qmc_checkin_list",
 			Description: "列出可签到的考勤点，含名称、中心经纬度与允许半径。只读。",
 			Properties:  map[string]any{},
 		},
@@ -132,7 +132,8 @@ func toolDefinitions() []map[string]any {
 // retiredTools 记着已经改过名的旧工具名：
 // 老客户端还按旧名调用时，告诉他该换哪个名字。
 var retiredTools = map[string]string{
-	"qmc_locations":   "qmc_list",
+	"qmc_locations":   "qmc_checkin_list",
+	"qmc_status":      "qmc_checkin_status",
 	"qmc_configs_get": "qmc_configs",
 	"qmc_configs_set": "qmc_configs",
 }
@@ -142,11 +143,11 @@ func (s *Server) callTool(name string, arguments map[string]any) (string, bool) 
 	switch name {
 	case "qmc_login":
 		return s.toolLogin(arguments)
-	case "qmc_status":
+	case "qmc_checkin_status":
 		return s.toolStatus()
 	case "qmc_checkin":
 		return s.toolCheckin(arguments)
-	case "qmc_list":
+	case "qmc_checkin_list":
 		return s.toolList()
 	case "qmc_configs":
 		return s.toolConfigs(arguments)
