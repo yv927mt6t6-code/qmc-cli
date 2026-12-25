@@ -118,10 +118,10 @@ func TestRunContactsShowsDepartmentTree(t *testing.T) {
 	}
 	for _, want := range []string{
 		"共 3 位联系人，4 个部门，4 条人-部门关系",
-		"示例公司（0 / 3）",
-		"技术部（1 / 2）",
-		"平台组（2 / 2）",
-		"行政部（1 / 1）",
+		"示例公司[d-root]（0 / 3）",
+		"技术部[d-tech]（1 / 2）",
+		"平台组[d-platform]（2 / 2）",
+		"行政部[d-admin]（1 / 1）",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("树里该有 %q：%q", want, output)
@@ -294,8 +294,36 @@ func TestRunContactsRefreshPrintsCounts(t *testing.T) {
 	if !strings.Contains(output, "已刷新联系人数据：联系人 3 个，部门 4 个，人-部门关系 4 条") {
 		t.Errorf("该打印刷新计数：%q", output)
 	}
-	if !strings.Contains(output, "示例公司（0 / 3）") {
+	if !strings.Contains(output, "示例公司[d-root]（0 / 3）") {
 		t.Errorf("刷新后该照常查询：%q", output)
+	}
+}
+
+// 部门树里每层都要带部门 id：名字后面的 [id] 让人能直接抄进 --dept。
+func TestRunContactsTreeIncludesDepartmentIDs(t *testing.T) {
+	cfg := contactsFixture(t)
+	var code int
+	output := captureStdout(t, func() { code = RunContacts(cfg, Options{}) })
+	if code != 0 {
+		t.Fatalf("该返回 0，实际 %d（%q）", code, output)
+	}
+	for _, want := range []string{"示例公司[d-root]", "技术部[d-tech]", "平台组[d-platform]", "行政部[d-admin]"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("树输出该带部门 id（%s）：%q", want, output)
+		}
+	}
+}
+
+// --dept 命中后的输出也要带部门 id：名字后面直接给出 [<id>]。
+func TestRunContactsDepartmentShowsID(t *testing.T) {
+	cfg := contactsFixture(t)
+	var code int
+	output := captureStdout(t, func() { code = RunContacts(cfg, Options{Dept: "技术部"}) })
+	if code != 0 {
+		t.Fatalf("该返回 0，实际 %d（%q）", code, output)
+	}
+	if !strings.Contains(output, "部门：技术部[d-tech]（精确部门名 命中）") {
+		t.Fatalf("--dept 输出该在部门名后带 [id]：%q", output)
 	}
 }
 
