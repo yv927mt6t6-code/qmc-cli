@@ -23,6 +23,7 @@ type Options struct {
 	Recursive     bool
 	Refresh       bool
 	ShowPhone     bool
+	SyncPhones    bool
 	Person        string
 	Group         string
 	Message       string

@@ -616,6 +616,19 @@ func (s *Snapshot) DepartmentsOf(contactID string) []Membership {
 	return append([]Membership{}, s.People[index].Departments...)
 }
 
+// PeopleWithoutKnownPhone returns contacts that still need an on-demand
+// detail lookup. Contacts already backed by contact_phones are skipped so a
+// bulk run never repeats requests for numbers cached from earlier runs.
+func (s *Snapshot) PeopleWithoutKnownPhone() []Person {
+	result := []Person{}
+	for _, person := range s.People {
+		if person.PhoneNumber == "" {
+			result = append(result, person)
+		}
+	}
+	return result
+}
+
 // QueryParams 是 qmc_contacts 的参数，与 CLI 的 flags 一一对应。
 type QueryParams struct {
 	// Department 是部门名或部门 id；给了解决部门的人。

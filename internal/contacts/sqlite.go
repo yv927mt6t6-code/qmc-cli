@@ -10,7 +10,13 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"qmc-attendance/internal/config"
 )
+
+// FetchUserDetailFunc is the contacts-package detail lookup used by bulk
+// backfill. It is injectable so CLI tests can avoid real network calls.
+type FetchUserDetailFunc func(contactID string) (*UserDetail, error)
 
 // Store persists contacts and department tree in a SQLite file.
 type Store struct {
@@ -258,5 +264,71 @@ func ResolvePhoneNumber(detail *UserDetail, contactID string, envFile string) (s
 		return phone, fmt.Errorf("打开联系人数据库失败: %w", err)
 	}
 	defer store.Close()
+	return phone, store.SavePhoneNumber(contactID, phone)
+}
+
+// OpenPhoneBackfillSync builds a rate-limited resolver for bulk phone
+// backfills. It keeps the same detail-to-database path as single lookups,
+// while giving the CLI a small delay so the endpoint is not hammered.
+func OpenPhoneBackfillSync(cfg *config.Config, delay time.Duration, detail FetchUserDetailFunc) (func() (int, int, error), error) {
+	if cfg.OwnContactID == "" {
+		return nil, ErrOwnContactIDRequired
+	}
+	store, err := OpenStore(cfg.EnvFile)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := OpenReader(cfg.EnvFile)
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	snapshot, err := reader.Load()
+	if err != nil {
+		_ = reader.Close()
+		_ = store.Close()
+		return nil, err
+	}
+	if err := reader.Close(); err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	return func() (int, int, error) {
+		defer store.Close()
+		saved := 0
+		failed := 0
+		people := snapshot.PeopleWithoutKnownPhone()
+		for index, person := range people {
+			if index > 0 {
+				time.Sleep(delay)
+			}
+			current, err := detail(person.ContactID)
+			if err != nil {
+				failed++
+				continue
+			}
+			phone, err := ResolvePhoneNumberWith(current, person.ContactID, store)
+			if err != nil {
+				failed++
+				continue
+			}
+			if phone != "" {
+				saved++
+			}
+		}
+		return saved, failed, nil
+	}, nil
+}
+
+// ResolvePhoneNumberWith persists a detail response through an open store.
+// It mirrors ResolvePhoneNumber without reopening the database per contact.
+func ResolvePhoneNumberWith(detail *UserDetail, contactID string, store *Store) (string, error) {
+	phone := detail.Phone
+	if phone == "" {
+		phone = detail.PhoneNumber
+	}
+	if phone == "" {
+		return "", nil
+	}
 	return phone, store.SavePhoneNumber(contactID, phone)
 }

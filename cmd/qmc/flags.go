@@ -76,6 +76,7 @@ type flagSet struct {
 	recursive     *bool
 	refresh       *bool
 	showPhone     *bool
+	syncPhones    *bool
 	person        *string
 	group         *string
 	message       *string
@@ -131,6 +132,7 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.refresh = flags.Bool("refresh", false, "先重新登录并整表重建联系人数据，再查询")
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.showPhone = flags.Bool("show-phone", false, "显示完整手机号（默认打码）")
+		set.syncPhones = flags.Bool("sync-phones", false, "批量补齐缺失手机号并保存到 contact_phones 表（每次请求间隔 2 秒）")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "urgent":
@@ -238,6 +240,9 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.showPhone != nil {
 		options.ShowPhone = *s.showPhone
+	}
+	if s.syncPhones != nil {
+		options.SyncPhones = *s.syncPhones
 	}
 	if s.person != nil {
 		options.Person = *s.person
