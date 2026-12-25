@@ -283,12 +283,12 @@ func TestPhoneBackfillSkipsKnownNumbersAndThrottles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("准备批量补齐失败: %v", err)
 	}
-	saved, err := backfill()
+	saved, failed, err := backfill()
 	if err != nil {
 		t.Fatalf("批量补齐失败: %v", err)
 	}
-	if saved != 1 || len(requested) != 1 {
-		t.Fatalf("该只请求缺失的一人并保存一个: saved=%d requested=%v", saved, requested)
+	if saved != 1 || failed != 0 || len(requested) != 1 {
+		t.Fatalf("该只请求缺失的一人并保存一个: saved=%d failed=%d requested=%v", saved, failed, requested)
 	}
 	for _, contactID := range requested {
 		if contactID == "contact-1" || contactID == "contact-2" {
