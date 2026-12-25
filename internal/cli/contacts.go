@@ -29,6 +29,27 @@ func RunContacts(cfg *config.Config, options Options) int {
 	case options.Recursive && options.Dept == "":
 		reportContactsProblem(options, "参数错误：--recursive 要配合 --dept 用。")
 		return 2
+	case options.SyncPhones && (options.Dept != "" || options.Search != "" || options.Refresh):
+		reportContactsProblem(options, "参数错误：--sync-phones 单独运行，补齐本地已有联系人缺失的手机号。")
+		return 2
+	}
+
+	if options.SyncPhones {
+		saved, err := syncMissingPhones(cfg)
+		if err != nil {
+			if options.JSONOut {
+				fmt.Fprintln(os.Stderr, err.Error())
+			} else {
+				fmt.Println(err.Error())
+			}
+			return 1
+		}
+		if options.JSONOut {
+			fmt.Printf(`{"synced":%d}`+"\n", saved)
+		} else {
+			fmt.Printf("手机号批量补齐完成：保存 %d 个。\n", saved)
+		}
+		return 0
 	}
 
 	var refreshed *contacts.SyncResult

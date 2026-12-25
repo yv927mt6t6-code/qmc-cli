@@ -189,6 +189,7 @@ func usageTo(writer io.Writer) {
   qmc status           查今天的签到记录
   qmc list             列出可签到的考勤点
   qmc contacts         看联系人部门树（--dept 看某个部门，--search 搜人）
+  qmc contacts --sync-phones  批量补齐缺失手机号（每次请求间隔 2 秒）
 
 配置：
   qmc configs          看 .env 里的配置项

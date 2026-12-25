@@ -1,10 +1,14 @@
 package contacts
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
+
+	"qmc-attendance/internal/config"
 )
 
 func TestSQLiteFullReplacement(t *testing.T) {
@@ -238,5 +242,76 @@ func TestReplaceAllKeepsResolvedPhoneNumbers(t *testing.T) {
 	}
 	if len(snapshot.People) != 1 || snapshot.People[0].PhoneNumber != "13800000001" {
 		t.Fatalf("全量刷新后手机号丢了: %+v", snapshot.People)
+	}
+}
+
+func TestPhoneBackfillSkipsKnownNumbersAndThrottles(t *testing.T) {
+	envFile := filepath.Join(t.TempDir(), ".env")
+	store, err := OpenStore(envFile)
+	if err != nil {
+		t.Fatalf("打开 SQLite 失败: %v", err)
+	}
+	people := []Contact{
+		{ContactID: "contact-1", UserName: "张三", ContactName: "同事张三", PhoneNumber: "13800000001"},
+		{ContactID: "contact-2", UserName: "李四", ContactName: "同事李四"},
+		{ContactID: "contact-3", UserName: "王五", ContactName: "同事王五"},
+	}
+	if err := store.ReplaceAll(people, nil, nil); err != nil {
+		t.Fatalf("写入占位数据失败: %v", err)
+	}
+	if err := store.SavePhoneNumber("contact-2", "13900000002"); err != nil {
+		t.Fatalf("预存手机号失败: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("关闭 SQLite 失败: %v", err)
+	}
+
+	cfg, err := config.LoadFrom(envFile)
+	if err != nil {
+		t.Fatalf("加载配置失败: %v", err)
+	}
+	cfg.OwnContactID = "self"
+	original := authLoginForTicket
+	authLoginForTicket = func(*config.Config) (string, string, error) { return "ticket", "token", nil }
+	defer func() { authLoginForTicket = original }()
+
+	requested := []string{}
+	backfill, err := OpenPhoneBackfillSync(cfg, time.Millisecond, func(contactID string) (*UserDetail, error) {
+		requested = append(requested, contactID)
+		return &UserDetail{Phone: "1370000000" + contactID[len(contactID)-1:]}, nil
+	})
+	if err != nil {
+		t.Fatalf("准备批量补齐失败: %v", err)
+	}
+	saved, err := backfill()
+	if err != nil {
+		t.Fatalf("批量补齐失败: %v", err)
+	}
+	if saved != 1 || len(requested) != 1 {
+		t.Fatalf("该只请求缺失的一人并保存一个: saved=%d requested=%v", saved, requested)
+	}
+	for _, contactID := range requested {
+		if contactID == "contact-1" || contactID == "contact-2" {
+			t.Fatalf("已有手机号的不该再请求: %v", requested)
+		}
+	}
+}
+
+func TestPhoneBackfillRequiresOwnContactID(t *testing.T) {
+	envFile := filepath.Join(t.TempDir(), ".env")
+	store, err := OpenStore(envFile)
+	if err != nil {
+		t.Fatalf("打开 SQLite 失败: %v", err)
+	}
+	if err := store.ReplaceAll([]Contact{{ContactID: "contact-1"}}, nil, nil); err != nil {
+		t.Fatalf("写入占位数据失败: %v", err)
+	}
+	store.Close()
+	cfg, err := config.LoadFrom(envFile)
+	if err != nil {
+		t.Fatalf("加载配置失败: %v", err)
+	}
+	if _, err := OpenPhoneBackfillSync(cfg, time.Second, func(string) (*UserDetail, error) { return nil, nil }); !errors.Is(err, ErrOwnContactIDRequired) {
+		t.Fatalf("该要求 QMC_OWN_CONTACT_ID: %v", err)
 	}
 }
