@@ -1,0 +1,244 @@
+package mcp
+
+import (
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/contacts"
+	"strings"
+	"testing"
+)
+
+// contactsFixture 造一份占位联系人数据（走 contacts 包的现有 helper），
+// 让测试与 CLI 侧保持同一套样例。
+func contactsFixture(t *testing.T) *Server {
+	t.Helper()
+	envFile := filepath.Join(t.TempDir(), ".env")
+	store, err := contacts.OpenStore(envFile)
+	if err != nil {
+		t.Fatalf("打开 SQLite 失败: %v", err)
+	}
+	defer store.Close()
+
+	people := []contacts.Contact{
+		{ContactID: "u-1", UserName: "张三", ContactName: "同事张三", PhoneNumber: "13800000001"},
+		{ContactID: "u-2", UserName: "李四", ContactName: "同事李四", PhoneNumber: "13800000002"},
+		{ContactID: "u-3", UserName: "王五", ContactName: "同事王五", PhoneNumber: "13900000003"},
+	}
+	departments := []contacts.Department{
+		{DepartmentID: "d-root", DepartmentName: "示例公司"},
+		{DepartmentID: "d-tech", ParentID: "d-root", DepartmentName: "技术部"},
+		{DepartmentID: "d-platform", ParentID: "d-tech", DepartmentName: "平台组"},
+		{DepartmentID: "d-admin", ParentID: "d-root", DepartmentName: "行政部"},
+	}
+	memberships := map[string][]contacts.Membership{
+		"u-1": {
+			{DepartmentID: "d-tech", DepartmentName: "技术部"},
+			{DepartmentID: "d-platform", DepartmentName: "平台组"},
+		},
+		"u-2": {{DepartmentID: "d-platform", DepartmentName: "平台组"}},
+		"u-3": {{DepartmentID: "d-admin", DepartmentName: "行政部"}},
+	}
+	if err := store.ReplaceAll(people, departments, memberships); err != nil {
+		t.Fatalf("写入占位数据失败: %v", err)
+	}
+	server := newTestServer(t, "")
+	server.cfg.EnvFile = envFile
+	return server
+}
+
+// 定义里要有 qmc_contacts：参数是 department / search / recursive / refresh / show_phone。
+func TestContactsToolDefinition(t *testing.T) {
+	found := false
+	for _, item := range toolDefinitions() {
+		if item["name"] != "qmc_contacts" {
+			continue
+		}
+		found = true
+		schema, _ := item["inputSchema"].(map[string]any)
+		properties, _ := schema["properties"].(map[string]any)
+		for _, key := range []string{"department", "search", "recursive", "refresh", "show_phone"} {
+			if _, ok := properties[key]; !ok {
+				t.Errorf("qmc_contacts 缺参数 %s：%v", key, properties)
+			}
+		}
+		if required, _ := schema["required"].([]string); len(required) > 0 {
+			t.Errorf("qmc_contacts 的参数都可省略，不该有 required：%v", required)
+		}
+	}
+	if !found {
+		t.Fatal("tools/list 里该有 qmc_contacts")
+	}
+}
+
+// 无参数时返回部门树：结构化 JSON，键名稳定。
+func TestContactsToolReturnsTree(t *testing.T) {
+	server := contactsFixture(t)
+	text, isError := server.callTool("qmc_contacts", map[string]any{})
+	if isError {
+		t.Fatalf("树查询不该报错：%q", text)
+	}
+	var parsed struct {
+		Mode string `json:"mode"`
+		Tree []struct {
+			Name       string `json:"name"`
+			TotalCount int    `json:"totalCount"`
+			Children   []struct {
+				Name string `json:"name"`
+			} `json:"children"`
+		} `json:"tree"`
+	}
+	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+		t.Fatalf("结果该是合法 JSON：%v（%q）", err, text)
+	}
+	if parsed.Mode != "tree" || len(parsed.Tree) != 1 || parsed.Tree[0].Name != "示例公司" {
+		t.Fatalf("树不对：%+v", parsed)
+	}
+	if len(parsed.Tree[0].Children) != 2 {
+		t.Fatalf("根部门该有两个子部门：%+v", parsed.Tree[0])
+	}
+}
+
+// department 模式返回人：recursive 带上子部门，手机号默认打码。
+func TestContactsToolReturnsDepartmentPeople(t *testing.T) {
+	server := contactsFixture(t)
+	text, isError := server.callTool("qmc_contacts", map[string]any{
+		"department": "技术部",
+		"recursive":  true,
+	})
+	if isError {
+		t.Fatalf("部门查询不该报错：%q", text)
+	}
+	var parsed struct {
+		Mode       string `json:"mode"`
+		Department struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"department"`
+		People []struct {
+			UserName string `json:"userName"`
+			Phone    string `json:"phone"`
+		} `json:"people"`
+	}
+	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+		t.Fatalf("结果该是合法 JSON：%v（%q）", err, text)
+	}
+	if parsed.Mode != "department" || parsed.Department.ID != "d-tech" {
+		t.Fatalf("部门信息不对：%+v", parsed)
+	}
+	if len(parsed.People) != 2 {
+		t.Fatalf("含子部门该有两个人：%+v", parsed)
+	}
+	if parsed.People[0].Phone != "138****0001" {
+		t.Fatalf("手机号默认该打码：%+v", parsed.People[0])
+	}
+}
+
+// 模糊匹配到多个部门时返回候选列表，不下发人。
+func TestContactsToolAmbiguousDepartmentListsCandidates(t *testing.T) {
+	server := contactsFixture(t)
+	text, isError := server.callTool("qmc_contacts", map[string]any{"department": "部"})
+	if !isError {
+		t.Fatalf("多个候选该让模型确认：%q", text)
+	}
+	// MCP 的错误文本是给模型看的自然语言，候选 JSON 跟在下一行；测试取那一段解析。
+	_, encoded, _ := strings.Cut(text, "\n")
+	var parsed struct {
+		Matches []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+			Path string `json:"path"`
+		} `json:"matches"`
+		People []map[string]any `json:"people"`
+	}
+	if err := json.Unmarshal([]byte(encoded), &parsed); err != nil {
+		t.Fatalf("候选结果该是合法 JSON：%v（%q）", err, text)
+	}
+	if len(parsed.Matches) != 2 {
+		t.Fatalf("该列出候选部门：%+v", parsed)
+	}
+	if len(parsed.People) != 0 {
+		t.Fatalf("候选模式下不该下发人：%v", parsed.People)
+	}
+}
+
+// search 按手机号搜人，show_phone 为真才给完整的。
+func TestContactsToolSearchPeople(t *testing.T) {
+	server := contactsFixture(t)
+	text, isError := server.callTool("qmc_contacts", map[string]any{"search": "13900000003"})
+	if isError {
+		t.Fatalf("搜人不该报错：%q", text)
+	}
+	var parsed struct {
+		Mode   string `json:"mode"`
+		People []struct {
+			UserName string `json:"userName"`
+			Phone    string `json:"phone"`
+		} `json:"people"`
+	}
+	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+		t.Fatalf("结果该是合法 JSON：%v（%q）", err, text)
+	}
+	if parsed.Mode != "search" || len(parsed.People) != 1 || parsed.People[0].Phone != "139****0003" {
+		t.Fatalf("搜人结果不对：%+v", parsed)
+	}
+
+	text, isError = server.callTool("qmc_contacts", map[string]any{
+		"search":     "13900000003",
+		"show_phone": true,
+	})
+	if isError {
+		t.Fatalf("搜人不该报错：%q", text)
+	}
+	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+		t.Fatalf("结果该是合法 JSON：%v", err)
+	}
+	if parsed.People[0].Phone != "13900000003" {
+		t.Fatalf("show_phone 该给完整手机号：%+v", parsed.People[0])
+	}
+}
+
+// refresh 走注入的假同步：不联网，也要把刷新计数带出来。
+func TestContactsToolRefreshUsesInjectedSync(t *testing.T) {
+	server := contactsFixture(t)
+	original := contactSync
+	contactSync = func(*config.Config) (contacts.SyncResult, error) {
+		return contacts.SyncResult{ContactCount: 3, DepartmentCount: 4, MemberCount: 3}, nil
+	}
+	t.Cleanup(func() { contactSync = original })
+
+	text, isError := server.callTool("qmc_contacts", map[string]any{"refresh": true})
+	if isError {
+		t.Fatalf("刷新不该报错：%q", text)
+	}
+	var parsed struct {
+		Refreshed bool `json:"refreshed"`
+		Refresh   struct {
+			Contacts    int `json:"contacts"`
+			Departments int `json:"departments"`
+			Members     int `json:"members"`
+		} `json:"refresh"`
+	}
+	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+		t.Fatalf("结果该是合法 JSON：%v（%q）", err, text)
+	}
+	if !parsed.Refreshed || parsed.Refresh.Contacts != 3 {
+		t.Fatalf("刷新计数不对：%+v", parsed)
+	}
+}
+
+// refresh 失败时把服务端错误带出来，不能假装查询成功。
+func TestContactsToolRefreshFailureIsError(t *testing.T) {
+	server := contactsFixture(t)
+	original := contactSync
+	contactSync = func(*config.Config) (contacts.SyncResult, error) {
+		return contacts.SyncResult{}, errors.New("占位网络错误")
+	}
+	t.Cleanup(func() { contactSync = original })
+
+	text, isError := server.callTool("qmc_contacts", map[string]any{"refresh": true})
+	if !isError || !strings.Contains(text, "刷新联系人失败") || !strings.Contains(text, "占位网络错误") {
+		t.Fatalf("刷新失败该报错：%q（isError=%v）", text, isError)
+	}
+}

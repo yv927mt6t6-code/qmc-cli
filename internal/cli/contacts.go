@@ -217,14 +217,7 @@ func (v contactsView) phoneOf(phone string) string {
 }
 
 // maskPhone 把手机号打码成 138****0000；太短的号码整串打码，不露任何一位。
-func maskPhone(phone string) string {
-	trimmed := strings.TrimSpace(phone)
-	digits := []rune(trimmed)
-	if len(digits) < 7 {
-		return strings.Repeat("*", len(digits))
-	}
-	return string(digits[:3]) + "****" + string(digits[len(digits)-4:])
-}
+func maskPhone(phone string) string { return contacts.MaskPhone(phone) }
 
 // showTree 打印部门树概览：每层部门名 + 直属人数 + 含子部门的总人数。
 func (v contactsView) showTree() int {
