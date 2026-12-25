@@ -61,7 +61,8 @@ func (r *Reader) Close() error {
 	return r.db.Close()
 }
 
-// requireTables 确认三张表都在：文件在但表不全，等于没有可用数据。
+// requireTables 确认基础三张表都在：文件在但表不全，等于没有可用数据。
+// contact_phones 是后续加入的持久化手机号表，只读打开时允许它暂时不存在。
 func (r *Reader) requireTables() error {
 	var count int
 	err := r.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table'
@@ -169,7 +170,7 @@ type memberRow struct {
 	departmentName string
 }
 
-// Load 把三张表读成一份快照。
+// Load 把基础表和持久化手机号表读成一份快照。
 func (r *Reader) Load() (*Snapshot, error) {
 	departments, err := r.loadDepartments()
 	if err != nil {
@@ -182,6 +183,15 @@ func (r *Reader) Load() (*Snapshot, error) {
 	members, err := r.loadMembers()
 	if err != nil {
 		return nil, err
+	}
+	phones, err := r.loadPhoneNumbers()
+	if err != nil {
+		return nil, err
+	}
+	for index := range people {
+		if phone := phones[people[index].ContactID]; phone != "" {
+			people[index].PhoneNumber = phone
+		}
 	}
 	return newSnapshot(departments, people, members), nil
 }
@@ -208,6 +218,45 @@ func (r *Reader) loadDepartments() ([]Department, error) {
 		return nil, fmt.Errorf("读取部门失败: %w", err)
 	}
 	return result, nil
+}
+
+func (r *Reader) loadPhoneNumbers() (map[string]string, error) {
+	exists, err := r.tableExists("contact_phones")
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return map[string]string{}, nil
+	}
+	rows, err := r.db.Query(`SELECT COALESCE(user_id, ''), COALESCE(phone_number, '')
+		FROM contact_phones`)
+	if err != nil {
+		return nil, fmt.Errorf("读取联系人手机号失败: %w", err)
+	}
+	defer rows.Close()
+	result := map[string]string{}
+	for rows.Next() {
+		var contactID, phone string
+		if err := rows.Scan(&contactID, &phone); err != nil {
+			return nil, fmt.Errorf("读取联系人手机号失败: %w", err)
+		}
+		if contactID == "" || phone == "" {
+			continue
+		}
+		result[contactID] = phone
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("读取联系人手机号失败: %w", err)
+	}
+	return result, nil
+}
+
+func (r *Reader) tableExists(name string) (bool, error) {
+	var count int
+	if err := r.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&count); err != nil {
+		return false, fmt.Errorf("读取联系人数据库失败: %w", err)
+	}
+	return count > 0, nil
 }
 
 func (r *Reader) loadPeople() ([]Person, error) {

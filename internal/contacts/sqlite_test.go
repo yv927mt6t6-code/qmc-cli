@@ -158,7 +158,7 @@ func TestStoreSavePhoneNumber(t *testing.T) {
 		t.Fatalf("保存手机号失败: %v", err)
 	}
 	var phone string
-	if err := store.db.QueryRow(`SELECT phone_number FROM contacts WHERE contact_id = 'contact-1'`).Scan(&phone); err != nil {
+	if err := store.db.QueryRow(`SELECT phone_number FROM contact_phones WHERE user_id = 'contact-1'`).Scan(&phone); err != nil {
 		t.Fatalf("读取手机号失败: %v", err)
 	}
 	if phone != "13800000001" {
@@ -199,10 +199,44 @@ func TestResolvePhoneNumberPersistsFirstCompleteField(t *testing.T) {
 	}
 	defer store.Close()
 	var got string
-	if err := store.db.QueryRow(`SELECT phone_number FROM contacts WHERE contact_id = 'contact-1'`).Scan(&got); err != nil {
+	if err := store.db.QueryRow(`SELECT phone_number FROM contact_phones WHERE user_id = 'contact-1'`).Scan(&got); err != nil {
 		t.Fatalf("读取手机号失败: %v", err)
 	}
 	if got != "13900000002" {
 		t.Fatalf("最后一次有效查询没有落库: %q", got)
+	}
+}
+
+func TestReplaceAllKeepsResolvedPhoneNumbers(t *testing.T) {
+	envFile := filepath.Join(t.TempDir(), ".env")
+	store, err := OpenStore(envFile)
+	if err != nil {
+		t.Fatalf("打开 SQLite 失败: %v", err)
+	}
+	people := []Contact{{ContactID: "contact-1", UserName: "张三", ContactName: "同事张三"}}
+	if err := store.ReplaceAll(people, nil, nil); err != nil {
+		t.Fatalf("写入占位数据失败: %v", err)
+	}
+	if err := store.SavePhoneNumber("contact-1", "13800000001"); err != nil {
+		t.Fatalf("保存手机号失败: %v", err)
+	}
+	if err := store.ReplaceAll(people, nil, nil); err != nil {
+		t.Fatalf("重新全量同步失败: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("关闭 SQLite 失败: %v", err)
+	}
+
+	reader, err := OpenReader(envFile)
+	if err != nil {
+		t.Fatalf("读取刷新后的数据失败: %v", err)
+	}
+	defer reader.Close()
+	snapshot, err := reader.Load()
+	if err != nil {
+		t.Fatalf("读取快照失败: %v", err)
+	}
+	if len(snapshot.People) != 1 || snapshot.People[0].PhoneNumber != "13800000001" {
+		t.Fatalf("全量刷新后手机号丢了: %+v", snapshot.People)
 	}
 }
