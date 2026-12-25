@@ -416,3 +416,7 @@ func (s *Server) toolContacts(arguments map[string]any) (string, bool) {
 	}
 	return string(encoded), false
 }
+
+func init() {
+	contacts.SetLoginForTicket(auth.LoginForTokenAndTicket)
+}

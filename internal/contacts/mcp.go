@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 
+	"time"
+
+	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
 )
 
@@ -56,6 +59,11 @@ func QueryMCP(cfg *config.Config, params QueryParams, sync SyncFunc) (map[string
 	if err != nil {
 		return nil, fmt.Errorf("读取联系人数据失败: %w", err)
 	}
+	resolver, resolverClose, resolverErr := NewPhoneResolver(cfg)
+	if resolverErr != nil {
+		return nil, fmt.Errorf("准备手机号查询失败: %w", resolverErr)
+	}
+	defer resolverClose()
 	payload["counts"] = snapshot.countsPayload()
 	switch {
 	case params.Department != "":
@@ -76,11 +84,11 @@ func QueryMCP(cfg *config.Config, params QueryParams, sync SyncFunc) (map[string
 		match := matches[0]
 		payload["matchKind"] = kind.String()
 		payload["department"] = departmentMatchPayload(match)
-		payload["people"] = peoplePayload(snapshot.MembersOf(match.DepartmentID, params.Recursive), params.ShowPhone)
+		payload["people"] = peoplePayloadWithResolver(snapshot.MembersOf(match.DepartmentID, params.Recursive), params.ShowPhone, resolver)
 		return payload, nil
 	case params.Search != "":
 		payload["mode"] = "search"
-		payload["people"] = peoplePayload(snapshot.Search(params.Search), params.ShowPhone)
+		payload["people"] = peoplePayloadWithResolver(snapshot.Search(params.Search), params.ShowPhone, resolver)
 		return payload, nil
 	default:
 		payload["mode"] = "tree"
@@ -89,11 +97,11 @@ func QueryMCP(cfg *config.Config, params QueryParams, sync SyncFunc) (map[string
 	}
 }
 
-func (snapshot *Snapshot) DirectoryPayload() map[string]any {
+func (snapshot *Snapshot) DirectoryPayload(resolver *ContactPhoneResolver) map[string]any {
 	return map[string]any{
 		"counts": snapshot.countsPayload(),
 		"tree":   snapshot.treePayload(),
-		"people": peoplePayload(snapshot.People, false),
+		"people": peoplePayloadWithResolver(snapshot.People, resolver != nil, resolver),
 	}
 }
 
@@ -166,4 +174,94 @@ func peoplePayload(people []Person, showPhone bool) []map[string]any {
 		})
 	}
 	return result
+}
+
+// sealedClientPoster wraps a SealClient as the contacts.PostSeal adapter so
+// query-side code (MCP / web) does not need to know the API package's type.
+type sealedClientPoster struct {
+	client *api.SealClient
+}
+
+func (p sealedClientPoster) PostSeal(path string, plain string) ([]byte, error) {
+	return p.client.PostSeal(path, plain)
+}
+
+// contactPhoneResolver resolves phone numbers via user-detail on demand.
+type ContactPhoneResolver struct {
+	client *api.SealClient
+	orgID  string
+	ownID  string
+}
+
+// NewPhoneResolver builds a resolver around a fresh login.
+// Returns nil (with no error) when QMC_OWN_CONTACT_ID is not configured.
+func NewPhoneResolver(cfg *config.Config) (*ContactPhoneResolver, func(), error) {
+	if cfg.OwnContactID == "" {
+		return nil, func() {}, nil
+	}
+	ticket, _, err := authLoginForTicket(cfg)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	client, err := api.NewSealClient(cfg.Phone, ticket, cfg.AppID, cfg.OrgID, 20*time.Second)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	return &ContactPhoneResolver{
+		client: client,
+		orgID:  cfg.OrgID,
+		ownID:  cfg.OwnContactID,
+	}, func() {}, nil
+}
+
+func (r *ContactPhoneResolver) resolve(contactID string) (string, error) {
+	detail, err := FetchUserDetail(sealedClientPoster{client: r.client}, contactID, r.orgID, r.ownID)
+	if err != nil {
+		return "", err
+	}
+	if detail.Phone != "" {
+		return detail.Phone, nil
+	}
+	return detail.PhoneNumber, nil
+}
+
+// peoplePayloadWithResolver is peoplePayload plus on-demand phone lookups.
+func peoplePayloadWithResolver(people []Person, showPhone bool, resolver *ContactPhoneResolver) []map[string]any {
+	result := []map[string]any{}
+	for _, person := range people {
+		phone := person.PhoneNumber
+		if phone == "" && showPhone && resolver != nil {
+			resolved, _ := resolver.resolve(person.ContactID)
+			phone = resolved
+		}
+		if !showPhone {
+			phone = MaskPhone(phone)
+		}
+		departments := []map[string]any{}
+		for _, item := range person.Departments {
+			departments = append(departments, map[string]any{
+				"id":   item.DepartmentID,
+				"name": item.DepartmentName,
+			})
+		}
+		result = append(result, map[string]any{
+			"id":          person.ContactID,
+			"userName":    person.UserName,
+			"contactName": person.ContactName,
+			"phone":       phone,
+			"departments": departments,
+		})
+	}
+	return result
+}
+
+// authLoginForTicket is injected by the caller (CLI / MCP / web entry) to
+// avoid an import cycle: contacts cannot import auth.
+// SetLoginForTicket injects the real login function; called from init.
+var authLoginForTicket = func(cfg *config.Config) (string, string, error) {
+	return "", "", fmt.Errorf("登录函数未注入")
+}
+
+func SetLoginForTicket(fn func(*config.Config) (string, string, error)) {
+	authLoginForTicket = fn
 }

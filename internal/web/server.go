@@ -177,7 +177,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (server *Server) handleContacts(writer http.ResponseWriter, _ *http.Request) {
+func (server *Server) handleContacts(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	reader, err := contacts.OpenReader(server.cfg.EnvFile)
 	if errors.Is(err, contacts.ErrNoData) {
@@ -194,7 +194,18 @@ func (server *Server) handleContacts(writer http.ResponseWriter, _ *http.Request
 		writeError(writer, http.StatusInternalServerError, "读取本地通讯录失败")
 		return
 	}
-	writeJSON(writer, http.StatusOK, snapshot.DirectoryPayload())
+	showPhone := request.URL.Query().Get("show_phone") == "true"
+	var resolver *contacts.ContactPhoneResolver
+	if showPhone && server.cfg.OwnContactID != "" {
+		outerResolver, closeResolver, resolverErr := contacts.NewPhoneResolver(server.cfg)
+		if resolverErr == nil {
+			resolver = outerResolver
+			defer closeResolver()
+		} else {
+			resolver = nil
+		}
+	}
+	writeJSON(writer, http.StatusOK, snapshot.DirectoryPayload(resolver))
 }
 
 type checkinRequest struct {
@@ -425,4 +436,8 @@ func indexHandler(version string) http.HandlerFunc {
 		w.Header().Set("X-QMC-UI-Version", "v2")
 		_, _ = w.Write([]byte(content))
 	}
+}
+
+func init() {
+	contacts.SetLoginForTicket(auth.LoginForTokenAndTicket)
 }
