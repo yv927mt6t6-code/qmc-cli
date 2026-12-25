@@ -56,12 +56,7 @@ func QueryMCP(cfg *config.Config, params QueryParams, sync SyncFunc) (map[string
 	if err != nil {
 		return nil, fmt.Errorf("读取联系人数据失败: %w", err)
 	}
-	contactCount, departmentCount, memberCount := snapshot.Counts()
-	payload["counts"] = map[string]any{
-		"contacts":    contactCount,
-		"departments": departmentCount,
-		"members":     memberCount,
-	}
+	payload["counts"] = snapshot.countsPayload()
 	switch {
 	case params.Department != "":
 		payload["mode"] = "department"
@@ -89,13 +84,34 @@ func QueryMCP(cfg *config.Config, params QueryParams, sync SyncFunc) (map[string
 		return payload, nil
 	default:
 		payload["mode"] = "tree"
-		tree := []map[string]any{}
-		for _, node := range snapshot.Tree() {
-			tree = append(tree, departmentNodePayload(node))
-		}
-		payload["tree"] = tree
+		payload["tree"] = snapshot.treePayload()
 		return payload, nil
 	}
+}
+
+func (snapshot *Snapshot) DirectoryPayload() map[string]any {
+	return map[string]any{
+		"counts": snapshot.countsPayload(),
+		"tree":   snapshot.treePayload(),
+		"people": peoplePayload(snapshot.People, false),
+	}
+}
+
+func (snapshot *Snapshot) countsPayload() map[string]any {
+	contactCount, departmentCount, memberCount := snapshot.Counts()
+	return map[string]any{
+		"contacts":    contactCount,
+		"departments": departmentCount,
+		"members":     memberCount,
+	}
+}
+
+func (snapshot *Snapshot) treePayload() []map[string]any {
+	tree := []map[string]any{}
+	for _, node := range snapshot.Tree() {
+		tree = append(tree, departmentNodePayload(node))
+	}
+	return tree
 }
 
 // departmentNodePayload 把树节点转成 JSON；键名与 CLI 的 --json 一致。

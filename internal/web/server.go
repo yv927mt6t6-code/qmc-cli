@@ -14,6 +14,7 @@ import (
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/flow"
 	"qmc-attendance/internal/notify"
 	"qmc-attendance/internal/schedule"
@@ -60,6 +61,7 @@ func NewServer(cfg *config.Config, version string) *Server {
 	server.mux.HandleFunc("GET /{$}", indexHandler(version))
 	server.mux.HandleFunc("GET /api/status", server.handleStatus)
 	server.mux.HandleFunc("GET /api/list", server.handleList)
+	server.mux.HandleFunc("GET /api/contacts", server.handleContacts)
 	server.mux.HandleFunc("POST /api/checkin", server.handleCheckin)
 	server.mux.HandleFunc("POST /api/login", server.handleLogin)
 	server.mux.HandleFunc("GET /api/configs", server.handleConfigs)
@@ -173,6 +175,26 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		"locations": parsed.Locations,
 		"selected":  s.cfg.PlaceName,
 	})
+}
+
+func (server *Server) handleContacts(writer http.ResponseWriter, _ *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	reader, err := contacts.OpenReader(server.cfg.EnvFile)
+	if errors.Is(err, contacts.ErrNoData) {
+		writeError(writer, http.StatusNotFound, "暂无通讯录数据，请先运行 qmc login 或 qmc contacts --refresh")
+		return
+	}
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, "打开本地通讯录失败")
+		return
+	}
+	defer reader.Close()
+	snapshot, err := reader.Load()
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, "读取本地通讯录失败")
+		return
+	}
+	writeJSON(writer, http.StatusOK, snapshot.DirectoryPayload())
 }
 
 type checkinRequest struct {
