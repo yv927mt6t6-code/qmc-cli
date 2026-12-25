@@ -33,6 +33,10 @@ func OpenStore(envFile string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("初始化联系人数据库失败: %w", err)
 	}
+	if err := store.migratePhoneLookupTable(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("设置联系人数据库权限失败: %w", err)
@@ -191,6 +195,11 @@ func (s *Store) migrate() error {
 			department_id VARCHAR,
 			department_name VARCHAR
 		)`,
+		`CREATE TABLE IF NOT EXISTS contact_phones (
+			user_id VARCHAR PRIMARY KEY,
+			phone_number VARCHAR,
+			resolved_at TIMESTAMPTZ
+		)`,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.Exec(statement); err != nil {
@@ -200,7 +209,54 @@ func (s *Store) migrate() error {
 	return nil
 }
 
+func (s *Store) migratePhoneLookupTable() error {
+	if _, err := s.db.Exec(`INSERT INTO contact_phones (user_id, phone_number, resolved_at)
+		SELECT contact_id, phone_number, ?
+		FROM contacts
+		WHERE phone_number IS NOT NULL AND phone_number != ''
+		ON CONFLICT(user_id) DO NOTHING`, time.Now().UTC()); err != nil {
+		return fmt.Errorf("迁移联系人手机号失败: %w", err)
+	}
+	return nil
+}
+
 // DataPath returns the database path derived from an env file.
 func DataPath(envFile string) string {
 	return filepath.Join(filepath.Dir(envFile), "contacts.data")
+}
+
+// SavePhoneNumber stores a resolved phone number in the persistent lookup
+// table. It is keyed by user id and deliberately survives full contact syncs.
+func (s *Store) SavePhoneNumber(contactID, phone string) error {
+	if contactID == "" || phone == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`INSERT INTO contact_phones (user_id, phone_number, resolved_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET
+			phone_number = excluded.phone_number,
+			resolved_at = excluded.resolved_at`, contactID, phone, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("保存手机号失败: %w", err)
+	}
+	return nil
+}
+
+// ResolvePhoneNumber picks the complete phone field and persists it to the
+// writable contact store. Saving is best-effort: the caller still gets the
+// resolved number when the local database is unavailable.
+func ResolvePhoneNumber(detail *UserDetail, contactID string, envFile string) (string, error) {
+	phone := detail.Phone
+	if phone == "" {
+		phone = detail.PhoneNumber
+	}
+	if phone == "" {
+		return "", nil
+	}
+	store, err := OpenStore(envFile)
+	if err != nil {
+		return phone, fmt.Errorf("打开联系人数据库失败: %w", err)
+	}
+	defer store.Close()
+	return phone, store.SavePhoneNumber(contactID, phone)
 }
