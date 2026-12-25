@@ -3,6 +3,7 @@ package schedule
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +36,7 @@ func fakeCellar(t *testing.T) (string, string) {
 
 // 运行目录落在 Homebrew 版本目录里时，要改用稳定链接：
 // 版本目录会被 brew upgrade 换掉，稳定链接不会。
+// 链接不能展开成 Cellar 路径：plist 里要的就是 /<prefix>/bin/qmc 本身。
 func TestResolveRuntimePathsUsesStableHomebrewLink(t *testing.T) {
 	versionBin, stable := fakeCellar(t)
 	paths := resolveRuntimePaths(versionBin)
@@ -43,6 +45,19 @@ func TestResolveRuntimePathsUsesStableHomebrewLink(t *testing.T) {
 	}
 	if paths.WorkDir != filepath.Dir(stable) {
 		t.Fatalf("工作目录该是 %s，实际 %s", filepath.Dir(stable), paths.WorkDir)
+	}
+}
+
+// 稳定链接指向的版本目录虽然真实存在，但 plist 不能写那个版本路径：
+// brew upgrade 换掉目录后任务就失效了，所以要原样保留 <prefix>/bin/qmc。
+func TestResolveRuntimePathsKeepsStableLinkUnexpanded(t *testing.T) {
+	versionBin, stable := fakeCellar(t)
+	paths := resolveRuntimePaths(versionBin)
+	if strings.Contains(paths.Binary, "Cellar") {
+		t.Fatalf("plist 的二进制路径不该展开成 Cellar 路径：%s", paths.Binary)
+	}
+	if paths.Binary != stable {
+		t.Fatalf("二进制路径该原样是稳定链接 %s，实际 %s", stable, paths.Binary)
 	}
 }
 
