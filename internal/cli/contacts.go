@@ -243,7 +243,7 @@ func (v contactsView) showTree() int {
 	fmt.Println()
 	fmt.Println("部门树（直属人数 / 含子部门人数）：")
 	for _, node := range nodes {
-		fmt.Printf("%s（%d / %d）\n", node.DepartmentName, node.DirectCount, node.TotalCount)
+		fmt.Printf("%s[%s]（%d / %d）\n", node.DepartmentName, node.DepartmentID, node.DirectCount, node.TotalCount)
 		printDepartmentNodes(node.Children, "")
 	}
 	return 0
@@ -258,7 +258,7 @@ func printDepartmentNodes(nodes []contacts.DepartmentNode, prefix string) {
 			branch = "└─ "
 			childPrefix = prefix + "   "
 		}
-		fmt.Printf("%s%s%s（%d / %d）\n", prefix, branch, node.DepartmentName, node.DirectCount, node.TotalCount)
+		fmt.Printf("%s%s%s[%s]（%d / %d）\n", prefix, branch, node.DepartmentName, node.DepartmentID, node.DirectCount, node.TotalCount)
 		printDepartmentNodes(node.Children, childPrefix)
 	}
 }
@@ -313,7 +313,7 @@ func (v contactsView) showDepartment() int {
 	if v.options.Recursive {
 		scope = "含子部门"
 	}
-	fmt.Printf("部门：%s（id %s，%s 命中）\n", match.DepartmentName, match.DepartmentID, kind)
+	fmt.Printf("部门：%s[%s]（%s 命中）\n", match.DepartmentName, match.DepartmentID, kind)
 	fmt.Printf("路径：%s\n", match.Path)
 	fmt.Printf("直属 %d 人，含子部门共 %d 人；下面列出%s的 %d 人：\n",
 		match.DirectCount, match.TotalCount, scope, len(people))
