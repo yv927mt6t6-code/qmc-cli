@@ -120,7 +120,10 @@ func TestToolsList(t *testing.T) {
 			t.Errorf("%v 该有 inputSchema", tool["name"])
 		}
 	}
-	for _, want := range []string{"qmc_login", "qmc_status", "qmc_checkin", "qmc_list", "qmc_configs"} {
+	for _, want := range []string{
+		"qmc_login", "qmc_checkin_status", "qmc_checkin",
+		"qmc_checkin_list", "qmc_configs", "qmc_contacts",
+	} {
 		if !names[want] {
 			t.Errorf("工具清单里少了 %s", want)
 		}
@@ -128,6 +131,31 @@ func TestToolsList(t *testing.T) {
 	for _, retired := range []string{"qmc_locations", "qmc_configs_get", "qmc_configs_set"} {
 		if names[retired] {
 			t.Errorf("工具清单里不该再有 %s", retired)
+		}
+	}
+}
+
+// 工具名是对模型的契约，不能随手改：
+// CLI 的 `qmc status` / `qmc list` 与 MCP 工具名是两套，这里锁住 MCP 这套。
+func TestToolNamesContract(t *testing.T) {
+	want := []string{
+		"qmc_login",
+		"qmc_checkin_status",
+		"qmc_checkin",
+		"qmc_checkin_list",
+		"qmc_configs",
+		"qmc_contacts",
+	}
+	got := make([]string, 0, len(want))
+	for _, item := range toolDefinitions() {
+		got = append(got, item["name"].(string))
+	}
+	if len(got) != len(want) {
+		t.Fatalf("工具数量变了：应为 %v，实际 %v", want, got)
+	}
+	for index, name := range got {
+		if name != want[index] {
+			t.Fatalf("工具清单顺序或名字变了：应为 %v，实际 %v", want, got)
 		}
 	}
 }
@@ -276,7 +304,7 @@ func TestConfigsRequiresBothKeyAndValue(t *testing.T) {
 func TestRetiredToolNameSuggestsNewName(t *testing.T) {
 	server := newTestServer(t, "")
 	cases := map[string]string{
-		"qmc_locations":   "qmc_list",
+		"qmc_locations":   "qmc_checkin_list",
 		"qmc_configs_get": "qmc_configs",
 		"qmc_configs_set": "qmc_configs",
 	}

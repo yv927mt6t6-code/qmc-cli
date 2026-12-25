@@ -7,11 +7,19 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"qmc-attendance/internal/config"
 )
 
 // ErrNoData 表示 contacts.data 还不存在（或里面还没有联系人表）：
 // 一次都没同步过。查询侧不能假装有数据，由调用方提示用户先去同步。
 var ErrNoData = errors.New("还没有联系人数据")
+
+// SyncFunc 执行一次整表刷新；测试里换成假的，避免真的去撞服务端。
+type SyncFunc func(*config.Config) (SyncResult, error)
+
+// querySync 默认走 auth.SyncContacts；为避免 import 环，
+// 这里由 MCP 层注入真正的同步函数。
 
 // Reader 只读打开 contacts.data 做查询。它不建表、不写盘，
 // 写入与整表重建仍然只有 Store 一条路。
@@ -557,4 +565,18 @@ func (s *Snapshot) DepartmentsOf(contactID string) []Membership {
 		return nil
 	}
 	return append([]Membership{}, s.People[index].Departments...)
+}
+
+// QueryParams 是 qmc_contacts 的参数，与 CLI 的 flags 一一对应。
+type QueryParams struct {
+	// Department 是部门名或部门 id；给了解决部门的人。
+	Department string
+	// Search 是按姓名 / 手机号 / 用户 id 搜人的关键字。
+	Search string
+	// Recursive 配合 Department：把子部门的人也算进来。
+	Recursive bool
+	// Refresh 为真时先整表刷新联系人数据，再查询。
+	Refresh bool
+	// ShowPhone 为真时给完整手机号，默认打码。
+	ShowPhone bool
 }

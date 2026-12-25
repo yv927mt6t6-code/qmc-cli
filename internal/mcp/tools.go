@@ -1,11 +1,13 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/flow"
 	"qmc-attendance/internal/workday"
 	"strings"
@@ -45,7 +47,7 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 		{
-			Name:        "qmc_status",
+			Name:        "qmc_checkin_status",
 			Description: "看今天的签到记录、当前该打哪个场次，以及凭据是否可用。只读，不会签到。",
 			Properties:  map[string]any{},
 		},
@@ -64,7 +66,7 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 		{
-			Name:        "qmc_list",
+			Name:        "qmc_checkin_list",
 			Description: "列出可签到的考勤点，含名称、中心经纬度与允许半径。只读。",
 			Properties:  map[string]any{},
 		},
@@ -79,6 +81,32 @@ func toolDefinitions() []map[string]any {
 				"value": map[string]any{
 					"type":        "string",
 					"description": "要写入的值。与 key 一起给出才会修改配置项",
+				},
+			},
+		},
+		{
+			Name:        "qmc_contacts",
+			Description: "查登录时同步下来的联系人数据，全程只读。不带参数给部门树；给 department 看某个部门的人；给 search 按姓名、手机号或用户 id 搜人。手机号默认打码，show_phone 为 true 才给完整的。",
+			Properties: map[string]any{
+				"department": map[string]any{
+					"type":        "string",
+					"description": "部门名或部门 id，给了解决这个部门的人；模糊匹配到多个部门时只返回候选列表",
+				},
+				"search": map[string]any{
+					"type":        "string",
+					"description": "按姓名、手机号或用户 id 搜人的关键字",
+				},
+				"recursive": map[string]any{
+					"type":        "boolean",
+					"description": "配合 department：把子部门的人也算进来，默认 false",
+				},
+				"refresh": map[string]any{
+					"type":        "boolean",
+					"description": "先重新登录并整表重建联系人数据，再查询；会真的发请求，默认 false",
+				},
+				"show_phone": map[string]any{
+					"type":        "boolean",
+					"description": "返回完整手机号；默认打码成 138****0000",
 				},
 			},
 		},
@@ -104,7 +132,8 @@ func toolDefinitions() []map[string]any {
 // retiredTools 记着已经改过名的旧工具名：
 // 老客户端还按旧名调用时，告诉他该换哪个名字。
 var retiredTools = map[string]string{
-	"qmc_locations":   "qmc_list",
+	"qmc_locations":   "qmc_checkin_list",
+	"qmc_status":      "qmc_checkin_status",
 	"qmc_configs_get": "qmc_configs",
 	"qmc_configs_set": "qmc_configs",
 }
@@ -114,14 +143,16 @@ func (s *Server) callTool(name string, arguments map[string]any) (string, bool) 
 	switch name {
 	case "qmc_login":
 		return s.toolLogin(arguments)
-	case "qmc_status":
+	case "qmc_checkin_status":
 		return s.toolStatus()
 	case "qmc_checkin":
 		return s.toolCheckin(arguments)
-	case "qmc_list":
+	case "qmc_checkin_list":
 		return s.toolList()
 	case "qmc_configs":
 		return s.toolConfigs(arguments)
+	case "qmc_contacts":
+		return s.toolContacts(arguments)
 	default:
 		if fresh, ok := retiredTools[name]; ok {
 			return fmt.Sprintf("没有这个工具：%s，已改名为 %s，请改用 %s。", name, fresh, fresh), true
@@ -349,4 +380,39 @@ func slotName(slot int) string {
 		return "下班卡"
 	}
 	return "上班卡"
+}
+
+// contactSync 是 qmc_contacts 的 refresh 用到的同步函数。
+// 是变量：测试里换成假的，单元测试不许联网。
+var contactSync = auth.SyncContacts
+
+// toolContacts 查联系人数据：树、部门的人、关键字搜人。
+// 结果统一是 JSON，手机号默认打码。
+func (s *Server) toolContacts(arguments map[string]any) (string, bool) {
+	department, _ := stringArg(arguments, "department")
+	search, _ := stringArg(arguments, "search")
+	result, err := contacts.QueryMCP(s.cfg, contacts.QueryParams{
+		Department: strings.TrimSpace(department),
+		Search:     strings.TrimSpace(search),
+		Recursive:  argBool(arguments, "recursive"),
+		Refresh:    argBool(arguments, "refresh"),
+		ShowPhone:  argBool(arguments, "show_phone"),
+	}, contactSync)
+	if err != nil {
+		// 查询本身没失败（比如匹配到多个部门）时也把结果带上：
+		// 错误文本说明下一步，模型还能拿到候选列表。
+		if result != nil {
+			encoded, encodeErr := json.Marshal(result)
+			if encodeErr != nil {
+				return fmt.Sprintf("整理联系人结果失败: %v；%v", encodeErr, err), true
+			}
+			return fmt.Sprintf("%v\n%s", err, string(encoded)), true
+		}
+		return err.Error(), true
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Sprintf("整理联系人结果失败: %v", err), true
+	}
+	return string(encoded), false
 }
