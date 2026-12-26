@@ -14,8 +14,8 @@ func ParseClockTime(value string) (time.Duration, error) {
 	}
 	nums := make([]int, len(parts))
 	for i, part := range parts {
-		number, err := strconv.Atoi(part)
-		if err != nil {
+		number, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || number < 0 || number > 59 || (i == 0 && number > 23) {
 			return 0, fmt.Errorf("时刻格式不对: %q", value)
 		}
 		nums[i] = number

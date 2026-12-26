@@ -133,6 +133,9 @@ func TestSyncContactsReportsSyncFailure(t *testing.T) {
 	}
 	defer func() { contactsSync = originalSync }()
 
+	if token, err := EnsureToken(cfg, false); err != nil || token != "token" || cfg.Token != token {
+		t.Fatal("同步失败不应丢失新 token")
+	}
 	if _, err := SyncContacts(cfg); err == nil {
 		t.Fatal("同步失败时刷新必须报错")
 	} else if !errors.Is(err, syncErr) {
@@ -145,5 +148,43 @@ func TestSyncContactsWithoutCredentialReportsNotLoggedIn(t *testing.T) {
 	cfg := &config.Config{}
 	if _, err := SyncContacts(cfg); !errors.Is(err, ErrNotLoggedIn) {
 		t.Fatalf("该报 ErrNotLoggedIn，实际 %v", err)
+	}
+}
+
+type departmentReply string
+
+func (reply departmentReply) GetSeal(string) ([]byte, error) { return []byte(reply), nil }
+func TestIncompleteDepartmentTree(test *testing.T) {
+	for _, reply := range []departmentReply{`{"code":500,"data":{}}`, `{"data":{"departUserList":{"hasNext":true}}}`} {
+		if departments, members, err := fetchDepartmentTree(api.OrgInfo{OrgID: "example"}, reply); err == nil || departments != nil || members != nil {
+			test.Fatal("异常响应不能发布部分通讯录")
+		}
+	}
+}
+func TestMaskedOutage(test *testing.T) {
+	for _, reason := range []string{"网络请求失败", "请求超时"} {
+		if !isServiceOutage(reason) {
+			test.Fatal("网络异常不应触发重新登录")
+		}
+	}
+}
+
+func TestWarmupAttemptsRenewal(test *testing.T) {
+	cfg, err := config.LoadFrom(test.TempDir() + "/.env")
+	if err != nil {
+		test.Fatal(err)
+	}
+	cfg.Token = makeJWT(test, 4102444800)
+	cfg.Phone, cfg.Password = "13800000000", "示例"
+	original := loginWithPassword
+	defer func() { loginWithPassword = original }()
+	calls := 0
+	loginWithPassword = func(*config.Config, string, string) (string, string, error) {
+		calls++
+		return "", "", errors.New("示例错误")
+	}
+	token, message := WarmupToken(cfg, 1e6)
+	if calls != 1 || token != cfg.Token || message != "保活失败：示例错误" {
+		test.Fatal("临近过期应主动刷新，失败不能误报为缓存命中")
 	}
 }

@@ -60,3 +60,14 @@ func TestClockString(t *testing.T) {
 		t.Errorf("String() = %q，应为 08:05", got)
 	}
 }
+
+func TestRejectOutOfRange(test *testing.T) {
+	for _, value := range []string{"24:01", "08:60", "08:00:60", "08:00:xx", "-1:00"} {
+		if _, ok := ParseClock(value); ok {
+			test.Errorf("ParseClock 接受非法时刻 %q", value)
+		}
+		if _, err := ParseClockTime(value); err == nil {
+			test.Errorf("ParseClockTime 接受非法时刻 %q", value)
+		}
+	}
+}

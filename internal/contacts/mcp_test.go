@@ -253,3 +253,13 @@ func TestQueryMCPWithoutDataExplains(t *testing.T) {
 		t.Fatalf("该提示先去登录或刷新: %v", err)
 	}
 }
+
+func TestLocalQueryWithOwner(test *testing.T) {
+	cfg := mcpFixture(test)
+	cfg.OwnContactID = "example-owner"
+	for _, params := range []QueryParams{{}, {Search: "张三", ShowPhone: true}} {
+		if _, err := QueryMCP(cfg, params, nil); err != nil {
+			test.Fatalf("本地查询应直接读取快照: %v", err)
+		}
+	}
+}

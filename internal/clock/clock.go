@@ -3,8 +3,7 @@ package clock
 import (
 	"cmp"
 	"fmt"
-	"strconv"
-	"strings"
+	"time"
 )
 
 // MinutesOf 把 "HH:MM" 换算成当天第几分钟；解析不了返回 -1。
@@ -28,19 +27,11 @@ func (c Clock) String() string { return fmt.Sprintf("%02d:%02d", c.Hour, c.Minut
 
 // ParseClock 解析 "HH:MM" 或 "HH:MM:SS"。
 func ParseClock(text string) (Clock, bool) {
-	parts := strings.Split(strings.TrimSpace(text), ":")
-	if len(parts) < 2 || len(parts) > 3 {
-		return Clock{}, false
-	}
-	hour, err := strconv.Atoi(strings.TrimSpace(parts[0]))
+	duration, err := ParseClockTime(text)
 	if err != nil {
 		return Clock{}, false
 	}
-	minute, err := strconv.Atoi(strings.TrimSpace(parts[1]))
-	if err != nil {
-		return Clock{}, false
-	}
-	return Clock{Hour: hour, Minute: minute}, true
+	return Clock{Hour: int(duration / time.Hour), Minute: int(duration/time.Minute) % 60}, true
 }
 
 // CompareClock 按「时:分」比较两个时刻。

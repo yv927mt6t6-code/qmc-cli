@@ -1,0 +1,108 @@
+package config
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+var identityKeys = []string{"QMC_PASSWORD", "QMC_ATTENDANCE_TOKEN", "QMC_ORG_ID", "QMC_ORG_NAME", "QMC_OWN_CONTACT_ID"}
+
+func effectiveValues(file map[string]string) map[string]string {
+	values := maps.Clone(file)
+	if phone, set := os.LookupEnv("QMC_PHONE"); set && strings.TrimSpace(phone) != strings.TrimSpace(file["QMC_PHONE"]) {
+		for _, key := range identityKeys {
+			delete(values, key)
+		}
+	}
+	for _, item := range os.Environ() {
+		if key, value, found := splitEnviron(item); found {
+			values[key] = value
+		}
+	}
+	return values
+}
+
+func mergeIdentity(base, file, changes map[string]string, remove []string) error {
+	phone, switching := changes["QMC_PHONE"]
+	switching = switching || slices.Contains(remove, "QMC_PHONE")
+	for _, key := range identityKeys {
+		_, changed := changes[key]
+		if (changed || slices.Contains(remove, key)) && !switching && base["QMC_PHONE"] != file["QMC_PHONE"] {
+			return errors.New("配置账号已变化，请重新操作")
+		}
+	}
+	if switching && strings.TrimSpace(phone) != strings.TrimSpace(file["QMC_PHONE"]) {
+		for _, key := range identityKeys {
+			delete(file, key)
+		}
+	}
+	return nil
+}
+
+func (c *Config) Refresh() error {
+	if c.EnvFile == "" || c.base == nil {
+		return nil
+	}
+	fresh, err := LoadFrom(c.EnvFile)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(c.base, fresh.base) {
+		fresh.ProjectDir = c.ProjectDir
+		fresh.LogDir = c.LogDir
+		*c = *fresh
+	}
+	return nil
+}
+
+func (c *Config) ForLogin(phone, password string) Config {
+	candidate := *c
+	if strings.TrimSpace(phone) != strings.TrimSpace(c.Phone) {
+		candidate.Token, candidate.OwnContactID, candidate.OrgID, candidate.OrgName = "", "", "", ""
+	}
+	candidate.Phone, candidate.Password = strings.TrimSpace(phone), password
+	return candidate
+}
+
+func (c *Config) ContactPath() string {
+	phone := strings.TrimSpace(c.Phone)
+	if phone == "" && c.Token == "" {
+		return c.EnvFile
+	}
+	identity := "phone:" + phone
+	if phone == "" {
+		identity = "token:" + c.Token
+	}
+	return filepath.Join(filepath.Dir(c.EnvFile), "accounts", fmt.Sprintf("%x", sha256.Sum256([]byte(identity))), filepath.Base(c.EnvFile))
+}
+
+func (c *Config) SaveLogin(token string, savePassword bool) error {
+	if token == "" {
+		return errors.New("登录未返回有效凭据")
+	}
+	updates := map[string]string{"QMC_ATTENDANCE_TOKEN": token}
+	if c.Phone != "" {
+		updates["QMC_PHONE"] = c.Phone
+	}
+	if savePassword {
+		updates["QMC_PASSWORD"] = c.Password
+	}
+	if c.OrgID != "" {
+		updates["QMC_ORG_ID"] = c.OrgID
+		updates["QMC_ORG_NAME"] = c.OrgName
+	}
+	password := c.Password
+	if err := c.apply(updates, nil, true); err != nil {
+		return err
+	}
+	if !savePassword {
+		c.Password = password
+	}
+	return nil
+}

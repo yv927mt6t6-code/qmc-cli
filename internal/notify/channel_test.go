@@ -329,3 +329,17 @@ func captureLog(t *testing.T, fn func()) string {
 	reader.Close()
 	return string(data)
 }
+
+func TestWebhookBusinessFailure(test *testing.T) {
+	for _, response := range []string{`{"errcode":123,"errmsg":"demo-sensitive"}`, `{"code":123}`, `<html>error</html>`} {
+		server, _ := startWebhookServer(test, http.StatusOK, response)
+		output := captureLog(test, func() {
+			if postWebhook("Feishu", server.URL, map[string]string{}) {
+				test.Error("业务失败不应报告通知成功")
+			}
+		})
+		if strings.Contains(output, "demo-sensitive") {
+			test.Error("不应记录响应内容")
+		}
+	}
+}

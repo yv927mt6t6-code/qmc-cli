@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 响应体可能是 base64，也可能是明文 JSON，两种都得能解析。
@@ -94,5 +95,16 @@ func TestNewHTTPClientHasTimeout(t *testing.T) {
 	client := NewHTTPClient(3 * 1000 * 1000 * 1000)
 	if client == nil {
 		t.Fatal("NewHTTPClient 返回了 nil")
+	}
+}
+
+func TestNoResponseEcho(test *testing.T) {
+	var target any
+	if err := DecodeDecodedBody([]byte("invalid-private-example!"), &target); err == nil || strings.Contains(err.Error(), "private-example") {
+		test.Fatal("响应正文不应出现在错误里")
+	}
+	_, _, _, err := NewHTTPClient(time.Second).DoJSON("GET", "unsupported://example.invalid/private-example", nil, nil, "")
+	if err == nil || strings.Contains(err.Error(), "private-example") {
+		test.Fatal("请求地址不应出现在错误里")
 	}
 }

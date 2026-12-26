@@ -160,14 +160,10 @@ func TestRunContactsDepartmentMasksPhoneByDefault(t *testing.T) {
 // --show-phone 才显示完整手机号。
 func TestRunContactsShowPhoneRevealsFullNumber(t *testing.T) {
 	cfg := contactsFixture(t)
-	originalLogin := loginForToken
-	loginForToken = func(*config.Config) (string, string, error) {
-		return "test-ticket", "test-token", nil
-	}
-	defer func() { loginForToken = originalLogin }()
 	originalResolver := newPhoneResolver
-	newPhoneResolver = func(*config.Config) (*phoneResolver, error) {
-		return &phoneResolver{}, nil
+	newPhoneResolver = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
+		t.Fatal("本地查询不应登录")
+		return nil, nil
 	}
 	defer func() { newPhoneResolver = originalResolver }()
 	var code int
@@ -597,5 +593,65 @@ func TestRunContactsLookupPhoneJSON(t *testing.T) {
 	}
 	if miss.Hint == "" {
 		t.Fatalf("没命中时该带提示：%+v", miss)
+	}
+}
+
+func TestBackfillNoDataDoesNotLogin(test *testing.T) {
+	cfg, err := config.LoadFrom(test.TempDir() + "/.env")
+	if err != nil {
+		test.Fatal(err)
+	}
+	cfg.OwnContactID = "example"
+	original := newPhoneResolver
+	defer func() { newPhoneResolver = original }()
+	newPhoneResolver = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
+		test.Fatal("无本地数据不应登录")
+		return nil, nil
+	}
+	if _, _, err := syncMissingPhones(cfg); err == nil {
+		test.Fatal("无数据不能报成功")
+	}
+}
+
+func TestCLIPhoneOnDemand(test *testing.T) {
+	cfg := contactsFixture(test)
+	store, err := contacts.OpenStore(cfg.EnvFile)
+	if err != nil {
+		test.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.ReplaceAll([]contacts.Contact{{ContactID: "a", UserName: "示例甲"}, {ContactID: "b", UserName: "示例乙"}, {ContactID: "c", UserName: "其他"}}, nil, nil); err != nil {
+		test.Fatal(err)
+	}
+	original := newPhoneResolver
+	defer func() { newPhoneResolver = original }()
+	prepared, calls := 0, 0
+	newPhoneResolver = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
+		prepared++
+		return func(id string) (*contacts.UserDetail, error) {
+			calls++
+			if id == "c" {
+				test.Fatal("不能补查询范围外的号码")
+			}
+			return &contacts.UserDetail{UserID: id, PhoneNumber: map[string]string{"a": "13800000011", "b": "13800000012"}[id]}, nil
+		}, nil
+	}
+	run := func(options Options) string {
+		return captureStdout(test, func() {
+			if RunContacts(cfg, options) != 0 {
+				test.Error("查询应成功")
+			}
+		})
+	}
+	run(Options{ShowPhone: true})
+	run(Options{Search: "示例"})
+	if prepared != 0 {
+		test.Fatal("查树或打码查询不应登录")
+	}
+	for _, jsonOut := range []bool{true, false} {
+		output := run(Options{Search: "示例", ShowPhone: true, JSONOut: jsonOut})
+		if !strings.Contains(output, "13800000011") || !strings.Contains(output, "13800000012") || prepared != 1 || calls != 2 {
+			test.Fatal("只应登录一次且只补匹配到的缺号，后续使用本地缓存")
+		}
 	}
 }

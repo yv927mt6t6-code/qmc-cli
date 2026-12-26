@@ -41,14 +41,10 @@ func RefreshOrgInfo(cfg *config.Config, ticket string) (api.OrgInfo, error) {
 	if err != nil {
 		return api.OrgInfo{}, err
 	}
-	values := map[string]string{"QMC_ORG_ID": org.OrgID}
-	if org.OrgName != "" {
-		values["QMC_ORG_NAME"] = org.OrgName
-	}
+	values := map[string]string{"QMC_ORG_ID": org.OrgID, "QMC_ORG_NAME": org.OrgName}
 	if err := config.UpdateFile(cfg, values); err != nil {
 		return org, fmt.Errorf("保存组织信息失败: %w", err)
 	}
-	// UpdateFile 只更新 .env 里的值，结构体字段要自己同步一份。
 	cfg.OrgID = org.OrgID
 	cfg.OrgName = org.OrgName
 	return org, nil

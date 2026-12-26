@@ -126,9 +126,10 @@ func Plan(cfg *config.Config, now time.Time) RandomStartPlan {
 		if errStart != nil || errEnd != nil {
 			continue
 		}
-		dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-		start := dayStart.Add(startDuration)
-		end := dayStart.Add(endDuration)
+		wallTime := func(offset time.Duration) time.Time {
+			return time.Date(now.Year(), now.Month(), now.Day(), int(offset/time.Hour), int(offset/time.Minute)%60, int(offset/time.Second)%60, 0, now.Location())
+		}
+		start, end := wallTime(startDuration), wallTime(endDuration)
 		if now.After(end) || now.Before(start.Add(-time.Duration(cfg.WindowLead)*time.Second)) {
 			continue
 		}
@@ -141,7 +142,7 @@ func Plan(cfg *config.Config, now time.Time) RandomStartPlan {
 			return RandomStartPlan{}
 		}
 		target := start.Add(time.Duration(number.Int64()) * time.Second)
-		delay := int(target.Sub(now).Seconds())
+		delay := int((target.Sub(now) + time.Second - 1) / time.Second)
 		if delay < 0 {
 			delay = 0
 		}

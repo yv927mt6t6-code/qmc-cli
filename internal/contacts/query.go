@@ -172,31 +172,42 @@ type memberRow struct {
 
 // Load 把基础表和持久化手机号表读成一份快照。
 func (r *Reader) Load() (*Snapshot, error) {
-	departments, err := r.loadDepartments()
+	tx, err := r.db.Begin()
 	if err != nil {
 		return nil, err
 	}
-	people, err := r.loadPeople()
+	defer tx.Rollback()
+	reader := snapshotReader{tx}
+	departments, err := reader.loadDepartments()
 	if err != nil {
 		return nil, err
 	}
-	members, err := r.loadMembers()
+	people, err := reader.loadPeople()
 	if err != nil {
 		return nil, err
 	}
-	phones, err := r.loadPhoneNumbers()
+	members, err := reader.loadMembers()
+	if err != nil {
+		return nil, err
+	}
+	phones, err := reader.loadPhoneNumbers()
 	if err != nil {
 		return nil, err
 	}
 	for index := range people {
-		if phone := phones[people[index].ContactID]; phone != "" {
+		if phone := phones[people[index].ContactID]; phone != "" && strings.TrimSpace(people[index].PhoneNumber) == "" {
 			people[index].PhoneNumber = phone
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return newSnapshot(departments, people, members), nil
 }
 
-func (r *Reader) loadDepartments() ([]Department, error) {
+type snapshotReader struct{ db *sql.Tx }
+
+func (r snapshotReader) loadDepartments() ([]Department, error) {
 	rows, err := r.db.Query(`SELECT COALESCE(department_id, ''), COALESCE(parent_id, ''),
 		COALESCE(department_name, '') FROM departments`)
 	if err != nil {
@@ -220,7 +231,7 @@ func (r *Reader) loadDepartments() ([]Department, error) {
 	return result, nil
 }
 
-func (r *Reader) loadPhoneNumbers() (map[string]string, error) {
+func (r snapshotReader) loadPhoneNumbers() (map[string]string, error) {
 	exists, err := r.tableExists("contact_phones")
 	if err != nil {
 		return nil, err
@@ -251,7 +262,7 @@ func (r *Reader) loadPhoneNumbers() (map[string]string, error) {
 	return result, nil
 }
 
-func (r *Reader) tableExists(name string) (bool, error) {
+func (r snapshotReader) tableExists(name string) (bool, error) {
 	var count int
 	if err := r.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&count); err != nil {
 		return false, fmt.Errorf("读取联系人数据库失败: %w", err)
@@ -259,7 +270,7 @@ func (r *Reader) tableExists(name string) (bool, error) {
 	return count > 0, nil
 }
 
-func (r *Reader) loadPeople() ([]Person, error) {
+func (r snapshotReader) loadPeople() ([]Person, error) {
 	rows, err := r.db.Query(`SELECT COALESCE(contact_id, ''), COALESCE(user_name, ''),
 		COALESCE(contact_name, ''), COALESCE(phone_number, '') FROM contacts`)
 	if err != nil {
@@ -283,7 +294,7 @@ func (r *Reader) loadPeople() ([]Person, error) {
 	return result, nil
 }
 
-func (r *Reader) loadMembers() ([]memberRow, error) {
+func (r snapshotReader) loadMembers() ([]memberRow, error) {
 	rows, err := r.db.Query(`SELECT COALESCE(contact_id, ''), COALESCE(department_id, ''),
 		COALESCE(department_name, '') FROM contact_members`)
 	if err != nil {
@@ -424,6 +435,7 @@ func (s *Snapshot) index() {
 	// 成环的部门从任何根都走不到：剩下的当根再走一遍，保证不丢部门。
 	for _, department := range s.Departments {
 		if !seen[department.DepartmentID] {
+			s.roots = append(s.roots, department.DepartmentID)
 			s.walk(department.DepartmentID, "", "", seen)
 		}
 	}
@@ -643,5 +655,6 @@ type QueryParams struct {
 	// Refresh 为真时先整表刷新联系人数据，再查询。
 	Refresh bool
 	// ShowPhone 为真时给完整手机号，默认打码。
-	ShowPhone bool
+	ShowPhone      bool
+	PrepareDetails DetailFactory
 }

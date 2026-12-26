@@ -74,7 +74,7 @@ func HasCredential(cfg *config.Config) bool {
 // isServiceOutage 判断探测失败是否像服务端/网络临时故障。
 // 网关 503 时考勤接口会连带报错，此时沿用现有 token，不做无谓的重新登录。
 func isServiceOutage(reason string) bool {
-	markers := []string{"Mismatched hr", "HTTP 50", "Service Temporarily Unavailable", "connection refused", "connection reset", "EOF", "Client.Timeout", "proxyconnect", "no such host", "network is unreachable"}
+	markers := []string{"网络请求失败", "请求超时", "响应解析失败", "读取响应失败", "Mismatched hr", "HTTP 50", "Service Temporarily Unavailable", "connection refused", "connection reset", "EOF", "Client.Timeout", "proxyconnect", "no such host", "network is unreachable"}
 	for _, marker := range markers {
 		if strings.Contains(reason, marker) {
 			return true
@@ -132,32 +132,39 @@ func SyncContacts(cfg *config.Config) (contacts.SyncResult, error) {
 	if token != "" {
 		// 顺手把刚换到的考勤 token 写回 .env，免得刷新完还留着旧 token。
 		// 写不进去不影响联系人数据，只记一行详细日志。
-		if saveErr := config.SaveValue(cfg, "QMC_ATTENDANCE_TOKEN", token); saveErr != nil {
+		if saveErr := cfg.SaveLogin(token, false); saveErr != nil {
 			log.Verbose(fmt.Sprintf("保存考勤 token 失败：%v", saveErr))
 		}
 	}
 	return result, err
 }
 
+func loginCredentials(cfg *config.Config) (string, string, error) {
+	phone := strings.TrimSpace(cfg.Phone)
+	password := strings.TrimSpace(cfg.Password)
+	if phone == "" || password == "" {
+		return "", "", newNotLoggedInError("没有可用的登录凭据（.env 里需要 QMC_PHONE 与 QMC_PASSWORD）")
+	}
+	return loginWithPassword(cfg, phone, password)
+}
+
+func LoginForContactDetails(cfg *config.Config) (string, error) {
+	ticket, _, err := loginCredentials(cfg)
+	return ticket, err
+}
+
 // loginAndSyncContacts 是「登录 + 顺手同步联系人」这条链的唯一实现：
 // 登录换票据与考勤 token，用票据取组织信息，再用票据全量重建联系人。
 // 联系人同步失败不影响登录，错误里带着「登录已成功」。
 func loginAndSyncContacts(cfg *config.Config) (string, string, contacts.SyncResult, error) {
-	phone := strings.TrimSpace(cfg.Phone)
-	password := strings.TrimSpace(cfg.Password)
-	if phone == "" || password == "" {
-		return "", "", contacts.SyncResult{}, newNotLoggedInError("没有可用的登录凭据（.env 里需要 QMC_PHONE 与 QMC_PASSWORD）")
-	}
-	ticket, token, err := loginWithPassword(cfg, phone, password)
+	ticket, token, err := loginCredentials(cfg)
 	if err != nil {
 		return "", "", contacts.SyncResult{}, err
 	}
-	// 登录成功就顺手把组织信息取回来存进 .env：之后要用就从 .env 读，
-	// 不用再连一次密信接口。取不到不影响登录 —— 组织信息只影响展示。
-	if _, err := RefreshOrgInfo(cfg, ticket); err != nil {
-		log.Verbose(fmt.Sprintf("取组织信息失败，先用考勤接口给的值：%v", err))
+	if org, err := fetchOrg(cfg, ticket); err == nil {
+		cfg.OrgID, cfg.OrgName = org.OrgID, org.OrgName
 	} else {
-		log.Verbose("组织信息已写入 .env")
+		log.Verbose("取组织信息失败，继续使用当前账号资料")
 	}
 	// 联系人同步失败不影响登录，但必须在调用方看到明确的状态错误。
 	result, syncErr := contactsSync(cfg, ticket)
@@ -203,6 +210,11 @@ func loginByPassword(cfg *config.Config, phone, password, appID, clientID string
 	return newTicket, token, nil
 }
 
+func ContactSyncFailed(token string, err error) bool {
+	var syncErr contacts.LoginError
+	return token != "" && errors.As(err, &syncErr)
+}
+
 // EnsureToken 保证拿到可用的考勤 token：能用就用，不能就先续期。
 func EnsureToken(cfg *config.Config, probe bool) (string, error) {
 	token := cfg.Token
@@ -215,17 +227,24 @@ func EnsureToken(cfg *config.Config, probe bool) (string, error) {
 		log.Info("探测失败像是服务端故障，不做无谓的重新登录，沿用现有 token")
 		return token, nil
 	}
-	log.Info("token 不可用，用账号密码重新登录换新的")
-	newToken, err := LoginForToken(cfg)
-	if err != nil {
-		if token == "" {
-			return "", err
-		}
-		log.Info(fmt.Sprintf("登录失败，继续沿用现有 token：%v", err))
+	newToken, err := renewToken(cfg)
+	if err != nil && token != "" && newToken == "" {
+		log.Info("登录失败，继续沿用现有 token")
 		return token, nil
 	}
-	if err := config.SaveValue(cfg, "QMC_ATTENDANCE_TOKEN", newToken); err != nil {
+	return newToken, err
+}
+
+func renewToken(cfg *config.Config) (string, error) {
+	log.Info("用账号密码重新登录换新的 token")
+	newToken, err := LoginForToken(cfg)
+	if ContactSyncFailed(newToken, err) {
+		log.Info("登录成功，但联系人同步失败")
+	} else if err != nil {
 		return "", err
+	}
+	if err := cfg.SaveLogin(newToken, false); err != nil {
+		return newToken, err
 	}
 	if expiry, ok := JWTExpiry(newToken); ok {
 		log.Info(fmt.Sprintf("已获取新的考勤 token，有效期至 %s，已写入 .env", time.Unix(expiry, 0).Format("2006-01-02 15:04")))
@@ -241,7 +260,7 @@ func WarmupToken(cfg *config.Config, aheadHours float64) (string, string) {
 		return token, ""
 	}
 	log.Info("🔧 非工作日保活：token 临近过期，先换一枚新的")
-	newToken, err := EnsureToken(cfg, false)
+	newToken, err := renewToken(cfg)
 	if err != nil {
 		return token, fmt.Sprintf("保活失败：%v", err)
 	}

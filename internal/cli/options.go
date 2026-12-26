@@ -25,12 +25,5 @@ type Options struct {
 	Refresh       bool
 	ShowPhone     bool
 	SyncPhones    bool
-	Person        string
-	Group         string
-	Message       string
-	UserID        string
-	GroupID       string
-	MsgID         string
-	MsgTime       string
 	ReadOnly      bool
 }

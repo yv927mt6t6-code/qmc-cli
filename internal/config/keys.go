@@ -48,6 +48,7 @@ var AllowedKeys = []KeySpec{
 	{Key: "QMC_PHONE", Group: "账号与登录", Description: "登录用的手机号", Secret: true},
 	{Key: "QMC_PASSWORD", Group: "账号与登录", Description: "登录密码", Secret: true},
 	{Key: "QMC_ATTENDANCE_TOKEN", Group: "账号与登录", Description: "考勤 token，qmc login 会自动写入", Secret: true},
+	{Key: "QMC_OWN_CONTACT_ID", Group: "账号与登录", Description: "本人联系人 id，补号时使用", Secret: true},
 	{Key: "QMC_ORG_ID", Group: "账号与登录", Description: "当前组织 id，qmc login 会自动写入"},
 	{Key: "QMC_ORG_NAME", Group: "账号与登录", Description: "当前组织名称，qmc login 会自动写入"},
 	{Key: "QMC_ATTENDANCE_REFERER", Group: "账号与登录", Description: "请求头里的 referer，一般不用改"},

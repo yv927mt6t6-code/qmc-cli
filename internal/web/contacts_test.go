@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
 )
 
@@ -111,5 +112,57 @@ func TestContactsMissingAndInvalidDatabase(test *testing.T) {
 	failure := getContacts(test, server)
 	if failure.code != http.StatusInternalServerError || strings.Contains(failure.body, "contacts.data") || strings.Contains(failure.body, "SQL") {
 		test.Fatal("数据库不可读时应返回 500，且不暴露内部错误细节")
+	}
+}
+
+func TestWebPhoneOnDemand(test *testing.T) {
+	cfg := testConfig(test, "")
+	store, err := contacts.OpenStore(cfg.EnvFile)
+	if err != nil {
+		test.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.ReplaceAll([]contacts.Contact{{ContactID: "new", UserName: "示例甲"}, {ContactID: "known", PhoneNumber: "13800000012"}}, nil, nil); err != nil {
+		test.Fatal(err)
+	}
+	server := NewServer(cfg, "test")
+	prepared, calls := 0, 0
+	server.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
+		prepared++
+		return func(id string) (*contacts.UserDetail, error) {
+			calls++
+			if id != "new" {
+				test.Fatal("不应查已有号码")
+			}
+			return &contacts.UserDetail{UserID: id, Phone: "13800000011"}, nil
+		}, nil
+	}
+	getDirectory := func(query string) string {
+		request, err := http.NewRequest(http.MethodGet, "/api/contacts"+query, nil)
+		if err != nil {
+			test.Fatal(err)
+		}
+		response := &responseRecorder{}
+		server.Handler().ServeHTTP(response, request)
+		if response.code != http.StatusOK {
+			test.Fatal("目录查询失败")
+		}
+		return response.body
+	}
+	if !strings.Contains(getDirectory("?show_phone=true"), "138****0012") {
+		test.Fatal("缺本人 ID 时仍须打码")
+	}
+	cfg.OwnContactID = "self"
+	if !strings.Contains(getDirectory(""), "138****0012") || prepared != 0 {
+		test.Fatal("默认查目录不登录")
+	}
+	for range 2 {
+		body := getDirectory("?show_phone=true")
+		if !strings.Contains(body, "13800000011") || !strings.Contains(body, "13800000012") || calls != 1 || prepared != 1 {
+			test.Fatal("显式显示时仅补缺失号码并缓存")
+		}
+	}
+	if !strings.Contains(getDirectory(""), "138****0011") {
+		test.Fatal("缓存号码默认仍打码")
 	}
 }

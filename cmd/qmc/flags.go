@@ -12,7 +12,6 @@ import (
 var knownCommands = []string{
 	"auto", "checkin",
 	"doctor", "status", "list", "contacts",
-	"urgent",
 	"configs",
 	"login",
 	"notify-test", "schedule", "version",
@@ -78,13 +77,6 @@ type flagSet struct {
 	refresh       *bool
 	showPhone     *bool
 	syncPhones    *bool
-	person        *string
-	group         *string
-	message       *string
-	userID        *string
-	groupID       *string
-	msgID         *string
-	msgTime       *string
 	readOnly      *bool
 }
 
@@ -136,19 +128,6 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.showPhone = flags.Bool("show-phone", false, "显示完整手机号（默认打码）")
 		set.syncPhones = flags.Bool("sync-phones", false, "批量补齐缺失手机号并保存到 contact_phones 表（每次请求间隔 2 秒）")
-		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
-
-	case "urgent":
-		set.person = flags.String("person", "", "给谁发加急：姓名（优先精确匹配，再模糊）或 IM 用户 id")
-		set.group = flags.String("group", "", "给哪个群发加急：群名或群 id")
-		set.dept = flags.String("dept", "", "给哪个部门的全部联系人发加急：部门名（支持部分匹配）或部门 id")
-		set.userID = flags.String("user-id", "", "person 命中多人时用这个 IM 用户 id 精确指定")
-		set.groupID = flags.String("group-id", "", "group 命中多个群时用这个群 id 精确指定")
-		set.message = flags.String("message", "", "加急内容（必填）")
-		set.msgID = flags.String("msg-id", "", "被加急 IM 消息的 messageUId（必填）")
-		set.msgTime = flags.String("msg-time", "", "被加急消息的 createTime，毫秒时间戳（必填）")
-		set.dryRun = flags.Bool("dry-run", false, "只打印将要发送的请求，不调接口")
-		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "schedule":
@@ -250,27 +229,6 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.syncPhones != nil {
 		options.SyncPhones = *s.syncPhones
-	}
-	if s.person != nil {
-		options.Person = *s.person
-	}
-	if s.group != nil {
-		options.Group = *s.group
-	}
-	if s.message != nil {
-		options.Message = *s.message
-	}
-	if s.userID != nil {
-		options.UserID = *s.userID
-	}
-	if s.groupID != nil {
-		options.GroupID = *s.groupID
-	}
-	if s.msgID != nil {
-		options.MsgID = *s.msgID
-	}
-	if s.msgTime != nil {
-		options.MsgTime = *s.msgTime
 	}
 	if s.readOnly != nil {
 		options.ReadOnly = *s.readOnly

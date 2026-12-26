@@ -194,6 +194,7 @@ func TestToolDefinitionsIncludeReadOnlyAnnotations(t *testing.T) {
 		"qmc_contacts":       true,
 	}
 	for _, readOnly := range []bool{false, true} {
+		want["qmc_contacts"] = readOnly
 		for _, item := range toolDefinitions(readOnly) {
 			name := item["name"].(string)
 			annotations, ok := item["annotations"].(map[string]any)

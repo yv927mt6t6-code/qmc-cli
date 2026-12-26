@@ -101,3 +101,15 @@ func TestPlanSkipsBrokenWindows(t *testing.T) {
 		t.Errorf("窗口坏了不该排计划：%+v", plan)
 	}
 }
+
+func TestPlanRespectsWallTime(test *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		test.Skip("无时区数据")
+	}
+	now := time.Date(2025, 3, 9, 8, 15, 0, 500000000, location)
+	plan := Plan(planConfig(), now)
+	if !plan.HasTarget || plan.Target.Hour() != 8 || now.Add(time.Duration(plan.Delay)*time.Second).Before(plan.Target) {
+		test.Fatal("夏令时切换日仍应按本地时刻规划且不早于目标")
+	}
+}

@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+type SubmitRejected struct{ Message string }
+
+func (rejection *SubmitRejected) Error() string { return rejection.Message }
+
 // AttendanceClient 是考勤接口的客户端。
 type AttendanceClient struct {
 	token   string
@@ -80,17 +84,20 @@ func (c *AttendanceClient) post(path string, payload map[string]any) (map[string
 		return nil, newAPIError(fmt.Sprintf("请求 %s 失败: %v", endpoint, err))
 	}
 	if status != http.StatusOK {
-		return nil, newAPIError(fmt.Sprintf("HTTP %d: %s", status, PreviewText(string(data), 200)))
+		return nil, newAPIError(fmt.Sprintf("HTTP %d", status))
 	}
 	result, err := decryptBody(strings.Trim(strings.TrimSpace(string(data)), `"`), aesKey)
 	if err != nil {
-		return nil, newAPIError(fmt.Sprintf("响应解析失败: %s", PreviewText(string(data), 200)))
+		return nil, newAPIError("响应解析失败")
 	}
-	success, _ := result["success"].(bool)
+	success, confirmed := result["success"].(bool)
 	if !success {
 		message, _ := result["message"].(string)
 		if message == "" {
 			message = "接口返回失败"
+		}
+		if path == ClockSubmitPath && confirmed {
+			return nil, &SubmitRejected{Message: message}
 		}
 		return nil, newAPIError(message)
 	}
@@ -135,7 +142,7 @@ func (c *AttendanceClient) ExchangeCodeForToken(code, state, ticket, phone, appI
 		return nil, newAPIError(fmt.Sprintf("请求 %s 失败: %v", endpoint, err))
 	}
 	if status != http.StatusOK {
-		return nil, newAPIError(fmt.Sprintf("HTTP %d: %s", status, PreviewText(string(data), 200)))
+		return nil, newAPIError(fmt.Sprintf("HTTP %d", status))
 	}
 	return decryptBody(strings.Trim(strings.TrimSpace(string(data)), `"`), aesKey)
 }

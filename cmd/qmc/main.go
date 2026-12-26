@@ -92,6 +92,14 @@ func run(args []string) int {
 
 	options := set.options()
 	remaining := positional
+	if (command == "auto" || command == "checkin" || command == "notify-test" || command == "mcp-serve") && len(remaining) > 0 {
+		fmt.Fprintln(os.Stderr, "参数错误：该命令不接受位置参数")
+		return 2
+	}
+	if options.JSONOut {
+		log.SetOutput(os.Stderr)
+		defer log.SetOutput(nil)
+	}
 
 	cfg, err := config.Load()
 	if err != nil {

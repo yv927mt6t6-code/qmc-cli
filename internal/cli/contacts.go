@@ -22,6 +22,9 @@ func RunContacts(cfg *config.Config, options Options) int {
 		// --json 时标准输出只能有 JSON：登录与同步的过程日志改走标准错误。
 		log.SetOutput(os.Stderr)
 	}
+	options.Search = strings.TrimSpace(options.Search)
+	options.Dept = strings.TrimSpace(options.Dept)
+	options.LookupPhone = strings.TrimSpace(options.LookupPhone)
 	switch {
 	case options.Dept != "" && options.Search != "":
 		reportContactsProblem(options, "参数错误：--dept 和 --search 不能一起用。")
@@ -73,7 +76,7 @@ func RunContacts(cfg *config.Config, options Options) int {
 		}
 	}
 
-	reader, err := contacts.OpenReader(cfg.EnvFile)
+	reader, err := contacts.OpenReader(cfg.ContactPath())
 	if err != nil {
 		if errors.Is(err, contacts.ErrNoData) {
 			reportContactsProblem(options, "还没有联系人数据，先跑 qmc login 或 qmc contacts --refresh")
@@ -91,19 +94,11 @@ func RunContacts(cfg *config.Config, options Options) int {
 	}
 
 	view := contactsView{
+		cfg:       cfg,
 		snapshot:  snapshot,
 		options:   options,
 		refreshed: refreshed,
-		dataPath:  contacts.DataPath(cfg.EnvFile),
-	}
-	if options.ShowPhone {
-		resolver, err := newPhoneResolver(cfg)
-		if err != nil {
-			reportContactsProblem(options, fmt.Sprintf("准备手机号查询失败：%v", err))
-			return 1
-		}
-		defer resolver.close()
-		view.resolver = resolver.resolve
+		dataPath:  contacts.DataPath(cfg.ContactPath()),
 	}
 	switch {
 	case options.LookupPhone != "":
@@ -119,11 +114,11 @@ func RunContacts(cfg *config.Config, options Options) int {
 
 // contactsView 装着一次查询要用的东西：快照、参数、刷新计数。
 type contactsView struct {
+	cfg       *config.Config
 	snapshot  *contacts.Snapshot
 	options   Options
 	refreshed *contacts.SyncResult
 	dataPath  string
-	resolver  func(contactID string) (string, error)
 }
 
 // reportContactsProblem 报错：--json 时走标准错误，
@@ -189,7 +184,7 @@ func (v contactsView) payload(mode string) contactsPayload {
 	payload := contactsPayload{
 		Mode:      mode,
 		Counts:    contactsCounts{Contacts: contactCount, Departments: departmentCount, Members: memberCount},
-		Keyword:   v.options.Dept + v.options.Search,
+		Keyword:   v.options.Dept + v.searchLabel(),
 		Recursive: v.options.Recursive,
 		MatchKind: "",
 		Matches:   []departmentPayload{},
@@ -237,10 +232,6 @@ func matchPayloadOf(match contacts.DepartmentMatch) departmentPayload {
 // personPayloadOf 把人转成 JSON；手机号默认打码，--show-phone 才给完整的。
 func (v contactsView) personPayloadOf(person contacts.Person) personPayload {
 	phone := person.PhoneNumber
-	if phone == "" && v.resolver != nil {
-		resolved, _ := v.resolver(person.ContactID)
-		phone = resolved
-	}
 	payload := personPayload{
 		ID:          person.ContactID,
 		UserName:    person.UserName,
@@ -336,6 +327,9 @@ func (v contactsView) showDepartment() int {
 
 	match := matches[0]
 	people := v.snapshot.MembersOf(match.DepartmentID, v.options.Recursive)
+	if !v.fillPhones(people) {
+		return 1
+	}
 	if v.options.JSONOut {
 		payload := v.payload("department")
 		payload.MatchKind = kind.String()
@@ -360,9 +354,20 @@ func (v contactsView) showDepartment() int {
 	return 0
 }
 
+func (v contactsView) searchLabel() string {
+	keyword := v.options.Search
+	if len(keyword) >= 7 && strings.Trim(keyword, "0123456789+ -") == "" {
+		return v.phoneOf(keyword)
+	}
+	return keyword
+}
+
 // showSearch 按关键字跨部门搜人，结果带上每个人所属的部门。
 func (v contactsView) showSearch() int {
 	people := v.snapshot.Search(v.options.Search)
+	if !v.fillPhones(people) {
+		return 1
+	}
 	if v.options.JSONOut {
 		payload := v.payload("search")
 		for _, person := range people {
@@ -375,10 +380,10 @@ func (v contactsView) showSearch() int {
 		return 0
 	}
 	if len(people) == 0 {
-		fmt.Printf("关键字「%s」没有命中任何人。\n", v.options.Search)
+		fmt.Printf("关键字「%s」没有命中任何人。\n", v.searchLabel())
 		return 1
 	}
-	fmt.Printf("关键字「%s」命中 %d 人：\n", v.options.Search, len(people))
+	fmt.Printf("关键字「%s」命中 %d 人：\n", v.searchLabel(), len(people))
 	v.printPeople(people)
 	return 0
 }
@@ -418,10 +423,6 @@ func (v contactsView) showLookupPhone() int {
 func (v contactsView) printPeople(people []contacts.Person) {
 	for index, person := range people {
 		phone := person.PhoneNumber
-		if phone == "" && v.resolver != nil {
-			resolved, _ := v.resolver(person.ContactID)
-			phone = resolved
-		}
 		phone = v.phoneOf(phone)
 		if phone == "" {
 			phone = "-"

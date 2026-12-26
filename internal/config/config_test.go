@@ -84,3 +84,21 @@ func TestSaveEnvKeepsCommentsAndDoesNotLeakProcessEnv(t *testing.T) {
 		t.Fatalf(".env 权限应为 600，实际 %v", info.Mode().Perm())
 	}
 }
+
+func TestConfigApplyRoundTrip(test *testing.T) {
+	cfg, err := LoadFrom(filepath.Join(test.TempDir(), ".env"))
+	if err != nil {
+		test.Fatal(err)
+	}
+	if err := UpdateFile(cfg, map[string]string{"QMC_PASSWORD": "example$TOKEN", "QMC_PLACE_NAME": "示例园区"}); err != nil {
+		test.Fatal(err)
+	}
+	saved, err := LoadFrom(cfg.EnvFile)
+	if err != nil || saved.Password != "example$TOKEN" || cfg.PlaceName != "示例园区" {
+		test.Fatal("写入后的文件与运行时配置应一致")
+	}
+	cfg.EnvFile = test.TempDir()
+	if err := SaveValue(cfg, "QMC_PLACE_NAME", "其他园区"); err == nil || cfg.Get("QMC_PLACE_NAME") != "示例园区" {
+		test.Fatal("写入失败时配置应回滚")
+	}
+}

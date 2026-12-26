@@ -102,7 +102,7 @@ func LoginSync(cfg *config.Config, ticket string, fetcherFactory func() (Fetcher
 	if err != nil {
 		return SyncResult{}, LoginError{Err: err}
 	}
-	result, err := NewSyncer(fetcher, cfg.EnvFile).Sync()
+	result, err := NewSyncer(fetcher, cfg.ContactPath()).Sync()
 	if err != nil {
 		return SyncResult{}, LoginError{Err: err}
 	}
