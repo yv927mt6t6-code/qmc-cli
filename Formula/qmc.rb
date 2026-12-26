@@ -1,7 +1,7 @@
 class Qmc < Formula
   desc "量子密信命令行工具：定时签到 + Telegram 通知"
   homepage "https://github.com/yv927mt6t6-code/qmc-cli"
-  version "1.7.2"
+  version "1.7.3"
   license "MIT"
 
   # 按平台和架构选产物：六个平台的二进制在 Release 里各有一个 tar.gz。
@@ -11,26 +11,26 @@ class Qmc < Formula
   if OS.mac?
     if Hardware::CPU.arm?
       url "https://github.com/yv927mt6t6-code/qmc-cli/releases/download/v#{version}/qmc-darwin-arm64.tar.gz"
-      sha256 "beb11b31d4f8325a609ba09180d5286693de08660c249ab3a290ffd8af194fbf"
+      sha256 "62619930dcb202f7238b017e9b32a988eb205e0005e959a89603e8bb81c07ba8"
     else
       url "https://github.com/yv927mt6t6-code/qmc-cli/releases/download/v#{version}/qmc-darwin-amd64.tar.gz"
-      sha256 "25c41d57d85907d303e0512705c7d28a9847b13e0e746427f4d579bb1b00d281"
+      sha256 "0be61ecea952062fc981b933c629c9770f25b2101a1f3638433bcb00d4014575"
     end
   elsif OS.linux?
     if Hardware::CPU.arm?
       url "https://github.com/yv927mt6t6-code/qmc-cli/releases/download/v#{version}/qmc-linux-arm64.tar.gz"
-      sha256 "1f5fc378168c5e45f8b05c46a798b5de85527c726bc42013462661be0a283df8"
+      sha256 "53da4f03abc6dce808c47b704773796d9b010052bfbefdf04f0be070475464a4"
     else
       url "https://github.com/yv927mt6t6-code/qmc-cli/releases/download/v#{version}/qmc-linux-amd64.tar.gz"
-      sha256 "883821f67bfa1cefb625b7eb9785dcac3f48bf4578a23f0021968d6bd9c529f0"
+      sha256 "99ec7ae4b1f66d63dd3a54307ec74839846816c602a53f75d61fb2ff599b0119"
     end
   elsif windows
     if Hardware::CPU.arm?
       url "https://github.com/yv927mt6t6-code/qmc-cli/releases/download/v#{version}/qmc-windows-arm64.exe.tar.gz"
-      sha256 "0b7b8b796e784366e2d94f6f1262e636770859cb16e5a042472a6b7cc077e9bb"
+      sha256 "5a880ece96d8650f9466dce458f4b77e836a64b8697298c797aad2919956618a"
     else
       url "https://github.com/yv927mt6t6-code/qmc-cli/releases/download/v#{version}/qmc-windows-amd64.exe.tar.gz"
-      sha256 "ebbf9fb7e96cdf8bc72b21da57a5eb6aa1d707f0c496094b89cd08fa3d8e5a32"
+      sha256 "6c929e7c3c24014288cc0d2f42d4cbb8862bbcf1b030d3c9b5e2487be8d21870"
     end
   end
 
