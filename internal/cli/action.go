@@ -76,23 +76,22 @@ func runStatus(cfg *config.Config, token string, options Options) int {
 	}
 	// 组织 id 从 .env 里读（qmc login 时写入的）；
 	// .env 里没有就退回考勤接口 get/user 带的 companyId（同一个值）。
-	printCheckinRecords(state, cfg.OrgID, options.JSONOut)
+	printCheckinRecords(state, cfg, flow.LocalOwnDepartment(cfg.EnvFile), options.JSONOut)
 	return 0
 }
 
 // printCheckinRecords 打印今天的签到记录；jsonOut 为真时输出结构化结果。
-func printCheckinRecords(state map[string]any, orgID string, jsonOut bool) {
-	info := api.UserInfoOf(state)
-	profile := api.ParseProfile(info)
-	if orgID != "" {
-		profile.OrgID = orgID
-	}
+func printCheckinRecords(state map[string]any, cfg *config.Config, ownDepartment flow.OwnDepartmentFunc, jsonOut bool) {
+	enriched := flow.EnrichStatus(cfg, state, ownDepartment)
+	profile := enriched.Profile
 	records := api.ParseCheckinRecords(state)
 	if jsonOut {
-		printJSON(map[string]any{"profile": profile, "records": records})
+		printJSON(map[string]any{"profile": profile, "records": records, "today_summary": enriched.Summary})
 		return
 	}
-	fmt.Printf("用户 %s 今日签到记录：\n", profile.DisplayName())
+	fmt.Printf("用户 %s（单位：%s<%s>，部门：%s<%s>）今日签到记录：\n",
+		profile.DisplayName(), api.OrDash(profile.Company), api.OrDash(profile.OrgID),
+		api.OrDash(profile.Depart), api.OrDash(profile.DepartID))
 	if profile.OrgID != "" {
 		fmt.Printf("  组织 id： %s\n", profile.OrgID)
 	}
@@ -119,6 +118,7 @@ func printCheckinRecords(state map[string]any, orgID string, jsonOut bool) {
 		}
 		fmt.Println()
 	}
+	fmt.Println(enriched.Summary.Text)
 }
 
 // printNotifyChannel 告诉用户当前用的是哪个通知渠道，以及凭据配好了没有。

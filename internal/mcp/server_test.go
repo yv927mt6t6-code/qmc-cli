@@ -160,6 +160,33 @@ func TestToolNamesContract(t *testing.T) {
 	}
 }
 
+func TestToolStatusIncludesProfileAndTodaySummary(t *testing.T) {
+	server := newTestServer(t, "QMC_ATTENDANCE_TOKEN=test-token\n"+
+		"QMC_ORG_ID=org-0001\nQMC_ORG_NAME=示例科技\nQMC_OWN_CONTACT_ID=contact-self\n")
+	server.stateFor = func(string) (map[string]any, error) {
+		return map[string]any{
+			"userInfo": map[string]any{"realname": "张三", "companyId": "org-0001", "departName": "接口技术部"},
+			"attCensusNodes": []any{
+				map[string]any{"shiftType": float64(1), "shiftTypeText": "上班", "clockTime": "08:20:00"},
+				map[string]any{"shiftType": float64(2), "shiftTypeText": "下班"},
+			},
+		}, nil
+	}
+	result, failure := server.toolStatus()
+	if failure {
+		t.Fatalf("toolStatus 不该失败: %s", result)
+	}
+	for _, want := range []string{
+		"用户：张三（单位：示例科技<org-0001>",
+		"接口技术部",
+		"今日还需要签到（下班未签）。",
+	} {
+		if !strings.Contains(result, want) {
+			t.Fatalf("状态输出应包含 %q：%q", want, result)
+		}
+	}
+}
+
 // 不认识的方法要回 Method not found。
 func TestUnknownMethod(t *testing.T) {
 	server := newTestServer(t, "")

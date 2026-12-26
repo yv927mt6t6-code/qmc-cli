@@ -213,7 +213,7 @@ func (s *Server) todayState() (string, map[string]any, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("拿不到可用的考勤 token: %v", err)
 	}
-	state, err := flow.QueryState(api.NewAttendanceClient(s.cfg.Referer, token, flow.APITimeout))
+	state, err := s.stateFor(token)
 	if err != nil {
 		return "", nil, fmt.Errorf("查今日状态失败: %v", err)
 	}
@@ -226,8 +226,11 @@ func (s *Server) toolStatus() (string, bool) {
 	if err != nil {
 		return err.Error(), true
 	}
-	parsed := api.ParseAttendanceState(state)
-	lines := []string{fmt.Sprintf("用户：%s", parsed.Profile.DisplayName())}
+	enriched := flow.EnrichStatus(s.cfg, state, flow.LocalOwnDepartment(s.cfg.EnvFile))
+	profile := enriched.Profile
+	lines := []string{fmt.Sprintf("用户：%s（单位：%s<%s>，部门：%s<%s>）",
+		profile.DisplayName(), api.OrDash(profile.Company), api.OrDash(profile.OrgID),
+		api.OrDash(profile.Depart), api.OrDash(profile.DepartID))}
 	if dayType := workday.DayType(s.cfg); dayType != "" {
 		lines = append(lines, fmt.Sprintf("今天：%s", dayType))
 	}
@@ -246,6 +249,7 @@ func (s *Server) toolStatus() (string, bool) {
 		}
 		lines = append(lines, line)
 	}
+	lines = append(lines, enriched.Summary.Text)
 	if slot, reason, shouldRun := flow.DecideSlot(s.cfg, state, time.Now()); shouldRun {
 		lines = append(lines, fmt.Sprintf("当前该打：%s（%s）", slotName(slot), reason))
 	} else {
