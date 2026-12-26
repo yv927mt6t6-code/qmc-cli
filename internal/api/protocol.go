@@ -18,13 +18,15 @@ import (
 )
 
 const (
-	OAAPIBase       = "https://imzyy.zdxlz.com/oa-api"
-	OAuthTokenPath  = "/iwork-client-server/oauth/oauth/token"
-	ClockSubmitPath = "/iwork-attendance/att/app/clock/submit"
-	ClockQueryPath  = "/iwork-attendance/att/app/clock/query"
-	MatchNodePath   = "/iwork-attendance/att/app/getMatchNode"
-	GetUserPath     = "/iwork-attendance/att/app/get/user"
-	RSAPublicKey    = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6vw+Ro7e4YYXUHnrC/RXYQTLAXK5pzBG" +
+	OAAPIBase           = "https://imzyy.zdxlz.com/oa-api"
+	OAuthTokenPath      = "/iwork-client-server/oauth/oauth/token"
+	ClockSubmitPath     = "/iwork-attendance/att/app/clock/submit"
+	ClockQueryPath      = "/iwork-attendance/att/app/clock/query"
+	MatchNodePath       = "/iwork-attendance/att/app/getMatchNode"
+	GetUserPath         = "/iwork-attendance/att/app/get/user"
+	CensusMonthUserPath = "/iwork-attendance/att/census/month/user"
+	CensusMonthEvPath   = "/iwork-attendance/att/census/month/ev"
+	RSAPublicKey        = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6vw+Ro7e4YYXUHnrC/RXYQTLAXK5pzBG" +
 		"9lsqb1+aiil9u8zSuYEMssGqM3WdPQAoPvLOME1kf0w0I2p2wrVKIq0M1Qu4zAWjHFgk4bjckIfs" +
 		"SzdUkzQGnMWzU9EbQdyHky6hxGWfVxjY2o8QLQLbmmjRrgfrGRs8/rsa1PFytkp1+LauiNObSaiH" +
 		"bC1FVoi6t2C7vKuEtNA2zkOuZ5642sltCUwfzjCGiV16b0OQ0MmQZdo+SSlfE77PS9AJD4dOQ7AX" +

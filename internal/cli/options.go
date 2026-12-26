@@ -26,4 +26,6 @@ type Options struct {
 	ShowPhone     bool
 	SyncPhones    bool
 	ReadOnly      bool
+	Month         string
+	SkipDetails   bool
 }

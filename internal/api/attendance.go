@@ -17,6 +17,8 @@ type AttendanceClient struct {
 	token   string
 	http    *HTTPClient
 	referer string
+	// base 是 API 根地址；空时用 OAAPIBase，测试里指到本地服务。
+	base string
 }
 
 func NewAttendanceClient(referer, token string, timeout time.Duration) *AttendanceClient {
@@ -27,10 +29,14 @@ func NewAttendanceClient(referer, token string, timeout time.Duration) *Attendan
 	return &AttendanceClient{token: normalized, http: NewHTTPClient(timeout), referer: referer}
 }
 
+// newAESKey 生成会话密钥；包级变量便于测试注入固定密钥，
+// 生产路径与 generateAESKey 完全一致。
+var newAESKey = generateAESKey
+
 // encryptedRequest 组装一次「AES 加密 + X-Sign 签名」的请求，
 // 返回会话密钥、请求体和请求头。
 func (c *AttendanceClient) encryptedRequest(payload map[string]any, referer string) (string, string, map[string]string, error) {
-	aesKey, err := generateAESKey()
+	aesKey, err := newAESKey()
 	if err != nil {
 		return "", "", nil, fmt.Errorf("生成会话密钥失败: %w", err)
 	}
@@ -78,7 +84,11 @@ func (c *AttendanceClient) post(path string, payload map[string]any) (map[string
 	if err != nil {
 		return nil, err
 	}
-	endpoint := OAAPIBase + path
+	base := c.base
+	if base == "" {
+		base = OAAPIBase
+	}
+	endpoint := base + path
 	status, _, data, err := c.http.DoJSON(http.MethodPost, endpoint, headers, nil, rawBody)
 	if err != nil {
 		return nil, newAPIError(fmt.Sprintf("请求 %s 失败: %v", endpoint, err))
