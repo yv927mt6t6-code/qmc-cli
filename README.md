@@ -25,6 +25,7 @@ DNS 解析强制走纯 Go resolver（`PreferGo`），不依赖 cgo 的 `getaddri
 三个平台行为一致；Windows 上没有 cgo resolver，这里只是继续用纯 Go 路径。
 
 - 使用手册：[`docs/使用说明.md`](docs/使用说明.md)
+- MCP 使用说明：[`docs/MCP使用说明.md`](docs/MCP使用说明.md)
 - 定时任务：[`docs/定时任务.md`](docs/定时任务.md)
 - 接口与协议记录：[`docs/量子密信接口文档.md`](docs/量子密信接口文档.md)
 
