@@ -86,7 +86,7 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			Name:        "qmc_contacts",
-			Description: "查登录时同步下来的联系人数据，全程只读。不带参数给部门树；给 department 看某个部门的人；给 search 按姓名、手机号或用户 id 搜人。手机号默认打码，show_phone 为 true 才给完整的。",
+			Description: "查登录时同步下来的联系人数据，全程只读。不带参数给部门树；给 department 看某个部门的人；给 search 按姓名、手机号或用户 id 搜人；给 lookup_phone 按完整手机号精确反查联系人（与 search、department 互斥，结果里的 found 说明有没有命中）。手机号默认打码，show_phone 为 true 才给完整的。",
 			Properties: map[string]any{
 				"department": map[string]any{
 					"type":        "string",
@@ -95,6 +95,10 @@ func toolDefinitions() []map[string]any {
 				"search": map[string]any{
 					"type":        "string",
 					"description": "按姓名、手机号或用户 id 搜人的关键字",
+				},
+				"lookup_phone": map[string]any{
+					"type":        "string",
+					"description": "精确匹配完整手机号，与 search、department 互斥；命中与否都会给 found 标记",
 				},
 				"recursive": map[string]any{
 					"type":        "boolean",
@@ -391,12 +395,14 @@ var contactSync = auth.SyncContacts
 func (s *Server) toolContacts(arguments map[string]any) (string, bool) {
 	department, _ := stringArg(arguments, "department")
 	search, _ := stringArg(arguments, "search")
+	lookupPhone, _ := stringArg(arguments, "lookup_phone")
 	result, err := contacts.QueryMCP(s.cfg, contacts.QueryParams{
-		Department: strings.TrimSpace(department),
-		Search:     strings.TrimSpace(search),
-		Recursive:  argBool(arguments, "recursive"),
-		Refresh:    argBool(arguments, "refresh"),
-		ShowPhone:  argBool(arguments, "show_phone"),
+		Department:  strings.TrimSpace(department),
+		Search:      strings.TrimSpace(search),
+		LookupPhone: strings.TrimSpace(lookupPhone),
+		Recursive:   argBool(arguments, "recursive"),
+		Refresh:     argBool(arguments, "refresh"),
+		ShowPhone:   argBool(arguments, "show_phone"),
 	}, contactSync)
 	if err != nil {
 		// 查询本身没失败（比如匹配到多个部门）时也把结果带上：

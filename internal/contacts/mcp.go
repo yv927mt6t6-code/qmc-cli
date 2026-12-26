@@ -3,6 +3,7 @@ package contacts
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"qmc-attendance/internal/api"
@@ -34,6 +35,13 @@ func QueryMCP(cfg *config.Config, params QueryParams, sync SyncFunc) (map[string
 	}
 	if params.Department != "" && params.Search != "" {
 		return nil, errors.New("department 与 search 不能一起用：选一个就好")
+	}
+	lookupPhone := strings.TrimSpace(params.LookupPhone)
+	if lookupPhone != "" && params.Search != "" {
+		return nil, errors.New("lookup_phone 与 search 不能一起用：选一个就好")
+	}
+	if lookupPhone != "" && params.Department != "" {
+		return nil, errors.New("lookup_phone 与 department 不能一起用：选一个就好")
 	}
 	if params.Refresh {
 		if sync == nil {
@@ -69,6 +77,21 @@ func QueryMCP(cfg *config.Config, params QueryParams, sync SyncFunc) (map[string
 	defer resolverClose()
 	payload["counts"] = snapshot.countsPayload()
 	switch {
+	case lookupPhone != "":
+		payload["mode"] = "lookup_phone"
+		payload["matchKind"] = LookupPhoneMatchKind
+		people := snapshot.LookupPhone(lookupPhone)
+		if len(people) == 0 {
+			// 没命中不是查询失败：给一份空 people 加一句明确提示，
+			// 让调用方能区分「查无此人」和「号码写错了」。
+			payload["found"] = false
+			payload["people"] = []map[string]any{}
+			payload["hint"] = LookupPhoneMissHint
+			return payload, nil
+		}
+		payload["found"] = true
+		payload["people"] = peoplePayloadWithResolver(people, params.ShowPhone, resolver)
+		return payload, nil
 	case params.Department != "":
 		payload["mode"] = "department"
 		matches, kind := snapshot.MatchDepartments(params.Department)

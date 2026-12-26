@@ -459,3 +459,143 @@ func TestMaskPhone(t *testing.T) {
 		}
 	}
 }
+
+// --lookup-phone 精确命中：只列号码完全相等的那个人，号码默认打码。
+func TestRunContactsLookupPhoneHit(t *testing.T) {
+	cfg := contactsFixture(t)
+	var code int
+	output := captureStdout(t, func() { code = RunContacts(cfg, Options{LookupPhone: "13900000003"}) })
+	if code != 0 {
+		t.Fatalf("该返回 0，实际 %d（%q）", code, output)
+	}
+	if !strings.Contains(output, "精确命中 1 人") {
+		t.Errorf("该说明是精确命中：%q", output)
+	}
+	if !strings.Contains(output, "王五") || !strings.Contains(output, "行政部") {
+		t.Errorf("该列出命中的人与所属部门：%q", output)
+	}
+	if !strings.Contains(output, "139****0003") {
+		t.Errorf("手机号默认该打码：%q", output)
+	}
+	if strings.Contains(output, "13900000003") {
+		t.Errorf("默认不该露出完整手机号：%q", output)
+	}
+	if strings.Contains(output, "张三") || strings.Contains(output, "李四") {
+		t.Errorf("精确反查不该带出别人：%q", output)
+	}
+}
+
+// --lookup-phone 没命中：说清楚查无此人，而不是给一份空白。
+func TestRunContactsLookupPhoneMiss(t *testing.T) {
+	cfg := contactsFixture(t)
+	var code int
+	output := captureStdout(t, func() { code = RunContacts(cfg, Options{LookupPhone: "13700000000"}) })
+	if code != 1 {
+		t.Errorf("没命中时该返回 1，实际 %d", code)
+	}
+	if !strings.Contains(output, contacts.LookupPhoneMissHint) {
+		t.Errorf("该明确说未找到：%q", output)
+	}
+	if strings.Contains(output, "王五") {
+		t.Errorf("没命中时不该列出任何人：%q", output)
+	}
+}
+
+// 精确性：号码片段（少一位、只有前缀）一律不命中。
+func TestRunContactsLookupPhoneRejectsFragments(t *testing.T) {
+	cfg := contactsFixture(t)
+	for _, needle := range []string{"1390000000", "1390000"} {
+		var code int
+		output := captureStdout(t, func() { code = RunContacts(cfg, Options{LookupPhone: needle}) })
+		if code != 1 {
+			t.Errorf("%q 只是片段，该返回 1，实际 %d", needle, code)
+		}
+		if !strings.Contains(output, contacts.LookupPhoneMissHint) {
+			t.Errorf("%q 只是片段，该说未找到：%q", needle, output)
+		}
+	}
+}
+
+// --lookup-phone 与 --search / --dept 互斥：写错组合返回 2。
+func TestRunContactsLookupPhoneRejectsBadCombinations(t *testing.T) {
+	cfg := contactsFixture(t)
+	var code int
+	output := captureStdout(t, func() {
+		code = RunContacts(cfg, Options{LookupPhone: "13900000003", Search: "王五"})
+	})
+	if code != 2 {
+		t.Errorf("--lookup-phone 与 --search 一起用该返回 2，实际 %d", code)
+	}
+	if !strings.Contains(output, "不能一起用") {
+		t.Errorf("该说明为什么不行：%q", output)
+	}
+
+	output = captureStdout(t, func() {
+		code = RunContacts(cfg, Options{LookupPhone: "13900000003", Dept: "技术部"})
+	})
+	if code != 2 {
+		t.Errorf("--lookup-phone 与 --dept 一起用该返回 2，实际 %d", code)
+	}
+	if !strings.Contains(output, "不能一起用") {
+		t.Errorf("该说明为什么不行：%q", output)
+	}
+}
+
+// --json 的精确反查：found 区分命中与否，people 始终是数组。
+func TestRunContactsLookupPhoneJSON(t *testing.T) {
+	cfg := contactsFixture(t)
+	var code int
+	output := captureStdout(t, func() {
+		code = RunContacts(cfg, Options{LookupPhone: "13900000003", JSONOut: true})
+	})
+	if code != 0 {
+		t.Fatalf("该返回 0，实际 %d（%q）", code, output)
+	}
+	var hit struct {
+		Mode      string `json:"mode"`
+		MatchKind string `json:"matchKind"`
+		Found     bool   `json:"found"`
+		Hint      string `json:"hint"`
+		People    []struct {
+			UserName string `json:"userName"`
+			Phone    string `json:"phone"`
+		} `json:"people"`
+	}
+	if err := json.Unmarshal([]byte(output), &hit); err != nil {
+		t.Fatalf("输出该是合法 JSON：%v（%q）", err, output)
+	}
+	if hit.Mode != "lookup_phone" || hit.MatchKind != contacts.LookupPhoneMatchKind || !hit.Found {
+		t.Fatalf("命中结构不对：%+v", hit)
+	}
+	if len(hit.People) != 1 || hit.People[0].UserName != "王五" || hit.People[0].Phone != "139****0003" {
+		t.Fatalf("命中的人不对：%+v", hit.People)
+	}
+	if hit.Hint != "" {
+		t.Errorf("命中时不该带未找到提示：%q", hit.Hint)
+	}
+
+	output = captureStdout(t, func() {
+		code = RunContacts(cfg, Options{LookupPhone: "13700000000", JSONOut: true})
+	})
+	if code != 1 {
+		t.Errorf("没命中时该返回 1，实际 %d", code)
+	}
+	var miss struct {
+		Mode   string           `json:"mode"`
+		Found  bool             `json:"found"`
+		Hint   string           `json:"hint"`
+		People []map[string]any `json:"people"`
+	}
+	if err := json.Unmarshal([]byte(output), &miss); err != nil {
+		t.Fatalf("输出该是合法 JSON：%v（%q）", err, output)
+	}
+	if miss.Mode != "lookup_phone" || miss.Found {
+		t.Fatalf("没命中时 found 该是 false：%+v", miss)
+	}
+	if miss.People == nil || len(miss.People) != 0 {
+		t.Fatalf("没命中时 people 该是空数组：%v", miss.People)
+	}
+	if miss.Hint == "" {
+		t.Fatalf("没命中时该带提示：%+v", miss)
+	}
+}

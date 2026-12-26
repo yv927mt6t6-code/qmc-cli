@@ -73,6 +73,7 @@ type flagSet struct {
 	addr          *string
 	dept          *string
 	search        *string
+	lookupPhone   *string
 	recursive     *bool
 	refresh       *bool
 	showPhone     *bool
@@ -128,6 +129,7 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 	case "contacts":
 		set.dept = flags.String("dept", "", "只看某个部门：部门名（支持部分匹配，不区分大小写）或部门 id")
 		set.search = flags.String("search", "", "按姓名、手机号或用户 id 搜人")
+		set.lookupPhone = flags.String("lookup-phone", "", "按完整手机号精确反查联系人（与 --search、--dept 互斥）")
 		set.recursive = flags.Bool("recursive", false, "配合 --dept：把子部门的人也算进来")
 		set.refresh = flags.Bool("refresh", false, "先重新登录并整表重建联系人数据，再查询")
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
@@ -231,6 +233,9 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.search != nil {
 		options.Search = *s.search
+	}
+	if s.lookupPhone != nil {
+		options.LookupPhone = *s.lookupPhone
 	}
 	if s.recursive != nil {
 		options.Recursive = *s.recursive

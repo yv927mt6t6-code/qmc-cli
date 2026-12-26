@@ -635,6 +635,9 @@ type QueryParams struct {
 	Department string
 	// Search 是按姓名 / 手机号 / 用户 id 搜人的关键字。
 	Search string
+	// LookupPhone 是完整手机号；给了就按号码精确反查联系人，
+	// 与 Department、Search 互斥。
+	LookupPhone string
 	// Recursive 配合 Department：把子部门的人也算进来。
 	Recursive bool
 	// Refresh 为真时先整表刷新联系人数据，再查询。
