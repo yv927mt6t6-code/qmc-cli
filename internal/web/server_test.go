@@ -367,6 +367,27 @@ func TestStatusUsesOrgNameForCompanyFallback(t *testing.T) {
 	}
 }
 
+func TestStatusIncludesProfileIDsAndTodaySummary(t *testing.T) {
+	server, _ := testServer(t, testEnv+"\nQMC_ORG_ID=org-0001\nQMC_ORG_NAME=示例科技\n")
+	code, body := get(t, server.URL+"/api/status")
+	if code != http.StatusOK {
+		t.Fatalf("状态读取该返回 200，实际 %d：%s", code, body)
+	}
+	for _, want := range []string{
+		`"company":"示例科技"`,
+		`"company_id":"org-0001"`,
+		`"depart_id":""`,
+		`"today_summary"`,
+		`"need_checkin":false`,
+		`"missing_shifts":[]`,
+		`"text":"今日已全部完成。"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("状态响应该包含 %s：%s", want, body)
+		}
+	}
+}
+
 func TestNormalizeAddr(t *testing.T) {
 	got, err := normalizeAddr("127.0.0.1:18080")
 	if err != nil || got != "127.0.0.1:18080" {

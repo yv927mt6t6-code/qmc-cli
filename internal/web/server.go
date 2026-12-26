@@ -31,6 +31,7 @@ type statusState struct {
 	Profile  api.UserProfile     `json:"profile"`
 	Places   []api.Location      `json:"places"`
 	Records  []api.CheckinRecord `json:"records"`
+	Summary  api.TodaySummary    `json:"today_summary"`
 	Selected string              `json:"selected"`
 }
 
@@ -153,12 +154,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parsed := api.ParseAttendanceState(state)
-	result.Profile = parsed.Profile
-	if result.Profile.Company == "" {
-		result.Profile.Company = s.cfg.OrgName
-	}
+	enriched := flow.EnrichStatus(s.cfg, state, flow.LocalOwnDepartment(s.cfg.EnvFile))
+	result.Profile = enriched.Profile
 	result.Places = parsed.Locations
 	result.Records = api.ParseCheckinRecords(state)
+	result.Summary = enriched.Summary
 	result.Selected = s.cfg.PlaceName
 	writeJSON(w, http.StatusOK, map[string]any{"status": result})
 }

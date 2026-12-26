@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/contacts"
 	"strings"
 	"testing"
 )
@@ -29,6 +31,63 @@ func captureStdout(t *testing.T, fn func()) string {
 	}
 	reader.Close()
 	return string(data)
+}
+
+func TestPrintCheckinRecordsProfileAndSummary(t *testing.T) {
+	state := map[string]any{
+		"userInfo": map[string]any{
+			"realname": "张三", "departName": "接口技术部", "companyId": "org-0001",
+		},
+		"attCensusNodes": []any{
+			map[string]any{"shiftType": float64(1), "shiftTypeText": "上班", "clockTime": "08:20:00"},
+			map[string]any{"shiftType": float64(2), "shiftTypeText": "下班"},
+		},
+	}
+	cfg := &config.Config{OrgID: "org-0001", OrgName: "示例科技", OwnContactID: "contact-self"}
+	output := captureStdout(t, func() {
+		printCheckinRecords(state, cfg, func(string) (contacts.Membership, bool) {
+			return contacts.Membership{DepartmentID: "d-tech", DepartmentName: "技术部"}, true
+		}, false)
+	})
+	for _, want := range []string{
+		"用户 张三（单位：示例科技<org-0001>，部门：接口技术部<d-tech>）",
+		"今日还需要签到（下班未签）。",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("文本输出应包含 %q：%q", want, output)
+		}
+	}
+}
+
+func TestPrintCheckinRecordsJSON(t *testing.T) {
+	state := map[string]any{
+		"userInfo": map[string]any{"realname": "张三", "companyId": "org-0001"},
+		"attCensusNodes": []any{
+			map[string]any{"shiftType": float64(1), "shiftTypeText": "上班", "clockTime": "08:20:00"},
+			map[string]any{"shiftType": float64(2), "shiftTypeText": "下班"},
+		},
+	}
+	cfg := &config.Config{OrgID: "org-0001", OrgName: "示例科技", OwnContactID: "contact-self"}
+	var payload map[string]any
+	output := captureStdout(t, func() {
+		printCheckinRecords(state, cfg, nil, true)
+	})
+	if err := json.Unmarshal([]byte(output), &payload); err != nil {
+		t.Fatalf("状态 JSON 不合法: %v：%s", err, output)
+	}
+	profile := payload["profile"].(map[string]any)
+	for _, key := range []string{"name", "phone", "depart", "group", "company", "orgId", "company_id", "depart_id"} {
+		if _, ok := profile[key]; !ok {
+			t.Errorf("profile 应保留并补齐键 %s：%v", key, profile)
+		}
+	}
+	if profile["company"] != "示例科技" || profile["company_id"] != "org-0001" {
+		t.Fatalf("profile 组织字段不对: %v", profile)
+	}
+	summary := payload["today_summary"].(map[string]any)
+	if summary["need_checkin"] != true || summary["text"] != "今日还需要签到（下班未签）。" {
+		t.Fatalf("today_summary 不对: %v", summary)
+	}
 }
 
 // 没有 token 时必须提示「未登录」，并把用户引到 qmc login。
@@ -110,7 +169,9 @@ func TestPrintCheckinRecords(t *testing.T) {
 			},
 		},
 	}
-	output := captureStdout(t, func() { printCheckinRecords(state, "", false) })
+	output := captureStdout(t, func() {
+		printCheckinRecords(state, &config.Config{}, nil, false)
+	})
 	for _, want := range []string{"张三", "上班", "08:20:00", "正常", "某地"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("记录里该有 %q：%q", want, output)
@@ -119,7 +180,7 @@ func TestPrintCheckinRecords(t *testing.T) {
 
 	// 一天没签到时要说明白，别打一个空列表。
 	empty := captureStdout(t, func() {
-		printCheckinRecords(map[string]any{"userInfo": map[string]any{"realname": "李四"}}, "", false)
+		printCheckinRecords(map[string]any{"userInfo": map[string]any{"realname": "李四"}}, &config.Config{}, nil, false)
 	})
 	if !strings.Contains(empty, "还没有签到记录") {
 		t.Errorf("没有记录时该说明白：%q", empty)

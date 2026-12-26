@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/flow"
 )
 
 // 支持的协议版本，从新到旧。
@@ -24,11 +26,19 @@ type Server struct {
 	name       string
 	version    string
 	negotiated string
+	stateFor   func(token string) (map[string]any, error)
 }
 
 // NewServer 造一个 MCP 服务。cfg 是要用的 .env 配置。
 func NewServer(cfg *config.Config, name, version string) *Server {
-	return &Server{cfg: cfg, name: name, version: version}
+	return &Server{
+		cfg:     cfg,
+		name:    name,
+		version: version,
+		stateFor: func(token string) (map[string]any, error) {
+			return flow.QueryState(api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
+		},
+	}
 }
 
 // Serve 在 stdio 上跑服务，直到输入关闭。

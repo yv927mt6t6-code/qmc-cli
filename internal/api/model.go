@@ -17,6 +17,10 @@ type UserProfile struct {
 	Company string `json:"company"`
 	// OrgID 是服务端返回的组织 id（userInfo.companyId），不是本地配置的值。
 	OrgID string `json:"orgId"`
+	// CompanyID 是组织 id 的对外 JSON 字段名，值与 OrgID 保持一致。
+	CompanyID string `json:"company_id"`
+	// DepartID 是本人所属部门 id；接口没有该值时保持为空，由上层补齐。
+	DepartID string `json:"depart_id"`
 }
 
 // DisplayName 返回用于展示的名字。
@@ -61,6 +65,32 @@ type AttendanceStatus struct {
 	Locations []Location
 }
 
+// TodaySummary 只用记录里的已签状态回答「今天还有没有要签的」，
+// 不判断当前场次，也不判断时间窗口。
+type TodaySummary struct {
+	NeedCheckin   bool     `json:"need_checkin"`
+	MissingShifts []string `json:"missing_shifts"`
+	Text          string   `json:"text"`
+}
+
+// TodaySummaryOf 根据记录生成今日签到提示；没有任何未签场次时视为已完成。
+func TodaySummaryOf(records []CheckinRecord) TodaySummary {
+	missing := make([]string, 0)
+	for _, record := range records {
+		if !record.Clocked {
+			missing = append(missing, record.Shift)
+		}
+	}
+	if len(missing) == 0 {
+		return TodaySummary{NeedCheckin: false, MissingShifts: missing, Text: "今日已全部完成。"}
+	}
+	return TodaySummary{
+		NeedCheckin:   true,
+		MissingShifts: missing,
+		Text:          fmt.Sprintf("今日还需要签到（%s未签）。", strings.Join(missing, "、")),
+	}
+}
+
 // ParseAttendanceState 一次解析 userInfo、个人资料与考勤点列表。
 func ParseAttendanceState(state map[string]any) AttendanceStatus {
 	info := UserInfoOf(state)
@@ -83,12 +113,14 @@ func UserInfoOf(payload map[string]any) map[string]any {
 // ParseProfile 从 userInfo 里解析个人资料。
 func ParseProfile(info map[string]any) UserProfile {
 	profile := UserProfile{
-		Name:    geo.StringValue(info["realname"]),
-		Phone:   geo.StringValue(info["phone"]),
-		Depart:  geo.StringValue(info["departName"]),
-		Group:   geo.StringValue(info["groupName"]),
-		Company: geo.StringValue(info["comName"]),
-		OrgID:   geo.StringValue(info["companyId"]),
+		Name:      geo.StringValue(info["realname"]),
+		Phone:     geo.StringValue(info["phone"]),
+		Depart:    geo.StringValue(info["departName"]),
+		Group:     geo.StringValue(info["groupName"]),
+		Company:   geo.StringValue(info["comName"]),
+		OrgID:     geo.StringValue(info["companyId"]),
+		CompanyID: geo.StringValue(info["companyId"]),
+		DepartID:  geo.StringValue(info["departId"]),
 	}
 	if profile.Name == "" {
 		profile.Name = geo.StringValue(info["username"])
