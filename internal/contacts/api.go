@@ -182,7 +182,11 @@ func FetchUserDetail(poster sealedPoster, contactID string, orgID string, ownCon
 		"businessId": api.AttendanceAppID,
 		"contactId":  contactID,
 		"orgId":      orgID,
-		"userId":     ownContactID,
+		// pageType 是密信 App 请求明文里必带的一项：缺了它，19 位纯数字的
+		// contactId 一律被服务端判成非法请求（HTTP 500），32 位 hex 的 id 才容忍缺省。
+		// 实测带 "1" 与 "2" 都能返回 200，这里按 App 的口径固定用 "1"。
+		"pageType": "1",
+		"userId":   ownContactID,
 	}
 	data, err := postPayload(poster, UserDetailPath, payload)
 	if err != nil {
