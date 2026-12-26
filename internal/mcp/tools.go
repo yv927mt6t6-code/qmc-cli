@@ -92,7 +92,7 @@ func toolDefinitions(readOnly bool) []map[string]any {
 		},
 		{
 			Name:        "qmc_contacts",
-			Description: "查登录时同步下来的联系人数据，全程只读。不带参数给部门树；给 department 看某个部门的人；给 search 按姓名、手机号或用户 id 搜人；给 lookup_phone 按完整手机号精确反查联系人（与 search、department 互斥，结果里的 found 说明有没有命中）。手机号默认打码，show_phone 为 true 才给完整的。",
+			Description: "查询本地联系人。不带参数给部门树；给 department 看某个部门的人；给 search 按姓名、手机号或用户 id 搜人；给 lookup_phone 按完整手机号精确反查联系人（与 search、department 互斥，结果里的 found 说明有没有命中）。手机号默认打码，show_phone 为 true 才给完整的。",
 			Properties: map[string]any{
 				"department": map[string]any{
 					"type":        "string",
@@ -119,15 +119,19 @@ func toolDefinitions(readOnly bool) []map[string]any {
 					"description": "返回完整手机号；默认打码成 138****0000",
 				},
 			},
-			ReadOnly: true,
+			ReadOnly: readOnly,
 		},
 	}
 	if readOnly {
+		delete(definitions[5].Properties, "refresh")
+
 		definitions = []toolDefinition{
 			definitions[1],
 			definitions[3],
 			definitions[5],
 		}
+	} else {
+		definitions[5].Description += "refresh 为真时重新登录并刷新；配置本人联系人 id 时，show_phone 为真会按需查询并保存缺失号码。"
 	}
 	result := make([]map[string]any, 0, len(definitions))
 	for _, item := range definitions {
@@ -159,6 +163,9 @@ var retiredTools = map[string]string{
 
 // callTool 执行一个工具，返回给模型的文本，以及是不是错误。
 func (s *Server) callTool(name string, arguments map[string]any) (string, bool) {
+	if err := s.cfg.Refresh(); err != nil {
+		return "重新读取配置失败，请检查配置文件", true
+	}
 	if s.readOnly {
 		if name == "qmc_contacts" {
 			refresh, _ := arguments["refresh"].(bool)
@@ -184,6 +191,20 @@ func (s *Server) callTool(name string, arguments map[string]any) (string, bool) 
 	case "qmc_checkin_status":
 		return s.toolStatus()
 	case "qmc_checkin":
+		for key, value := range arguments {
+			switch key {
+			case "dry_run":
+				if _, ok := value.(bool); !ok {
+					return "dry_run 必须为布尔值", true
+				}
+			case "place":
+				if _, ok := value.(string); !ok {
+					return "place 必须为字符串", true
+				}
+			default:
+				return "签到参数仅支持 place 与 dry_run", true
+			}
+		}
 		return s.toolCheckin(arguments)
 	case "qmc_checkin_list":
 		return s.toolList()
@@ -207,47 +228,50 @@ func (s *Server) toolLogin(arguments map[string]any) (string, bool) {
 		phone = s.cfg.Phone
 	}
 	password := argString(arguments, "password")
-	if password == "" {
+	if password == "" && phone == s.cfg.Phone {
 		password = s.cfg.Password
 	}
 	if phone == "" || password == "" {
 		return "还缺登录凭据：请给出手机号与密码，或让用户在 .env 里填好 QMC_PHONE 与 QMC_PASSWORD。", true
 	}
-	s.cfg.Phone = phone
-	s.cfg.Password = password
-	token, err := auth.LoginForToken(s.cfg)
-	if err != nil {
-		message := fmt.Sprintf("登录失败: %v", err)
+	candidate := s.cfg.ForLogin(phone, password)
+	token, err := s.loginForToken(&candidate)
+	if token == "" || (err != nil && !auth.ContactSyncFailed(token, err)) {
+		message := "登录失败，请检查账号、密码和服务状态"
 		if errors.Is(err, auth.ErrWrongPassword) {
-			message += "（密码可能被粘贴时串进了多余字符，让用户核对一下再传）"
+			message = "登录失败，请核对密码"
 		}
 		return message, true
 	}
-	// 登录成功才写 .env：失败时别把错的密码留在文件里，
-	// 不然定时任务会一直拿这个错密码去续期。
-	if err := config.SaveValue(s.cfg, "QMC_PHONE", phone); err != nil {
-		return fmt.Sprintf("保存手机号失败: %v", err), true
+	if saveErr := candidate.SaveLogin(token, true); saveErr != nil {
+		return "已登录，但保存凭据失败", true
 	}
-	if err := config.SaveValue(s.cfg, "QMC_PASSWORD", password); err != nil {
-		return fmt.Sprintf("保存密码失败: %v", err), true
+	*s.cfg = candidate
+	if err != nil {
+		return "已登录，但联系人同步失败。凭据与考勤 token 已保存。", false
 	}
-	if err := config.SaveValue(s.cfg, "QMC_ATTENDANCE_TOKEN", token); err != nil {
-		return fmt.Sprintf("保存 token 失败: %v", err), true
-	}
-	if s.cfg.OrgID != "" {
-		return fmt.Sprintf("已登录，手机号 %s，组织 id %s，账号密码与考勤 token 都已写进 %s。", phone, s.cfg.OrgID, s.cfg.EnvFile), false
-	}
-	return fmt.Sprintf("已登录，手机号 %s，账号密码与考勤 token 都已写进 %s。", phone, s.cfg.EnvFile), false
+	return "已登录，账号密码与考勤 token 已保存。", false
 }
 
-// todayState 取可用 token 并查回今日状态。三个只读工具都要先做这一步。
+// todayState 取可用 token 并查回今日状态。考勤工具共用。
 // 失败时返回的错误已经带好措辞，调用方直接回给模型。
 func (s *Server) todayState() (string, map[string]any, error) {
+	token := s.cfg.Token
+	if s.readOnly {
+		if strings.TrimSpace(token) == "" {
+			return "", nil, errors.New("只读模式需要现有考勤 token，请先运行 qmc login")
+		}
+		return tokenState(token, s.stateFor)
+	}
 	token, err := auth.EnsureToken(s.cfg, true)
 	if err != nil {
 		return "", nil, fmt.Errorf("拿不到可用的考勤 token: %v", err)
 	}
-	state, err := s.stateFor(token)
+	return tokenState(token, s.stateFor)
+}
+
+func tokenState(token string, query func(string) (map[string]any, error)) (string, map[string]any, error) {
+	state, err := query(token)
 	if err != nil {
 		return "", nil, fmt.Errorf("查今日状态失败: %v", err)
 	}
@@ -260,7 +284,7 @@ func (s *Server) toolStatus() (string, bool) {
 	if err != nil {
 		return err.Error(), true
 	}
-	enriched := flow.EnrichStatus(s.cfg, state, flow.LocalOwnDepartment(s.cfg.EnvFile))
+	enriched := flow.EnrichStatus(s.cfg, state, flow.LocalOwnDepartment(s.cfg.ContactPath()))
 	profile := enriched.Profile
 	lines := []string{fmt.Sprintf("用户：%s（单位：%s<%s>，部门：%s<%s>）",
 		profile.DisplayName(), api.OrDash(profile.Company), api.OrDash(profile.OrgID),
@@ -294,6 +318,11 @@ func (s *Server) toolStatus() (string, bool) {
 
 // toolCheckin 打一次卡。
 func (s *Server) toolCheckin(arguments map[string]any) (string, bool) {
+	release, err := flow.BeginCheckin(s.cfg, argBool(arguments, "dry_run"))
+	if err != nil {
+		return err.Error(), true
+	}
+	defer release()
 	token, state, err := s.todayState()
 	if err != nil {
 		return err.Error(), true
@@ -434,14 +463,19 @@ func (s *Server) toolContacts(arguments map[string]any) (string, bool) {
 	department, _ := stringArg(arguments, "department")
 	search, _ := stringArg(arguments, "search")
 	lookupPhone, _ := stringArg(arguments, "lookup_phone")
+	sync, prepare := contactSync, s.prepareDetails
+	if s.readOnly {
+		sync, prepare = nil, nil
+	}
 	result, err := contacts.QueryMCP(s.cfg, contacts.QueryParams{
-		Department:  strings.TrimSpace(department),
-		Search:      strings.TrimSpace(search),
-		LookupPhone: strings.TrimSpace(lookupPhone),
-		Recursive:   argBool(arguments, "recursive"),
-		Refresh:     argBool(arguments, "refresh"),
-		ShowPhone:   argBool(arguments, "show_phone"),
-	}, contactSync)
+		PrepareDetails: prepare,
+		Department:     strings.TrimSpace(department),
+		Search:         strings.TrimSpace(search),
+		LookupPhone:    strings.TrimSpace(lookupPhone),
+		Recursive:      argBool(arguments, "recursive"),
+		Refresh:        argBool(arguments, "refresh"),
+		ShowPhone:      argBool(arguments, "show_phone"),
+	}, sync)
 	if err != nil {
 		// 查询本身没失败（比如匹配到多个部门）时也把结果带上：
 		// 错误文本说明下一步，模型还能拿到候选列表。
@@ -459,8 +493,4 @@ func (s *Server) toolContacts(arguments map[string]any) (string, bool) {
 		return fmt.Sprintf("整理联系人结果失败: %v", err), true
 	}
 	return string(encoded), false
-}
-
-func init() {
-	contacts.SetLoginForTicket(auth.LoginForTokenAndTicket)
 }

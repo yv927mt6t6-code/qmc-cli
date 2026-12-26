@@ -1,6 +1,7 @@
 package contacts
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,9 +22,7 @@ func (p *fakePoster) PostSeal(path string, plain string) ([]byte, error) {
 		return nil, err
 	}
 	defer response.Body.Close()
-	buffer := make([]byte, 4096)
-	read, _ := response.Body.Read(buffer)
-	return buffer[:read], nil
+	return io.ReadAll(response.Body)
 }
 
 type fakeGetter struct {
@@ -38,9 +37,7 @@ func (g *fakeGetter) GetSeal(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer response.Body.Close()
-	buffer := make([]byte, 4096)
-	read, _ := response.Body.Read(buffer)
-	return buffer[:read], nil
+	return io.ReadAll(response.Body)
 }
 
 func TestParseContactsAcceptsStringCodeWrapper(t *testing.T) {
@@ -112,5 +109,12 @@ func TestFetchUserDetailSendsPageType(t *testing.T) {
 	}
 	if detail.Phone != "13800000001" {
 		t.Fatalf("详情字段解析不符合: %+v", detail)
+	}
+}
+
+func TestPreserveNumericIDs(test *testing.T) {
+	items, err := parseContacts([]byte(`{"code":200,"data":[{"userId":1000000000000000001,"relation":1,"mute":1},{"userId":1000000000000000002}]}`))
+	if err != nil || len(items) != 2 || items[0].ContactID != "1000000000000000001" || items[1].ContactID != "1000000000000000002" || items[0].Relation != 1 || !items[0].Mute {
+		test.Fatal("长数字用户 ID 必须精确保留")
 	}
 }

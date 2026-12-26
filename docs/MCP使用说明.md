@@ -73,7 +73,7 @@ qmc mcp-serve
   那是过程日志，不是协议数据。
 - 输入关闭（EOF）时服务正常退出。
 - 想看更细的过程日志加 `--verbose`。
-- 想给模型只读能力就加 `--read-only`。这时只注册 `qmc_checkin_status`、
+- 想给模型只读能力就加 `--read-only`。该模式只用现有考勤 token，不自动登录或续期；失效时需在外部运行 `qmc login`。这时只注册 `qmc_checkin_status`、
   `qmc_checkin_list` 和 `qmc_contacts`；`qmc_login`、`qmc_checkin` 和
   `qmc_configs` 不在工具清单里。客户端就算直接发写工具的 `tools/call`，
   服务也会返回 `isError: true`，例如：
@@ -191,7 +191,7 @@ qmc mcp-serve
       },
       {
         "name": "qmc_contacts",
-        "description": "查登录时同步下来的联系人数据，全程只读。不带参数给部门树；给 department 看某个部门的人；给 search 按姓名、手机号或用户 id 搜人；给 lookup_phone 按完整手机号精确反查联系人（与 search、department 互斥，结果里的 found 说明有没有命中）。手机号默认打码，show_phone 为 true 才给完整的。",
+        "description": "查询本地联系人。不带参数给部门树；给 department 看某个部门的人；给 search 按姓名、手机号或用户 id 搜人；给 lookup_phone 按完整手机号精确反查联系人（与 search、department 互斥，结果里的 found 说明有没有命中）。手机号默认打码，show_phone 为 true 才给完整的。refresh 为真时重新登录并刷新；配置本人联系人 id 时，show_phone 为真会按需查询并保存缺失号码。",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -278,11 +278,11 @@ qmc mcp-serve
 | 工具名 | 一句话用途 | 主要参数 | 是否只读 |
 |---|---|---|---|
 | `qmc_login` | 用手机号 + 密码登录，把考勤 token 写进 `.env` | `phone`、`password` | ❌ 会写 `.env`，还会顺手同步一次通讯录 |
-| `qmc_checkin_status` | 今天的签到记录、当前该打哪个场次、凭据是否可用 | 无 | ✅ 只读（会发一次查询请求；token 过期时可能自己续期） |
+| `qmc_checkin_status` | 今天的签到记录、当前该打哪个场次、凭据是否可用 | 无 | ✅ 只读（会查询考勤；仅普通模式可能自动续期） |
 | `qmc_checkin` | 在考勤点签到 | `place`、`dry_run` | ❌ 会真的提交考勤记录，除非 `dry_run: true` |
 | `qmc_checkin_list` | 列出可签到的考勤点（名称、中心经纬度、允许半径） | 无 | ✅ 只读 |
 | `qmc_configs` | 看 `.env` 里的配置项；给了 `key` + `value` 就改一项 | `key`、`value` | ⚠️ 不带参数只读；**带 `value` 时会写 `.env`** |
-| `qmc_contacts` | 查通讯录：部门树、某部门的人、搜人、按手机号精确反查 | `department`、`search`、`lookup_phone`、`recursive`、`refresh`、`show_phone` | ⚠️ 查询本身只读；**`refresh: true` 会重新登录并整表重建联系人**，`show_phone: true` 可能按需去服务端补号码 |
+| `qmc_contacts` | 查通讯录：部门树、某部门的人、搜人、按手机号精确反查 | `department`、`search`、`lookup_phone`、`recursive`、`refresh`、`show_phone` | ⚠️ 默认只查本地；**`refresh: true` 会重新登录并整表重建联系人**，普通模式下 `show_phone: true` 可按需查询并保存缺失号码 |
 
 「是否只读」与工具定义里 `annotations.readOnlyHint` 的口径一致：
 `qmc_checkin_status`、`qmc_checkin_list` 和 `qmc_contacts` 为 `true`，
@@ -345,7 +345,7 @@ qmc mcp-serve
     "content": [
       {
         "type": "text",
-        "text": "已登录，手机号 17700000000，组织 id org-demo-0001，账号密码与考勤 token 都已写进 /Users/example/.config/qmc/.env。"
+        "text": "已登录，账号密码与考勤 token 已保存。"
       }
     ],
     "isError": false
@@ -353,8 +353,8 @@ qmc mcp-serve
 }
 ```
 
-**模型回复**：登录成功了，用的是 17700000000 这个账号。账号密码和考勤 token
-都已经写进 `~/.config/qmc/.env`，组织 id 是 org-demo-0001。现在可以查签到状态、
+**模型回复**：登录成功了。账号密码和考勤 token
+都已经写进 `~/.config/qmc/.env`。现在可以查签到状态、
 查考勤点、查通讯录了。顺带提醒一句：你刚才在对话里发了密码，这条记录里能翻到，
 介意的话下次改在终端里跑 `qmc login --pass-stdin`。
 
@@ -384,7 +384,7 @@ qmc mcp-serve
     "content": [
       {
         "type": "text",
-        "text": "已登录，手机号 17700000000，组织 id org-demo-0001，账号密码与考勤 token 都已写进 /Users/example/.config/qmc/.env。"
+        "text": "已登录，账号密码与考勤 token 已保存。"
       }
     ],
     "isError": false
@@ -392,8 +392,8 @@ qmc mcp-serve
 }
 ```
 
-**模型回复**：已经用 `.env` 里存的手机号 17700000000 重新登录过了，新的考勤
-token 写回 `~/.config/qmc/.env`，组织 id 还是 org-demo-0001。凭据现在可用。
+**模型回复**：已经用 `.env` 里存的账号 重新登录过了，新的考勤
+token 写回 `~/.config/qmc/.env`。凭据现在可用。
 
 **范例 3：密码错了**
 
@@ -424,7 +424,7 @@ token 写回 `~/.config/qmc/.env`，组织 id 还是 org-demo-0001。凭据现�
     "content": [
       {
         "type": "text",
-        "text": "登录失败: 密码登录失败: 账号或密码错误（密码可能被粘贴时串进了多余字符，让用户核对一下再传）"
+        "text": "登录失败，请核对密码"
       }
     ],
     "isError": true
@@ -443,7 +443,7 @@ token 写回 `~/.config/qmc/.env`，组织 id 还是 org-demo-0001。凭据现�
 - **登录成功才写 `.env`**：失败时不会把错的密码留在文件里，
   否则定时任务会一直拿这个错密码去续期。
 - 登录会顺手同步一次通讯录；同步失败不影响登录，但查询时会明确报错。
-- 成功文本里会带上**组织 id**，这个值也就进了对话记录。
+- 登录成功但联系人同步失败时会单独提示，凭据仍保存。
 - 两个参数都没给、`.env` 里也没有凭据时报：
   「还缺登录凭据：请给出手机号与密码，或让用户在 `.env` 里填好 `QMC_PHONE`
   与 `QMC_PASSWORD`。」
@@ -1141,7 +1141,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
 
 ### 4.6 `qmc_contacts`
 
-**用途**：查登录时同步下来的联系人数据。**查询本身全程只读。**
+**用途**：查登录时同步下来的联系人数据。默认只读本地数据；普通模式下，刷新和按需补号可能联网并写库。
 
 - 不带参数 → 部门树；
 - `department` → 某个部门的人；
@@ -2111,52 +2111,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
 **模型回复**：钱九的完整号码是 13800000000（市场部）。不加 `show_phone` 的话
 会显示成 138\*\*\*\*0000，这次是你要的完整版，已经写进对话记录了。
 
-**范例 3：号码缺失时的兜底（`QMC_OWN_CONTACT_ID`）**
-
-联系人表里有的号码本来就没有（同步时接口没给）。开 `show_phone` 时，
-程序会尝试按需去服务端补一条号码，但这需要 `.env` 里配了
-`QMC_OWN_CONTACT_ID`（登录用户自己的联系人 id）。
-
-**用户问**：把研发中心每个人的完整手机号都列出来
-
-**模型调用**（tools/call）：
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 81,
-  "method": "tools/call",
-  "params": {
-    "name": "qmc_contacts",
-    "arguments": {
-      "department": "研发中心",
-      "show_phone": true
-    }
-  }
-}
-```
-
-**返回**（模拟，`QMC_OWN_CONTACT_ID` 没配时的报错）：
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 81,
-  "result": {
-    "content": [
-      {
-        "type": "text",
-        "text": "还没配置 QMC_OWN_CONTACT_ID，先在 .env 里写入登录用户自己的联系人 id"
-      }
-    ],
-    "isError": true
-  }
-}
-```
-
-**模型回复**：列表没查出来 —— 这个报错说明 `.env` 里还没配
-`QMC_OWN_CONTACT_ID`（登录用户自己的联系人 id）。开了 `show_phone` 之后，
-程序会按需去服务端补缺失的号码，补号这一步需要它。两个办法：一是在
-`.env` 里补上这个配置；二是先要不带 `show_phone` 的版本，号码有就显示
-（打码）、没有就空着。
+**号码缺失时**：普通模式下配置了 `QMC_OWN_CONTACT_ID` 且 `show_phone: true` 时，只为匹配结果中缺号的人查询详情，并将取得的号码写入本地 `contact_phones`。不为此全量刷新；查树、未命中、已有号码时不为补号登录。`--read-only` 下即使显式要求完整号码，也只读本地已有数据，不登录、不换票、不补号、不写库，并拒绝 `refresh: true`。
 
 ### 5.6 「通讯录是旧的，刷新一下」→ `refresh: true`
 
@@ -2805,15 +2760,13 @@ MCP 是把本机能力交给模型的通道，几条边界要清楚：
   数据不经过服务器中转。但模型能看到工具返回的**一切**：
   返回里有什么，就等于说出去了什么。通讯录的姓名、部门、打码号码、
   考勤点的地址与坐标，都会进对话记录。
-- 工具返回里不会回显密码与 token（`qmc_login` 的成功文本里只有手机号、
-  组织 id 和文件路径）；但组织 id 属于机构信息，介意的话注意对话的可见范围。
+- 工具返回里不会回显密码与 token；`qmc_login` 成功文本不显示手机号、组织 id 或文件路径。
 - 服务读写的是同一份 `~/.config/qmc/.env`（权限 600）。
   谁能启动这个 MCP 客户端，谁就能触发登录、改配置、提交签到 ——
   给客户端装工具时和给 shell 装工具是一样谨慎的事。
 - 想只让模型查状态、考勤点和通讯录时，用 `qmc mcp-serve --read-only` 启动。
   写工具在 server 侧不注册，直接调用也会被拒绝；这比靠客户端白名单更稳。
-- 联系人数据存在 `.env` 同目录的 `contacts.data`（SQLite）里，查询只读打开；
-  但 `refresh: true` 会整表重建、发真实请求，确认过再开。
+- 联系人数据存在 `.env` 同目录的 `contacts.data`（SQLite）里，默认查询只读打开。普通模式下 `refresh: true` 会整表重建，`show_phone: true` 可能联网补号并缓存，确认过再开。
 
 ---
 

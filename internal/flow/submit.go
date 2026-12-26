@@ -1,41 +1,109 @@
 package flow
 
 import (
+	"errors"
 	"fmt"
+	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/log"
 	"strings"
 	"time"
 )
 
-// SubmitClockWithRetry 提交签到，失败时按原因调整：外勤就往圆心收，
-// 限流就多等一会儿。
-func SubmitClockWithRetry(client CheckinClient, lng, lat float64, attempts int, anchor *[2]float64) (map[string]any, error) {
+var ErrUnconfirmed = errors.New("签到结果无法确认，已停止重试，请先查询今日记录")
+
+type submission struct {
+	slot    int
+	before  map[string]any
+	started time.Time
+	opened  time.Time
+	now     func() time.Time
+	sleep   func(time.Duration)
+}
+
+func (attempt submission) review(client CheckinClient, uncertain bool) (map[string]any, bool) {
+	after, err := QueryState(client)
+	finished := attempt.now()
+	if err != nil || finished.Format(time.DateOnly) != attempt.started.Format(time.DateOnly) {
+		return nil, false
+	}
+	record, ok := api.RecordForSlot(after, attempt.slot)
+	if !ok {
+		return nil, false
+	}
+	if uncertain {
+		lower := attempt.started
+		if !attempt.opened.IsZero() {
+			lower = attempt.opened
+		}
+		stamp, err := time.ParseInLocation(time.DateTime, attempt.started.Format(time.DateOnly)+" "+record.ClockTime, attempt.started.Location())
+		if err != nil || stamp.Before(lower.Truncate(time.Second)) || stamp.After(finished) {
+			return nil, false
+		}
+	}
+	if record.ClockDate != "" {
+		stamp, err := time.ParseInLocation(time.DateTime, record.ClockDate, attempt.started.Location())
+		if err != nil || stamp.Format(time.DateOnly) != attempt.started.Format(time.DateOnly) || stamp.Format(time.TimeOnly) != record.ClockTime {
+			return nil, false
+		}
+	}
+	for _, prior := range api.ParseCheckinRecords(attempt.before) {
+		if prior.ShiftType != attempt.slot {
+			continue
+		}
+		if prior.DailyID != "" && record.DailyID != "" && prior.DailyID != record.DailyID {
+			return nil, false
+		}
+		if prior.Clocked && prior.ClockTime == record.ClockTime {
+			return nil, false
+		}
+	}
+	return after, true
+}
+
+func (attempt submission) submit(client CheckinClient, picked api.PickedLocation) (map[string]any, error) {
+	lng, lat := picked.Lng, picked.Lat
+	anchor := picked.Center
+	attempts := SubmitAttempts
 	var lastError error
-	for attempt := 1; attempt <= attempts; attempt++ {
-		result, err := client.SubmitClock(lng, lat, "0", "", "")
+	for number := 1; number <= attempts; number++ {
+		submitted := attempt.now()
+		if submitted.Format(time.DateOnly) != attempt.started.Format(time.DateOnly) {
+			return nil, errors.New("已跨日，请重新查询考勤状态")
+		}
+		if attempt.opened.IsZero() {
+			attempt.opened = attempt.started
+		}
+		attempt.started = submitted
+		_, err := client.SubmitClock(lng, lat, "0", "", "")
 		if err == nil {
-			return result, nil
+			after, _ := attempt.review(client, false)
+			return after, nil
+		}
+		var rejected *api.SubmitRejected
+		if !errors.As(err, &rejected) {
+			if after, ok := attempt.review(client, true); ok {
+				return after, nil
+			}
+			return nil, fmt.Errorf("%w：%w", ErrUnconfirmed, err)
 		}
 		lastError = err
-		log.Info(fmt.Sprintf("提交签到失败（第 %d/%d 次）: %v", attempt, attempts, err))
-		if attempt == attempts {
+		log.Info(fmt.Sprintf("提交签到失败（第 %d/%d 次）: %v", number, attempts, err))
+		if number == attempts {
 			break
 		}
 		message := err.Error()
 		switch {
 		case strings.Contains(message, "外勤"):
-			if anchor != nil {
-				lng = lng*0.5 + anchor[0]*0.5
-				lat = lat*0.5 + anchor[1]*0.5
-			}
-			log.Info(fmt.Sprintf("  → 坐标超出考勤范围，收敛到 %.6f, %.6f 重试", lng, lat))
-			time.Sleep(2 * time.Second)
+			lng = lng*0.5 + anchor[0]*0.5
+			lat = lat*0.5 + anchor[1]*0.5
+			log.Info("坐标超出考勤范围，向圆心收敛后重试")
+			attempt.sleep(2 * time.Second)
 		// 这里匹配的是服务端原话（「N 秒内不能再次打卡」），不是本程序的说法。
 		case strings.Contains(message, "秒内不能再次打卡"):
 			log.Info("  → 触发提交限流，等待 8 秒后重试")
-			time.Sleep(8 * time.Second)
+			attempt.sleep(8 * time.Second)
 		default:
-			time.Sleep(5 * time.Second)
+			attempt.sleep(5 * time.Second)
 		}
 	}
 	return nil, fmt.Errorf("提交签到连续 %d 次失败: %w", attempts, lastError)

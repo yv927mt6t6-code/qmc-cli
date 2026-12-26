@@ -29,7 +29,8 @@ type CheckinOptions struct {
 	DryRun bool
 	// Now 是判定场次用的时刻，零值表示用当前时间。
 	// 测试传固定时刻，免得结果跟着真实时间飘。
-	Now time.Time
+	Now   time.Time
+	Clock func() time.Time
 	// Client 是签到用的接口，nil 表示用真实的考勤客户端。
 	// 测试注入假实现，免得单元测试打到真实服务器。
 	Client CheckinClient
@@ -92,6 +93,13 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 		return result, err
 	}
 
+	if !options.DryRun {
+		release, err := lockAttendance(cfg, state)
+		if err != nil {
+			return CheckinResult{}, err
+		}
+		defer release()
+	}
 	client := options.Client
 	if client == nil {
 		client = api.NewAttendanceClient(cfg.Referer, token, APITimeout)
@@ -119,17 +127,21 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 		return result, nil
 	}
 
-	if _, err := SubmitClockWithRetry(client, picked.Lng, picked.Lat, SubmitAttempts, &picked.Center); err != nil {
+	clockNow := time.Now
+	if options.Clock != nil {
+		clockNow = options.Clock
+	} else if !options.Now.IsZero() {
+		clockNow = func() time.Time { return options.Now }
+	}
+	finalState, err := (submission{slot: slot, before: state, started: now, now: clockNow, sleep: time.Sleep}).submit(client, picked)
+	if err != nil {
 		result, submitErr := result, fmt.Errorf("签到失败: %w", err)
 		notifyManualCheckin(cfg, token, result, state, "❌ 量子密信手动签到失败", "提交签到失败", submitErr, options)
 		return result, submitErr
 	}
-	finalState, err := QueryState(client)
-	if err != nil {
-		finalState = state
+	if finalState != nil {
+		result.Record, result.HasRecord = api.RecordForSlot(finalState, slot)
 	}
-	result.Record, _ = api.RecordForSlot(finalState, slot)
-	result.HasRecord = result.Record.ClockTime != ""
 	notifyManualCheckin(cfg, token, result, finalState, fmt.Sprintf("✅ 量子密信%s签到成功", result.SlotLabel), reason, nil, options)
 	return result, nil
 }

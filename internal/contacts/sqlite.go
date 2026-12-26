@@ -66,11 +66,7 @@ func (s *Store) ReplaceAll(contacts []Contact, departments []Department, members
 	if err != nil {
 		return fmt.Errorf("开启联系人事务失败: %w", err)
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
+	defer tx.Rollback()
 	if err = execute(tx, `DELETE FROM contact_members`); err != nil {
 		return err
 	}
@@ -98,6 +94,12 @@ func (s *Store) ReplaceAll(contacts []Contact, departments []Department, members
 			item.EncryptFlag, now); err != nil {
 			return fmt.Errorf("写入联系人失败: %w", err)
 		}
+	}
+
+	if _, err = tx.ExecContext(ctx, `INSERT INTO contact_phones (user_id, phone_number, resolved_at)
+SELECT contact_id, phone_number, ? FROM contacts WHERE TRIM(phone_number) != ''
+ON CONFLICT(user_id) DO UPDATE SET phone_number=excluded.phone_number, resolved_at=excluded.resolved_at`, now); err != nil {
+		return fmt.Errorf("更新联系人手机号失败: %w", err)
 	}
 
 	insertDepartment, err := tx.PrepareContext(ctx, `INSERT INTO departments (
@@ -252,6 +254,9 @@ func (s *Store) SavePhoneNumber(contactID, phone string) error {
 // writable contact store. Saving is best-effort: the caller still gets the
 // resolved number when the local database is unavailable.
 func ResolvePhoneNumber(detail *UserDetail, contactID string, envFile string) (string, error) {
+	if detail == nil || (detail.UserID != "" && detail.UserID != contactID) {
+		return "", fmt.Errorf("联系人详情缺失或不匹配")
+	}
 	phone := detail.Phone
 	if phone == "" {
 		phone = detail.PhoneNumber
@@ -271,33 +276,37 @@ func ResolvePhoneNumber(detail *UserDetail, contactID string, envFile string) (s
 // backfills. It keeps the same detail-to-database path as single lookups,
 // while giving the CLI a small delay so the endpoint is not hammered.
 func OpenPhoneBackfillSync(cfg *config.Config, delay time.Duration, detail FetchUserDetailFunc) (func() (int, int, error), error) {
+	return PreparePhoneBackfill(cfg, delay, func() (FetchUserDetailFunc, error) { return detail, nil })
+}
+
+func PreparePhoneBackfill(cfg *config.Config, delay time.Duration, prepare func() (FetchUserDetailFunc, error)) (func() (int, int, error), error) {
 	if cfg.OwnContactID == "" {
 		return nil, ErrOwnContactIDRequired
 	}
-	store, err := OpenStore(cfg.EnvFile)
+	reader, err := OpenReader(cfg.ContactPath())
 	if err != nil {
 		return nil, err
 	}
-	reader, err := OpenReader(cfg.EnvFile)
-	if err != nil {
-		_ = store.Close()
-		return nil, err
-	}
+	defer reader.Close()
 	snapshot, err := reader.Load()
 	if err != nil {
-		_ = reader.Close()
-		_ = store.Close()
 		return nil, err
 	}
-	if err := reader.Close(); err != nil {
-		_ = store.Close()
-		return nil, err
-	}
+	people := snapshot.PeopleWithoutKnownPhone()
 	return func() (int, int, error) {
+		if len(people) == 0 {
+			return 0, 0, nil
+		}
+		detail, err := prepare()
+		if err != nil {
+			return 0, 0, err
+		}
+		store, err := OpenStore(cfg.ContactPath())
+		if err != nil {
+			return 0, 0, err
+		}
 		defer store.Close()
-		saved := 0
-		failed := 0
-		people := snapshot.PeopleWithoutKnownPhone()
+		saved, failed := 0, 0
 		for index, person := range people {
 			if index > 0 {
 				time.Sleep(delay)
@@ -323,6 +332,9 @@ func OpenPhoneBackfillSync(cfg *config.Config, delay time.Duration, detail Fetch
 // ResolvePhoneNumberWith persists a detail response through an open store.
 // It mirrors ResolvePhoneNumber without reopening the database per contact.
 func ResolvePhoneNumberWith(detail *UserDetail, contactID string, store *Store) (string, error) {
+	if detail == nil || (detail.UserID != "" && detail.UserID != contactID) {
+		return "", fmt.Errorf("联系人详情缺失或不匹配")
+	}
 	phone := detail.Phone
 	if phone == "" {
 		phone = detail.PhoneNumber
@@ -331,4 +343,31 @@ func ResolvePhoneNumberWith(detail *UserDetail, contactID string, store *Store) 
 		return "", nil
 	}
 	return phone, store.SavePhoneNumber(contactID, phone)
+}
+
+type DetailFactory func(*config.Config) (FetchUserDetailFunc, error)
+
+func FillMissingPhones(cfg *config.Config, people []Person, prepare DetailFactory) error {
+	if prepare == nil {
+		return nil
+	}
+	var fetch FetchUserDetailFunc
+	for index, person := range people {
+		if person.PhoneNumber != "" || person.ContactID == "" {
+			continue
+		}
+		if fetch == nil {
+			var err error
+			fetch, err = prepare(cfg)
+			if err != nil {
+				return err
+			}
+		}
+		detail, err := fetch(person.ContactID)
+		if err != nil {
+			continue
+		}
+		people[index].PhoneNumber, _ = ResolvePhoneNumber(detail, person.ContactID, cfg.ContactPath())
+	}
+	return nil
 }

@@ -77,11 +77,15 @@ func openLogFile() {
 			return
 		}
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}
-	file, err := os.OpenFile(filepath.Join(dir, "sign.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	file, err := os.OpenFile(filepath.Join(dir, "sign.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
+		return
+	}
+	if err := file.Chmod(0o600); err != nil {
+		file.Close()
 		return
 	}
 	logFile = file

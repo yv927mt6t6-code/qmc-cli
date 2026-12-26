@@ -1,16 +1,22 @@
 package config
 
 import (
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"qmc-attendance/internal/api"
+	"qmc-attendance/internal/localguard"
 	"qmc-attendance/internal/taskid"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
+	pending            map[string]string
+	base               map[string]string
 	values             map[string]string
 	fileValues         map[string]string
 	EnvFile            string
@@ -94,17 +100,10 @@ func LoadFrom(envFile string) (*Config, error) {
 	if fileValues == nil {
 		fileValues = map[string]string{}
 	}
-	values := make(map[string]string, len(fileValues))
-	for key, value := range fileValues {
-		values[key] = value
-	}
-	for _, item := range os.Environ() {
-		key, value, found := splitEnviron(item)
-		if found {
-			values[key] = value
-		}
-	}
+	return fromValues(envFile, logDir, effectiveValues(fileValues), fileValues)
+}
 
+func fromValues(envFile, logDir string, values, fileValues map[string]string) (*Config, error) {
 	randomStart := envBool(values, "RANDOM_START_ENABLED", DefaultRandomStart)
 	locationJitter := envBool(values, "QMC_LOCATION_JITTER", DefaultLocationJitter)
 	// 通知渠道只认清单里的三个名字：写错了就在加载配置时直接报错，
@@ -115,6 +114,7 @@ func LoadFrom(envFile string) (*Config, error) {
 	}
 
 	cfg := &Config{
+		base:               maps.Clone(fileValues),
 		values:             values,
 		fileValues:         fileValues,
 		EnvFile:            envFile,
@@ -162,6 +162,10 @@ func (c *Config) Set(key, value string) {
 	if c.fileValues == nil {
 		c.fileValues = map[string]string{}
 	}
+	if c.pending == nil {
+		c.pending = map[string]string{}
+	}
+	c.pending[key] = value
 	c.values[key] = value
 	c.fileValues[key] = value
 }
@@ -178,83 +182,69 @@ func (c *Config) FileKeys() []string {
 	return sortedKeys(c.fileValues)
 }
 
-// saveEnv 把改动写回 .env：保留原有注释与键顺序，已存在的键就地替换，
-// 新键追加到末尾。只写回 .env 里出现过的键，进程环境变量不会污染文件。
-// RemoveKey 从内存配置和 .env 文件里删除一个键。
-// 文件里本来就没有这个键时静默成功。
 func (c *Config) RemoveKey(key string) error {
-	if c.fileValues == nil {
-		c.fileValues = map[string]string{}
-	}
-	delete(c.fileValues, key)
-	if c.values != nil {
-		delete(c.values, key)
-	}
-	return c.SaveEnv()
+	return c.Apply(nil, []string{key})
 }
 
 // SaveEnv 把改动写回 .env：保留原有注释与键顺序，已存在的键就地替换。
-func (c *Config) SaveEnv() error {
-	if err := os.MkdirAll(filepath.Dir(c.EnvFile), 0o700); err != nil {
-		return err
-	}
-	original := ""
-	if data, err := os.ReadFile(c.EnvFile); err == nil {
-		original = string(data)
-	}
-	lines := []string{}
-	if original != "" {
-		lines = strings.Split(strings.TrimSuffix(original, "\n"), "\n")
-	}
-	written := map[string]bool{}
-	kept := []string{}
-	for _, line := range lines {
-		key, ok := envKeyOfLine(line)
-		if !ok {
-			kept = append(kept, line)
-			continue
-		}
-		value, exists := c.fileValues[key]
-		if !exists {
-			continue
-		}
-		kept = append(kept, key+"="+formatEnvValue(value))
-		written[key] = true
-	}
-	lines = kept
-	pending := []string{}
-	for _, key := range sortedKeys(c.fileValues) {
-		if written[key] {
-			continue
-		}
-		pending = append(pending, key+"="+formatEnvValue(c.fileValues[key]))
-	}
-	content := strings.Join(append(lines, pending...), "\n")
-	content = strings.TrimRight(content, "\n") + "\n"
-	if err := os.WriteFile(c.EnvFile, []byte(content), 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(c.EnvFile, 0o600)
-}
+func (c *Config) SaveEnv() error { return c.Apply(nil, nil) }
 
-// envKeyOfLine 判断这一行是不是 KEY=... 形式的赋值，返回键名。
-func envKeyOfLine(line string) (string, bool) {
-	trimmed := strings.TrimSpace(line)
-	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-		return "", false
-	}
-	index := strings.Index(trimmed, "=")
-	if index <= 0 {
-		return "", false
-	}
-	key := strings.TrimSpace(trimmed[:index])
-	for _, char := range key {
-		if char != '_' && char != '.' && !(char >= 'a' && char <= 'z') &&
-			!(char >= 'A' && char <= 'Z') && !(char >= '0' && char <= '9') {
-			return "", false
+func (c *Config) writeEnv(original string) error {
+	var builder strings.Builder
+	written := map[string]bool{}
+	remaining := strings.ReplaceAll(original, "\r\n", "\n")
+	for remaining != "" {
+		statement := skipToStatement(remaining)
+		builder.WriteString(remaining[:len(remaining)-len(statement)])
+		if statement == "" {
+			break
+		}
+		key, afterKey, ok, err := locateKey(statement)
+		if err != nil {
+			return errors.New("原配置格式错误，未写入")
+		}
+		_, afterValue, err := extractValue(afterKey, nil)
+		if err != nil {
+			return errors.New("原配置格式错误，未写入")
+		}
+		remaining = afterValue
+		if !ok || key == "" {
+			builder.WriteString(statement[:len(statement)-len(afterValue)])
+			continue
+		}
+		if value, exists := c.fileValues[key]; exists {
+			builder.WriteString(key + "=" + formatEnvValue(value))
+			written[key] = true
 		}
 	}
-	return key, true
+	content := strings.TrimRight(builder.String(), "\n")
+	for _, key := range sortedKeys(c.fileValues) {
+		if !written[key] {
+			if content != "" {
+				content += "\n"
+			}
+			content += key + "=" + formatEnvValue(c.fileValues[key])
+		}
+	}
+	content += "\n"
+	values, err := parseEnv(content)
+	if err != nil || !maps.Equal(values, c.fileValues) {
+		return errors.New("配置无法无损保存，未写入")
+	}
+	temp, err := os.CreateTemp(filepath.Dir(c.EnvFile), ".env-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	_, writeErr := temp.WriteString(content)
+	closeErr := temp.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(temp.Name(), c.EnvFile)
 }
 
 // formatEnvValue 按 dotenv 语法输出一个值：含空格或 # 时加引号，
@@ -263,7 +253,7 @@ func formatEnvValue(value string) string {
 	if value == "" {
 		return ""
 	}
-	if !strings.ContainsAny(value, " \t\r\n\"'#") {
+	if !strings.ContainsAny(value, " \t\r\n\"'#$") {
 		return value
 	}
 	if !strings.Contains(value, "'") {
@@ -359,8 +349,62 @@ func SaveValue(cfg *Config, key, value string) error {
 
 // UpdateFile 批量更新配置并立刻落盘。
 func UpdateFile(cfg *Config, updates map[string]string) error {
-	for _, key := range sortedKeys(updates) {
-		cfg.Set(key, updates[key])
+	return cfg.Apply(updates, nil)
+}
+
+func (c *Config) Apply(updates map[string]string, remove []string) error {
+	return c.apply(updates, remove, false)
+}
+func (c *Config) apply(updates map[string]string, remove []string, login bool) error {
+	if c.EnvFile == "" {
+		return errors.New("缺少配置文件路径")
 	}
-	return cfg.SaveEnv()
+	path := c.EnvFile
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	lock, err := localguard.Acquire(path+".lock", 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	file, err := parseEnv(string(data))
+	if err != nil {
+		return errors.New("原配置格式错误，未写入")
+	}
+	if login && (file["QMC_PHONE"] != c.base["QMC_PHONE"] || file["QMC_PASSWORD"] != c.base["QMC_PASSWORD"]) {
+		return errors.New("登录期间账号或凭据已更改，请重新操作")
+	}
+	changes := map[string]string{}
+	maps.Copy(changes, c.pending)
+	maps.Copy(changes, updates)
+	for _, key := range remove {
+		delete(changes, key)
+	}
+	if err := mergeIdentity(c.base, file, changes, remove); err != nil {
+		return err
+	}
+	for _, key := range remove {
+		delete(file, key)
+	}
+	maps.Copy(file, changes)
+	values := effectiveValues(file)
+	maps.Copy(values, changes)
+	next, err := fromValues(path, c.LogDir, values, file)
+	if err != nil {
+		return err
+	}
+	if err := next.writeEnv(string(data)); err != nil {
+		return err
+	}
+	next.EnvFile = c.EnvFile
+	next.ProjectDir = c.ProjectDir
+	*c = *next
+	return nil
 }

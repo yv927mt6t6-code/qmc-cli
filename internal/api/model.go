@@ -48,6 +48,8 @@ type CheckinRecord struct {
 	Shift      string `json:"shift"`
 	ShiftType  int    `json:"shiftType"`
 	ClockTime  string `json:"clockTime"`
+	ClockDate  string `json:"-"`
+	DailyID    string `json:"-"`
 	NormalTime string `json:"normalTime"`
 	State      string `json:"state"`
 	OutWork    bool   `json:"outWork"`
@@ -173,9 +175,10 @@ func ParseCheckinRecords(state map[string]any) []CheckinRecord {
 		}
 		stateText := stateTextOf(geo.StringValue(node["clockStateText"]))
 		record := CheckinRecord{
-			Shift:      shift,
-			ShiftType:  parseShiftType(node["shiftType"]),
-			ClockTime:  geo.StringValue(node["clockTime"]),
+			Shift:     shift,
+			ShiftType: parseShiftType(node["shiftType"]),
+			ClockTime: geo.StringValue(node["clockTime"]),
+			ClockDate: geo.StringValue(node["clockDate"]), DailyID: geo.StringValue(node["dailyId"]),
 			NormalTime: geo.StringValue(node["normalTime"]),
 			State:      stateText,
 			OutWork:    isTrue(node["outWork"]),

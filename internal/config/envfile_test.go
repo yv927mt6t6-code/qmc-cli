@@ -150,3 +150,41 @@ func TestEnvFileAppendsKeysSorted(t *testing.T) {
 		t.Fatalf("新键该按字典序追加：\n%s", text)
 	}
 }
+
+func TestSaveMultilineAndExport(test *testing.T) {
+	path := writeEnvFile(test, "# demo\nexport QMC_PASSWORD='line one\nline two'\nQMC_PHONE: 13800000000\n")
+	cfg, err := LoadFrom(path)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if err := cfg.Apply(map[string]string{"QMC_PASSWORD": "new\nvalue"}, []string{"QMC_PHONE"}); err != nil {
+		test.Fatal(err)
+	}
+	values, err := readEnvFile(path)
+	if err != nil || values["QMC_PASSWORD"] != "new\nvalue" || len(values) != 1 {
+		test.Fatal("多行配置更新或删除失败")
+	}
+}
+
+func TestStaleConfigMerge(test *testing.T) {
+	path := writeEnvFile(test, "KEEP=one\nREMOVE=two\n")
+	first, err := LoadFrom(path)
+	if err != nil {
+		test.Fatal(err)
+	}
+	second, err := LoadFrom(path)
+	if err != nil {
+		test.Fatal(err)
+	}
+	first.Set("NEW", "staged")
+	if err := second.Apply(map[string]string{"KEEP": "latest", "OTHER": "batch"}, []string{"REMOVE"}); err != nil {
+		test.Fatal(err)
+	}
+	if err := first.SaveEnv(); err != nil {
+		test.Fatal(err)
+	}
+	values, err := readEnvFile(path)
+	if err != nil || len(values) != 3 || values["KEEP"] != "latest" || values["NEW"] != "staged" || values["OTHER"] != "batch" {
+		test.Fatal("并发更新丢失或删除项复活")
+	}
+}

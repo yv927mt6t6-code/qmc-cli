@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"qmc-attendance/internal/api"
@@ -18,9 +19,6 @@ const notifyTimeout = 30 * time.Second
 
 // htmlEscaper 转义 Telegram HTML 模式里的特殊字符。
 var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-
-// previewLimit 是错误信息里响应摘要的最大长度。
-const previewLimit = 200
 
 // truncateRunes 按字符（不是字节）截断字符串，超长时补一个省略号。
 // 按字节截会把 emoji 劈成半个，终端里就是一串乱码。
@@ -63,34 +61,23 @@ func renderResultText(cfg *config.Config, message Message) string {
 // SendTelegram 发一条 Telegram 通知；没配凭据或发送失败返回 false。
 func SendTelegram(cfg *config.Config, message string) bool {
 	if cfg.TelegramToken == "" || cfg.TelegramChatID == "" {
-		prefix := truncateRunes(message, 40)
-		log.Info(fmt.Sprintf("⚠️ 未配置 Telegram 凭据，跳过通知: %s", prefix))
+		log.Info("⚠️ 未配置 Telegram 凭据，跳过通知")
 		return false
 	}
 	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", cfg.TelegramToken)
 	payload := map[string]any{"chat_id": cfg.TelegramChatID, "text": message, "parse_mode": "HTML"}
-	client := api.NewHTTPClient(notifyTimeout)
-	status, _, data, err := client.DoJSON(http.MethodPost, endpoint, map[string]string{"Content-Type": "application/json"}, payload, "")
-	if err != nil {
-		log.Info(fmt.Sprintf("Telegram 发送失败: %v", err))
-		return false
-	}
-	if status != http.StatusOK {
-		log.Info(fmt.Sprintf("⚠️ Telegram 发送失败 HTTP %d: %s", status, api.PreviewText(string(data), previewLimit)))
-		return false
-	}
-	return true
+	return postWebhook("Telegram", endpoint, payload)
 }
 
 // sendFeishu 发一条飞书自定义机器人通知；没配 webhook 或发送失败返回 false。
 func sendFeishu(cfg *config.Config, message string) bool {
 	if cfg.FeishuWebhookURL == "" {
-		log.Info(fmt.Sprintf("⚠️ 未配置 Feishu 凭据，跳过通知: %s", truncateRunes(message, 40)))
+		log.Info("⚠️ 未配置 Feishu 凭据，跳过通知")
 		return false
 	}
 	// 飞书的签名放请求体里，地址本身不动；这里只校验地址能不能用。
 	if _, err := parseWebhookURL(cfg.FeishuWebhookURL); err != nil {
-		log.Info(fmt.Sprintf("⚠️ Feishu 请求地址无效，跳过通知: %s", truncateRunes(message, 40)))
+		log.Info("⚠️ Feishu 请求地址无效，跳过通知")
 		return false
 	}
 	payload := feishuPayload(message, cfg.FeishuSecret, time.Now().Unix())
@@ -100,13 +87,13 @@ func sendFeishu(cfg *config.Config, message string) bool {
 // sendDingTalk 发一条钉钉自定义机器人通知；没配 webhook 或发送失败返回 false。
 func sendDingTalk(cfg *config.Config, message string) bool {
 	if cfg.DingTalkWebhookURL == "" {
-		log.Info(fmt.Sprintf("⚠️ 未配置 DingTalk 凭据，跳过通知: %s", truncateRunes(message, 40)))
+		log.Info("⚠️ 未配置 DingTalk 凭据，跳过通知")
 		return false
 	}
 	// 钉钉的签名放 URL 查询参数里。
 	endpoint, err := dingtalkSignedURL(cfg.DingTalkWebhookURL, cfg.DingTalkSecret, time.Now().UnixMilli())
 	if err != nil {
-		log.Info(fmt.Sprintf("⚠️ DingTalk 请求地址无效，跳过通知: %s", truncateRunes(message, 40)))
+		log.Info("⚠️ DingTalk 请求地址无效，跳过通知")
 		return false
 	}
 	payload := map[string]any{"msgtype": "text", "text": map[string]any{"content": message}}
@@ -114,31 +101,44 @@ func sendDingTalk(cfg *config.Config, message string) bool {
 }
 
 // postWebhook 发 webhook 请求并按渠道名记日志。
-// 日志里只写状态码与截断的响应摘要，完整 webhook（含 token）绝不出现。
 func postWebhook(name, endpoint string, payload any) bool {
 	client := api.NewHTTPClient(notifyTimeout)
-	status, _, data, err := client.DoJSON(http.MethodPost, endpoint,
-		map[string]string{"Content-Type": "application/json"}, payload, "")
+	status, _, data, err := client.DoJSON(http.MethodPost, endpoint, map[string]string{"Content-Type": "application/json"}, payload, "")
 	if err != nil {
-		log.Info(fmt.Sprintf("%s 发送失败: %s", name, webError(err, endpoint)))
+		log.Info(name + " 请求失败")
 		return false
 	}
 	if status != http.StatusOK {
-		log.Info(fmt.Sprintf("⚠️ %s 发送失败 HTTP %d: %s", name, status, api.PreviewText(string(data), previewLimit)))
+		log.Info(fmt.Sprintf("⚠️ %s 发送失败 HTTP %d", name, status))
 		return false
 	}
-	return true
-}
-
-// webError 把 HTTP 客户端错误里夹带的完整地址换成安全说明。
-// 客户端的错误文本里可能带 endpoint（通常含 access_token 或签名），
-// 不能原样进日志；替换不到的部分再统一按请求错误处理。
-func webError(err error, endpoint string) string {
-	text := strings.ReplaceAll(err.Error(), endpoint, "<webhook>")
-	if strings.Contains(text, "<webhook>") {
-		return text
+	var result struct {
+		OK         bool `json:"ok"`
+		Code       *int `json:"code"`
+		ErrCode    *int `json:"errcode"`
+		StatusCode *int `json:"StatusCode"`
 	}
-	return "构造 webhook 请求失败"
+	if json.Unmarshal(data, &result) == nil {
+		switch name {
+		case "Telegram":
+			if result.OK {
+				return true
+			}
+		case "DingTalk":
+			if result.ErrCode != nil && *result.ErrCode == 0 {
+				return true
+			}
+		case "Feishu":
+			if result.Code == nil {
+				result.Code = result.StatusCode
+			}
+			if result.Code != nil && *result.Code == 0 {
+				return true
+			}
+		}
+	}
+	log.Info(name + " 通知未获成功确认")
+	return false
 }
 
 // escapeHTML 转义 Telegram HTML 模式里的特殊字符。

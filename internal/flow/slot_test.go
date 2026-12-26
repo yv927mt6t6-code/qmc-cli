@@ -60,3 +60,11 @@ func TestDecideSlotOffDutyCanRepeat(t *testing.T) {
 		t.Fatalf("说明应提示补打，实际: %s", reason)
 	}
 }
+
+func TestAutomaticMorningAlreadyClocked(test *testing.T) {
+	cfg := &config.Config{MorningDeadline: "09:00", MorningSlotEndHour: 12}
+	state := map[string]any{"effectiveTime": []any{"07:00-09:30", "08:30-17:30"}, "attCensusNodes": []any{map[string]any{"shiftType": float64(1), "clockTime": "08:02:00"}}}
+	if _, reason, ok := DecideSlot(cfg, state, time.Date(2026, 12, 21, 8, 45, 0, 0, time.UTC)); ok || !strings.Contains(reason, "已打过") {
+		test.Fatal("自动签到不能重复上班卡或按缺卡切换场次")
+	}
+}

@@ -8,7 +8,6 @@ import (
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
-	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/flow"
 	"strings"
 )
@@ -38,56 +37,28 @@ func RunLogin(cfg *config.Config, options Options) int {
 	}
 
 	// 用刚填好的账号密码走登录链，换考勤 token。
-	cfg.Phone = user
-	cfg.Password = password
-	_, token, err := loginForToken(cfg)
-	if err != nil {
-		// 联系人同步失败时登录本身已经成功：登录链把这类错误包成
-		// contacts.LoginError 带回来。不能因为联系人没同步上就当没登录，
-		// 凭据与 token 照常落盘，同步失败单独报一句。
-		var syncErr contacts.LoginError
-		if token != "" && errors.As(err, &syncErr) {
-			if saveErr := persistLogin(cfg, user, password, token); saveErr != nil {
-				fmt.Printf("保存登录凭据失败: %v\n", saveErr)
-				return 1
-			}
-			profile, _ := fetchProfile(cfg, token)
-			fillProfileFromConfig(cfg, &profile, user)
-			fmt.Printf("用户 %s 已登录。\n", user)
-			fmt.Printf("%v\n", syncErr)
-			printProfile(profile)
-			return 0
-		}
+	candidate := cfg.ForLogin(user, password)
+	_, token, err := loginForToken(&candidate)
+	if err != nil && !auth.ContactSyncFailed(token, err) {
 		fmt.Printf("%v\n", err)
 		printLoginHint(err)
 		return 1
 	}
-
-	// 登录成功才写 .env：失败时别把错的密码留在文件里，
-	// 不然定时任务会一直拿这个错密码去续期。
-	if err := persistLogin(cfg, user, password, token); err != nil {
-		fmt.Printf("保存登录凭据失败: %v\n", err)
+	if saveErr := candidate.SaveLogin(token, true); saveErr != nil {
+		fmt.Printf("保存登录凭据失败: %v\n", saveErr)
 		return 1
 	}
-
+	*cfg = candidate
 	profile, _ := fetchProfile(cfg, token)
 	fillProfileFromConfig(cfg, &profile, user)
 	fmt.Printf("用户 %s 已登录。\n", user)
-	fmt.Println("联系人已全量同步到 contacts.data。")
+	if err != nil {
+		fmt.Println("联系人同步失败，请运行 qmc contacts --refresh")
+	} else {
+		fmt.Println("联系人已全量同步到 contacts.data。")
+	}
 	printProfile(profile)
 	return 0
-}
-
-// persistLogin 把登录成功的凭据与考勤 token 写进 .env。
-// 登录失败时不走这里：错的密码留在文件里的话，定时任务会一直拿它去续期。
-func persistLogin(cfg *config.Config, user, password, token string) error {
-	if err := config.UpdateFile(cfg, map[string]string{
-		"QMC_PHONE":    user,
-		"QMC_PASSWORD": password,
-	}); err != nil {
-		return err
-	}
-	return config.SaveValue(cfg, "QMC_ATTENDANCE_TOKEN", token)
 }
 
 // fillProfileFromConfig 用 .env 里的组织信息补齐账号资料：
@@ -154,6 +125,9 @@ func resolvePassword(cfg *config.Config, options Options, accountGiven bool) (st
 			return value, passwordFromPrompt
 		}
 	}
+	if accountGiven && cfg.Phone != "" && strings.TrimSpace(firstNonEmpty(options.User, options.Phone)) != strings.TrimSpace(cfg.Phone) {
+		return "", passwordFromPrompt
+	}
 	return cfg.Password, passwordFromEnv
 }
 
@@ -192,6 +166,12 @@ func printProfile(profile api.UserProfile) {
 
 // RunCheckin 在指定考勤点签到。
 func RunCheckin(cfg *config.Config, options Options) int {
+	release, err := flow.BeginCheckin(cfg, options.DryRun)
+	if err != nil {
+		printCheckinFailure(err)
+		return 1
+	}
+	defer release()
 	token, state, err := fetchState(cfg, options)
 	if err != nil {
 		printFetchFailure(cfg, err)

@@ -1,8 +1,10 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
@@ -334,5 +336,77 @@ func TestContactsToolLookupPhoneRejectsConflictingParams(t *testing.T) {
 	})
 	if !isError || !strings.Contains(text, "不能一起用") {
 		t.Fatalf("lookup_phone 与 department 同时给该报错：%q（isError=%v）", text, isError)
+	}
+}
+
+func TestMCPPhoneModes(test *testing.T) {
+	server := contactsFixture(test)
+	store, err := contacts.OpenStore(server.cfg.EnvFile)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if err := store.ReplaceAll([]contacts.Contact{{ContactID: "new", UserName: "示例甲"}, {ContactID: "other", UserName: "其他"}}, nil, nil); err != nil {
+		test.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		test.Fatal(err)
+	}
+	read := func() []byte {
+		data, err := os.ReadFile(contacts.DataPath(server.cfg.EnvFile))
+		if err != nil {
+			test.Fatal(err)
+		}
+		return data
+	}
+	before := read()
+	server.loginForToken = func(*config.Config) (string, error) {
+		test.Fatal("补号不应触发全量登录同步")
+		return "", nil
+	}
+	original := contactSync
+	defer func() { contactSync = original }()
+	contactSync = func(*config.Config) (contacts.SyncResult, error) {
+		test.Fatal("不应刷新")
+		return contacts.SyncResult{}, nil
+	}
+	prepared, calls := 0, 0
+	server.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
+		prepared++
+		return func(id string) (*contacts.UserDetail, error) {
+			calls++
+			if id != "new" {
+				test.Fatal("不得扩大查询范围")
+			}
+			return &contacts.UserDetail{UserID: id, Phone: "13800000011"}, nil
+		}, nil
+	}
+	query := func(args map[string]any) string {
+		result, failed := server.callTool("qmc_contacts", args)
+		if failed {
+			test.Fatal("查询失败")
+		}
+		return result
+	}
+	args := map[string]any{"search": "示例甲", "show_phone": true}
+	query(args)
+	server.cfg.OwnContactID = "self"
+	query(map[string]any{"search": "示例甲"})
+	query(map[string]any{"show_phone": true})
+	query(map[string]any{"lookup_phone": "13800000011", "show_phone": true})
+	server.readOnly = true
+	if _, failed := server.callTool("qmc_contacts", map[string]any{"refresh": true, "show_phone": true}); !failed {
+		test.Fatal("只读必须拒绝刷新")
+	}
+	if strings.Contains(query(args), "13800000011") || prepared != 0 || !bytes.Equal(before, read()) {
+		test.Fatal("本地和只读查询不应登录、补号或写库")
+	}
+	server.readOnly = false
+	if !strings.Contains(query(args), "13800000011") || prepared != 1 || calls != 1 {
+		test.Fatal("普通模式应按需补号")
+	}
+	after := read()
+	server.readOnly = true
+	if !strings.Contains(query(args), "13800000011") || !strings.Contains(query(map[string]any{"search": "示例甲"}), "138****0011") || prepared != 1 || calls != 1 || !bytes.Equal(after, read()) {
+		test.Fatal("只读模式仅可读取缓存，并遵守打码参数")
 	}
 }

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"qmc-attendance/internal/api"
+	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/flow"
 )
 
@@ -22,12 +24,14 @@ const (
 
 // Server 是一个 MCP 服务。
 type Server struct {
-	cfg        *config.Config
-	name       string
-	version    string
-	readOnly   bool
-	negotiated string
-	stateFor   func(token string) (map[string]any, error)
+	cfg            *config.Config
+	name           string
+	version        string
+	readOnly       bool
+	negotiated     string
+	stateFor       func(token string) (map[string]any, error)
+	loginForToken  func(cfg *config.Config) (string, error)
+	prepareDetails contacts.DetailFactory
 }
 
 // NewServer 造一个 MCP 服务。cfg 是要用的 .env 配置。
@@ -41,6 +45,8 @@ func NewServer(cfg *config.Config, name, version string, readOnly bool) *Server 
 		stateFor: func(token string) (map[string]any, error) {
 			return flow.QueryState(api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
 		},
+		loginForToken:  auth.LoginForToken,
+		prepareDetails: auth.NewContactDetails,
 	}
 }
 
@@ -148,6 +154,13 @@ func isModern(version string) bool {
 	return version == supportedVersions[0]
 }
 
+func (s *Server) instructions() string {
+	if s.readOnly {
+		return "只读模式：仅用现有 token 查询签到状态和考勤点，不自动续期。通讯录仅查本地数据，不能刷新。"
+	}
+	return instructions
+}
+
 // writeInitialize 回老协议的握手响应。
 func (s *Server) writeInitialize(transport *transport, item *request, version string) {
 	requested := ""
@@ -167,7 +180,7 @@ func (s *Server) writeInitialize(transport *transport, item *request, version st
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 		"serverInfo":      map[string]any{"name": s.name, "version": s.version},
-		"instructions":    instructions,
+		"instructions":    s.instructions(),
 	})
 }
 
@@ -176,7 +189,7 @@ func (s *Server) writeDiscover(transport *transport, item *request, version stri
 	s.writeResult(transport, item, version, map[string]any{
 		"supportedVersions": supportedVersions,
 		"capabilities":      map[string]any{"tools": map[string]any{}},
-		"instructions":      instructions,
+		"instructions":      s.instructions(),
 	})
 }
 

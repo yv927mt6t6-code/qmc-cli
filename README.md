@@ -13,7 +13,7 @@
 在指定考勤点签到、装定时任务、管配置、推通知。登录成功后还会调用 App
 联系人接口做**全量同步**，把联系人和只读部门树存进 `.env` 同目录的
 SQLite 文件 `contacts.data`；同步失败不影响登录结果，但 CLI / 网页面板会明确报错。
-同步下来的数据可以用 `qmc contacts` 只读查询：部门树、按部门看人、按关键字搜人。
+`qmc contacts` 默认只查本地数据：部门树、按部门看人、按关键字搜人。显式加 `--show-phone` 时，会按需查询并缓存结果中缺失的手机号。
 
 代码全是 Go，编译产物是单个二进制 `qmc`，拷到别的机器上配好 `.env` 就能跑。
 macOS、Linux、Windows 都能跑；定时任务按平台换后端（macOS 用 launchd，
@@ -332,7 +332,7 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc contacts --search <关键字>` | 按姓名、手机号、用户 id 搜人，结果带所属部门（一人可多部门） |
 | `qmc contacts --lookup-phone <手机号>` | 按完整手机号精确反查联系人（与 `--search`、`--dept` 互斥） |
 | `qmc contacts --refresh` | 先重新登录并整表重建联系人数据，再查询（`.env` 里要有账号密码） |
-| `qmc contacts --show-phone` | 显示完整手机号（默认打码成 `138****0000`） |
+| `qmc contacts --show-phone` | 显示完整手机号，按需补号并缓存（默认打码成 `138****0000`） |
 | `qmc contacts --json` | 结构化输出：部门树、人、所属部门、计数 |
 | `qmc checkin --at <地点>` | 在指定考勤点签到 |
 | `qmc configs` | 看 `.env` 里的配置项与当前值 |
@@ -590,7 +590,7 @@ Claude Desktop、Cursor 这类客户端可以直接调用：
 
 想给模型只读能力时，把启动参数改成 `["mcp-serve", "--read-only"]`；
 该模式只注册 `qmc_checkin_status`、`qmc_checkin_list` 和 `qmc_contacts`，
-写工具在 server 侧不注册。
+写工具在 server 侧不注册。只读模式不自动登录或续期，考勤查询需要现有 token；通讯录只查本地数据。
 
 细节见 [`docs/使用说明.md`](docs/使用说明.md) 第 4.10 节。
 
@@ -786,4 +786,4 @@ cd /path/to/qmc
 - 单元测试不许依赖真实时间：判定场次这类逻辑把时刻当参数传
   （`flow.CheckinOptions.Now`），别直接用 `time.Now()`，
   否则换个时区或换个钟点跑就挂。
-- 手动验证用 `--dry-run` 或 `RANDOM_START_ENABLED=0`，避免真实签到。
+- 手动验证用 `--dry-run` 避免提交签到；`RANDOM_START_ENABLED=0` 仅取消等待，不能阻止提交。`auto --dry-run` 仍可能发通知。

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"qmc-attendance/internal/api"
@@ -36,13 +37,16 @@ type statusState struct {
 }
 
 type Server struct {
-	cfg        *config.Config
-	version    string
-	now        func() time.Time
-	mux        *http.ServeMux
-	client     func(token string) flow.CheckinClient
-	stateFor   func(token string) (map[string]any, error)
-	sendResult func(*config.Config, notify.Message) bool
+	mu             sync.Mutex
+	cfg            *config.Config
+	version        string
+	now            func() time.Time
+	mux            *http.ServeMux
+	client         func(token string) flow.CheckinClient
+	stateFor       func(token string) (map[string]any, error)
+	sendResult     func(*config.Config, notify.Message) bool
+	loginForToken  func(cfg *config.Config) (string, error)
+	prepareDetails contacts.DetailFactory
 }
 
 func NewServer(cfg *config.Config, version string) *Server {
@@ -57,7 +61,9 @@ func NewServer(cfg *config.Config, version string) *Server {
 		stateFor: func(token string) (map[string]any, error) {
 			return flow.QueryState(api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
 		},
-		sendResult: notify.SendResult,
+		sendResult:     notify.SendResult,
+		loginForToken:  auth.LoginForToken,
+		prepareDetails: auth.NewContactDetails,
 	}
 	server.mux.HandleFunc("GET /{$}", indexHandler(version))
 	server.mux.HandleFunc("GET /api/status", server.handleStatus)
@@ -82,7 +88,28 @@ func Serve(cfg *config.Config, version, addr string) int {
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/" {
+			writer.Header().Set("Cache-Control", "no-store")
+			if request.URL.Path == "/api/checkin" {
+				if !s.mu.TryLock() {
+					writeError(writer, http.StatusConflict, "服务正在处理其他操作，本次未提交")
+					return
+				}
+			} else {
+				s.mu.Lock()
+			}
+			defer s.mu.Unlock()
+			if err := s.cfg.Refresh(); err != nil {
+				writeError(writer, http.StatusInternalServerError, "重新读取配置失败")
+				return
+			}
+			if request.Context().Err() != nil {
+				return
+			}
+		}
+		s.mux.ServeHTTP(writer, request)
+	})
 }
 
 func (s *Server) ListenAndServe(addr string) error {
@@ -90,7 +117,7 @@ func (s *Server) ListenAndServe(addr string) error {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Addr: parsed, Handler: s.mux, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: parsed, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}
 	fmt.Printf("已监听 http://%s\n按 Ctrl+C 停止\n", parsed)
 	return server.ListenAndServe()
 }
@@ -154,7 +181,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parsed := api.ParseAttendanceState(state)
-	enriched := flow.EnrichStatus(s.cfg, state, flow.LocalOwnDepartment(s.cfg.EnvFile))
+	enriched := flow.EnrichStatus(s.cfg, state, flow.LocalOwnDepartment(s.cfg.ContactPath()))
 	result.Profile = enriched.Profile
 	result.Places = parsed.Locations
 	result.Records = api.ParseCheckinRecords(state)
@@ -179,7 +206,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 
 func (server *Server) handleContacts(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
-	reader, err := contacts.OpenReader(server.cfg.EnvFile)
+	reader, err := contacts.OpenReader(server.cfg.ContactPath())
 	if errors.Is(err, contacts.ErrNoData) {
 		writeError(writer, http.StatusNotFound, "暂无通讯录数据，请先运行 qmc login 或 qmc contacts --refresh")
 		return
@@ -194,18 +221,11 @@ func (server *Server) handleContacts(writer http.ResponseWriter, request *http.R
 		writeError(writer, http.StatusInternalServerError, "读取本地通讯录失败")
 		return
 	}
-	showPhone := request.URL.Query().Get("show_phone") == "true"
-	var resolver *contacts.ContactPhoneResolver
-	if showPhone && server.cfg.OwnContactID != "" {
-		outerResolver, closeResolver, resolverErr := contacts.NewPhoneResolver(server.cfg)
-		if resolverErr == nil {
-			resolver = outerResolver
-			defer closeResolver()
-		} else {
-			resolver = nil
-		}
+	showPhone := request.URL.Query().Get("show_phone") == "true" && server.cfg.OwnContactID != ""
+	if showPhone {
+		showPhone = contacts.FillMissingPhones(server.cfg, snapshot.People, server.prepareDetails) == nil
 	}
-	writeJSON(writer, http.StatusOK, snapshot.DirectoryPayload(resolver))
+	writeJSON(writer, http.StatusOK, snapshot.DirectoryPayload(showPhone))
 }
 
 type checkinRequest struct {
@@ -232,20 +252,20 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请输入账号和密码")
 		return
 	}
-	s.cfg.Phone = user
-	s.cfg.Password = request.Password
-	loginToken, loginErr := auth.LoginForToken(s.cfg)
-	if loginErr != nil {
+	candidate := s.cfg.ForLogin(user, request.Password)
+	loginToken, loginErr := s.loginForToken(&candidate)
+	if loginToken == "" || (loginErr != nil && !auth.ContactSyncFailed(loginToken, loginErr)) {
 		writeError(w, http.StatusUnauthorized, "登录失败：账号或密码不对，或服务不可用")
 		return
 	}
-	if err := config.SaveValue(s.cfg, "QMC_ATTENDANCE_TOKEN", loginToken); err != nil {
+	if err := candidate.SaveLogin(loginToken, false); err != nil {
 		writeError(w, http.StatusInternalServerError, "登录成功，但保存 token 失败")
 		return
 	}
+	*s.cfg = candidate
 	response := map[string]any{"loggedIn": true, "contactSynced": loginErr == nil}
 	if loginErr != nil {
-		response["contactSyncError"] = loginErr.Error()
+		response["contactSyncError"] = "联系人同步失败，请运行 qmc contacts --refresh"
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -256,6 +276,12 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	release, err := flow.BeginCheckin(s.cfg, !request.Confirm)
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
 	token, state, err := s.todayState()
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
@@ -265,6 +291,7 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		PlaceName:  strings.TrimSpace(request.Place),
 		DryRun:     !request.Confirm,
 		Now:        s.now(),
+		Clock:      s.now,
 		Client:     s.client(token),
 		SendResult: s.sendResultFor(request.Confirm),
 	})
@@ -273,12 +300,8 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]any{"result": result, "confirmed": request.Confirm}
-	if request.Confirm {
-		if finalState, err := s.stateFor(token); err == nil {
-			if records := api.ParseCheckinRecords(finalState); len(records) > 0 {
-				response["review"] = records[len(records)-1]
-			}
-		}
+	if request.Confirm && result.HasRecord {
+		response["review"] = result.Record
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -346,21 +369,19 @@ func (s *Server) handleUpdateConfigs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"errors": fieldErrors})
 		return
 	}
-	updated := 0
+	count := len(updates)
+	var remove []string
 	for key, value := range updates {
-		var err error
 		if value == "" {
-			err = s.cfg.RemoveKey(key)
-		} else {
-			err = config.UpdateFile(s.cfg, map[string]string{key: value})
+			remove = append(remove, key)
+			delete(updates, key)
 		}
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "写入 .env 失败")
-			return
-		}
-		updated++
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"updated": updated})
+	if err := s.cfg.Apply(updates, remove); err != nil {
+		writeError(w, http.StatusInternalServerError, "写入 .env 失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"updated": count})
 }
 
 type scheduleState struct {
@@ -412,11 +433,11 @@ func (s *Server) ensureToken() (string, bool, string) {
 	if !auth.HasCredential(s.cfg) {
 		return "", false, reason
 	}
-	newToken, err := auth.LoginForToken(s.cfg)
-	if err != nil {
-		return "", false, err.Error()
+	newToken, err := s.loginForToken(s.cfg)
+	if newToken == "" || (err != nil && !auth.ContactSyncFailed(newToken, err)) {
+		return "", false, "续期失败，请重新登录"
 	}
-	if err := config.SaveValue(s.cfg, "QMC_ATTENDANCE_TOKEN", newToken); err != nil {
+	if err := s.cfg.SaveLogin(newToken, false); err != nil {
 		return "", false, "保存 token 失败: " + err.Error()
 	}
 	return newToken, true, "token 已续期"
@@ -436,8 +457,4 @@ func indexHandler(version string) http.HandlerFunc {
 		w.Header().Set("X-QMC-UI-Version", "v2")
 		_, _ = w.Write([]byte(content))
 	}
-}
-
-func init() {
-	contacts.SetLoginForTicket(auth.LoginForTokenAndTicket)
 }

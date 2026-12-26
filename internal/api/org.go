@@ -124,7 +124,7 @@ func (c *SealClient) PostSeal(path, plain string) ([]byte, error) {
 		return nil, err
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("请求 %s 失败: HTTP %d: %s", path, status, PreviewText(string(data), 200))
+		return nil, fmt.Errorf("请求失败: HTTP %d", status)
 	}
 	return c.decryptResponse(data)
 }
@@ -163,7 +163,7 @@ func (c *SealClient) GetSeal(path string) ([]byte, error) {
 		return nil, err
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("请求 %s 失败: HTTP %d: %s", path, status, PreviewText(string(data), 200))
+		return nil, fmt.Errorf("请求失败: HTTP %d", status)
 	}
 	return c.decryptResponse(data)
 }
@@ -177,7 +177,7 @@ func (c *SealClient) decryptResponse(data []byte) ([]byte, error) {
 		RetMsg string `json:"retMsg"`
 	}
 	if err := json.Unmarshal(data, &body); err != nil {
-		return nil, fmt.Errorf("响应不是 JSON: %s", PreviewText(string(data), 200))
+		return nil, fmt.Errorf("响应不是 JSON")
 	}
 	if body.Data == "" {
 		message := body.Msg
@@ -204,7 +204,7 @@ func parseOrgInfo(plain []byte) ([]OrgInfo, error) {
 			Data []map[string]any `json:"data"`
 		}
 		if err := json.Unmarshal(plain, &wrapper); err != nil {
-			return nil, fmt.Errorf("组织列表解析失败: %s", PreviewText(string(plain), 200))
+			return nil, fmt.Errorf("组织列表解析失败")
 		}
 		raw = wrapper.Data
 	}

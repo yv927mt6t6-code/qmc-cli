@@ -110,7 +110,7 @@ func (s *sealLogin) nativeAuthorize() (string, error) {
 		Data map[string]any `json:"data"`
 	}
 	if err := json.Unmarshal(data, &body); err != nil {
-		return "", newSSOError(fmt.Sprintf("native authorize 响应不是 JSON: %s", api.PreviewText(string(data), 200)), false)
+		return "", newSSOError("native authorize 响应不是 JSON", false)
 	}
 	if body.Code != http.StatusOK {
 		message := body.Msg
@@ -175,7 +175,7 @@ func (s *sealLogin) exchangeCode(appCSRF string) (string, error) {
 		Data map[string]any `json:"data"`
 	}
 	if err := json.Unmarshal(data, &body); err != nil {
-		return "", newSSOError(fmt.Sprintf("换票响应不是 JSON: %s", api.PreviewText(string(data), 200)), false)
+		return "", newSSOError("换票响应不是 JSON", false)
 	}
 	if body.Code != http.StatusOK {
 		message := body.Msg

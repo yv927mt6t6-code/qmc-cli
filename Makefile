@@ -5,7 +5,7 @@ BINARY     := qmc
 # 主包路径：cmd/qmc 是入口，业务代码都在 internal/ 下
 PKG        := ./cmd/qmc
 DIST_DIR   := dist
-# 运行目录：.env、日志、定时任务都指向这里
+# 部署目录：只安装二进制，配置和日志另有固定目录
 DEPLOY_DIR ?= $(HOME)/Projects/python/test
 # PATH 里放 qmc 链接的目录
 LINK_DIR   ?= $(HOME)/.local/bin
@@ -72,7 +72,7 @@ fuzz: ## 差分 fuzz：随机输入与旧实现（godotenv / 正则）逐条比�
 	$(GOENV) $(GO) test ./internal/geo/ -run Fuzz -fuzz FuzzRemoveSeatSuffix -fuzztime $(FUZZTIME)
 
 .PHONY: size-check
-size-check: build ## 检查产物体积是否超过上限（默认 7000000 字节，约 6.7 MiB）
+size-check: build ## 检查产物体积是否超过上限（按架构读取 size-limit）
 	@limit=$$($(MAKE) --no-print-directory size-limit GOARCH=$$($(GO) env GOARCH)); \
 	size=$$(wc -c < $(BINARY) | tr -d ' '); \
 	echo "产物体积 $$size 字节，上限 $$limit 字节"; \

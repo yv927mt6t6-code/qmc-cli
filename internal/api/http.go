@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,17 @@ import (
 	"strings"
 	"time"
 )
+
+type requestFailure struct{ cause error }
+
+func (failure requestFailure) Error() string {
+	if errors.Is(failure.cause, context.DeadlineExceeded) {
+		return "请求超时"
+	}
+	return "网络请求失败"
+}
+
+func (failure requestFailure) Unwrap() error { return failure.cause }
 
 // apiError 表示服务端返回的业务错误。
 type apiError struct {
@@ -73,7 +85,7 @@ func (h *HTTPClient) do(client *http.Client, method, endpoint string, headers ma
 
 	request, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("构造请求失败: %w", err)
+		return 0, nil, nil, fmt.Errorf("构造请求失败")
 	}
 	for key, value := range headers {
 		request.Header.Set(key, value)
@@ -84,7 +96,7 @@ func (h *HTTPClient) do(client *http.Client, method, endpoint string, headers ma
 
 	response, err := client.Do(request)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("请求 %s 失败: %w", endpoint, err)
+		return 0, nil, nil, fmt.Errorf("请求失败: %w", requestFailure{err})
 	}
 	defer response.Body.Close()
 
@@ -104,7 +116,7 @@ func DecodeDecodedBody(data []byte, target any) error {
 		}
 	}
 	if err := json.Unmarshal([]byte(text), target); err != nil {
-		return fmt.Errorf("响应解析失败: %s", PreviewText(text, 200))
+		return fmt.Errorf("响应解析失败")
 	}
 	return nil
 }

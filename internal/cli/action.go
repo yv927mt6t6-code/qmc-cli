@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
+	"os"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
@@ -22,32 +22,40 @@ func RunAction(cfg *config.Config, action string, options Options) int {
 		log.Verbose(fmt.Sprintf("token 检查：%s", reason))
 	}
 	if !valid {
+		if action == "doctor" && options.JSONOut {
+			printJSON(map[string]any{"valid": false, "reason": reason})
+			return 1
+		}
 		if action == "doctor" {
 			printCredentialProblem(cfg, reason)
 			return 1
 		}
-		if auth.HasToken(cfg) {
+		if auth.HasToken(cfg) && !options.JSONOut {
 			fmt.Printf("token 检查：%s\n", reason)
 		}
-		_, newToken, err := auth.LoginForTokenAndTicket(cfg)
-		if err != nil {
-			if errors.Is(err, auth.ErrNotLoggedIn) {
-				printNotLoggedIn(cfg, err.Error())
-				return 1
-			}
-			// auth 包返回的错误自带「登录失败」前缀，这里不要再套一层。
-			fmt.Printf("%v\n", err)
+		_, newToken, err := loginForToken(cfg)
+		if err != nil && !auth.ContactSyncFailed(newToken, err) {
+			printFetchFailure(cfg, err)
 			return 1
 		}
-		if err := config.SaveValue(cfg, "QMC_ATTENDANCE_TOKEN", newToken); err != nil {
-			fmt.Printf("保存 token 失败: %v\n", err)
+		if saveErr := cfg.SaveLogin(newToken, false); saveErr != nil {
+			fmt.Printf("保存 token 失败: %v\n", saveErr)
 			return 1
 		}
 		token = newToken
-		fmt.Println("已获取新的考勤 token，并写入 .env")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "登录成功，但联系人同步失败")
+		}
+		if !options.JSONOut {
+			fmt.Println("已获取新的考勤 token，并写入 .env")
+		}
 	}
 	// doctor 只回答「凭据还能不能用」，拿到结论就收工。
 	if action == "doctor" {
+		if options.JSONOut {
+			printJSON(map[string]any{"valid": true, "reason": reason, "channel": notifyChannelLabel(cfg.NotifyChannel), "configured": notifyReady(cfg)})
+			return 0
+		}
 		fmt.Printf("凭据可用：%s\n", reason)
 		printNotifyChannel(cfg)
 		return 0
@@ -57,26 +65,23 @@ func RunAction(cfg *config.Config, action string, options Options) int {
 		return runStatus(cfg, token, options)
 	}
 
-	client := api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
-	// 只剩 notify-test 了，它自己会查一次状态。
-	return runNotifyTest(cfg, client, options, token)
+	return runNotifyTest(cfg, options, token)
+}
+
+var queryStatus = func(cfg *config.Config, token string) (map[string]any, error) {
+	return flow.QueryState(api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
 }
 
 // runStatus 打印今天的签到记录。
 func runStatus(cfg *config.Config, token string, options Options) int {
-	client := api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
-	result, err := client.QueryClock()
+	state, err := queryStatus(cfg, token)
 	if err != nil {
 		printFetchFailure(cfg, err)
 		return 1
 	}
-	state, _ := result["result"].(map[string]any)
-	if state == nil {
-		state = map[string]any{}
-	}
 	// 组织 id 从 .env 里读（qmc login 时写入的）；
 	// .env 里没有就退回考勤接口 get/user 带的 companyId（同一个值）。
-	printCheckinRecords(state, cfg, flow.LocalOwnDepartment(cfg.EnvFile), options.JSONOut)
+	printCheckinRecords(state, cfg, flow.LocalOwnDepartment(cfg.ContactPath()), options.JSONOut)
 	return 0
 }
 
@@ -125,6 +130,9 @@ func printCheckinRecords(state map[string]any, cfg *config.Config, ownDepartment
 // 一次只发一个渠道：NOTIFY_CHANNEL 选谁就发谁，不自动换渠道。
 func printNotifyChannel(cfg *config.Config) {
 	label := notifyChannelLabel(cfg.NotifyChannel)
+	fmt.Printf("通知渠道：%s（凭据%s）\n", label, map[bool]string{true: "已配置", false: "未配置"}[notifyReady(cfg)])
+}
+func notifyReady(cfg *config.Config) bool {
 	ready := false
 	switch cfg.NotifyChannel {
 	case config.ChannelFeishu:
@@ -134,20 +142,28 @@ func printNotifyChannel(cfg *config.Config) {
 	default:
 		ready = cfg.TelegramToken != "" && cfg.TelegramChatID != ""
 	}
-	fmt.Printf("通知渠道：%s（凭据%s）\n", label, map[bool]string{true: "已配置", false: "未配置"}[ready])
+	return ready
 }
 
 // runNotifyTest 发一条示例通知，确认当前选中的通知渠道是通的。
 // 没有坐标也能跑：照样查一次今日状态，预览里省略坐标与考勤点。
-func runNotifyTest(cfg *config.Config, client *api.AttendanceClient, options Options, token string) int {
-	result, err := client.QueryClock()
+func runNotifyTest(cfg *config.Config, options Options, token string) int {
+	state, err := queryStatus(cfg, token)
 	if err != nil {
-		fmt.Printf("失败: %v\n", err)
+		if options.JSONOut {
+			printJSON(map[string]any{"error": err.Error()})
+		} else {
+			fmt.Printf("失败: %v\n", err)
+		}
 		return 1
 	}
-	state, _ := result["result"].(map[string]any)
-	if state == nil {
-		state = map[string]any{}
+	if options.DryRun {
+		if options.JSONOut {
+			printJSON(map[string]any{"sent": false, "dry_run": true})
+		} else {
+			fmt.Println("演练完成，已跳过通知发送")
+		}
+		return 0
 	}
 	// 按名称选考勤点；选不出来时预览里就不带地点。
 	place, _ := api.ResolvePlace(state, cfg.PlaceName)
@@ -171,7 +187,16 @@ func runNotifyTest(cfg *config.Config, client *api.AttendanceClient, options Opt
 		Token:      token,
 		DayType:    workday.DayType(cfg),
 	})
-	if !notify.SendResult(cfg, notification) {
+
+	sent := notify.SendResult(cfg, notification)
+	if options.JSONOut {
+		printJSON(map[string]any{"sent": sent, "dry_run": false})
+		if !sent {
+			return 1
+		}
+		return 0
+	}
+	if !sent {
 		fmt.Printf("通知发送: 失败（未配置 %s 凭据？）\n", notifyChannelLabel(cfg.NotifyChannel))
 		return 1
 	}

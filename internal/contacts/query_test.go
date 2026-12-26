@@ -249,3 +249,11 @@ func TestReaderDoesNotModifyDatabase(t *testing.T) {
 		t.Fatalf("查询不该改库文件: %d → %d 字节", len(before), len(after))
 	}
 }
+
+func TestTreeIncludesCycle(test *testing.T) {
+	snapshot := newSnapshot([]Department{{DepartmentID: "first", ParentID: "second"}, {DepartmentID: "second", ParentID: "first"}}, nil, nil)
+	tree := snapshot.Tree()
+	if len(tree) != 1 || len(tree[0].Children) != 1 {
+		test.Fatal("成环部门应各出现一次")
+	}
+}

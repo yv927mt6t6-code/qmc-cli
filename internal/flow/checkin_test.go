@@ -40,6 +40,9 @@ func (f *fakeCheckinClient) SubmitClock(lng, lat float64, clockWay, clockURL, cl
 
 func (f *fakeCheckinClient) QueryClock() (map[string]any, error) {
 	f.queries++
+	if f.queryErr != nil {
+		return nil, f.queryErr
+	}
 	if f.queryState != nil {
 		return map[string]any{"result": f.queryState}, nil
 	}
@@ -366,4 +369,12 @@ func containsMessageLine(message notify.Message, text string) bool {
 		}
 	}
 	return false
+}
+
+func TestManualMorningAlreadyClocked(test *testing.T) {
+	state := map[string]any{"effectiveTime": []any{"07:00-09:30", "08:30-17:30"}, "attCensusNodes": []any{map[string]any{"shiftType": float64(1), "clockTime": "08:02:00"}}}
+	slot, _, ok := resolveCheckinSlot(state, time.Date(2026, 12, 21, 8, 45, 0, 0, time.UTC))
+	if !ok || slot != api.ShiftOnDuty {
+		test.Fatal("手动签到按窗口判断，不能因为上班已签就改签下班")
+	}
 }

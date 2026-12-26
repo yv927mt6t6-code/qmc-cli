@@ -1,8 +1,10 @@
 package contacts
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 
 	"qmc-attendance/internal/api"
@@ -69,6 +71,18 @@ type sealedGetter interface {
 	GetSeal(path string) ([]byte, error)
 }
 
+func decodeDirectory(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return fmt.Errorf("通讯录响应包含多余数据")
+	}
+	return nil
+}
+
 // FetchOrgUsers downloads the full organization member response.
 func FetchOrgUsers(poster sealedPoster, orgID string, phone string) ([]Contact, error) {
 	payload := map[string]any{"phone": phone, "orgId": orgID}
@@ -86,11 +100,11 @@ func parseContacts(data []byte) ([]Contact, error) {
 		Code any              `json:"code"`
 		Data []map[string]any `json:"data"`
 	}
-	if err := json.Unmarshal(data, &wrapper); err != nil || wrapper.Data == nil {
-		return nil, fmt.Errorf("联系人响应解析失败: %s", preview(data))
+	if err := decodeDirectory(data, &wrapper); err != nil || wrapper.Data == nil {
+		return nil, fmt.Errorf("联系人响应解析失败")
 	}
 	if !successCode(wrapper.Code) {
-		return nil, fmt.Errorf("联系人接口返回 code %v", wrapper.Code)
+		return nil, fmt.Errorf("联系人接口返回失败")
 	}
 	result := make([]Contact, 0, len(wrapper.Data))
 	for _, item := range wrapper.Data {
@@ -126,7 +140,8 @@ func FetchChildDepartments(getter sealedGetter, parentID string) ([]Department, 
 		return nil, nil, fmt.Errorf("获取部门列表失败: %w", err)
 	}
 	var wrapper struct {
-		Data struct {
+		Code any `json:"code"`
+		Data *struct {
 			DepartmentList []map[string]any `json:"departmentList"`
 			DepartUserList struct {
 				UserList []map[string]any `json:"userList"`
@@ -134,8 +149,14 @@ func FetchChildDepartments(getter sealedGetter, parentID string) ([]Department, 
 			} `json:"departUserList"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(data, &wrapper); err != nil {
-		return nil, nil, fmt.Errorf("部门响应解析失败: %s", preview(data))
+	if err := decodeDirectory(data, &wrapper); err != nil {
+		return nil, nil, fmt.Errorf("部门响应解析失败")
+	}
+	if !successCode(wrapper.Code) {
+		return nil, nil, fmt.Errorf("部门接口返回失败")
+	}
+	if wrapper.Data == nil {
+		return nil, nil, fmt.Errorf("部门响应缺少数据")
 	}
 	if wrapper.Data.DepartUserList.HasNext {
 		return nil, nil, fmt.Errorf("部门接口返回未完成的成员分页")
@@ -214,8 +235,8 @@ func parseUserDetail(data []byte) (*UserDetail, error) {
 			EncryptFlag bool   `json:"encryptFlag"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(data, &wrapper); err != nil {
-		return nil, fmt.Errorf("联系人详情解析失败: %s", preview(data))
+	if err := decodeDirectory(data, &wrapper); err != nil {
+		return nil, fmt.Errorf("联系人详情解析失败")
 	}
 	if !wrapper.Success || wrapper.Code != 200 {
 		return nil, fmt.Errorf("联系人详情接口返回 code %d", wrapper.Code)

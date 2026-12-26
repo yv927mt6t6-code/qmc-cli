@@ -377,6 +377,11 @@ func emptyEnv(t *testing.T) {
 // 用例都不碰网络。
 func TestRunRejectsBadUsage(t *testing.T) {
 	emptyEnv(t)
+	for _, args := range [][]string{{"auto", "dry-run"}, {"checkin", "dry-run"}, {"notify-test", "dry-run"}, {"mcp-serve", "read-only"}, {"urgent"}} {
+		if code := run(args); code != 2 {
+			t.Fatal("不应忽略错误参数")
+		}
+	}
 	if code := run(nil); code != 2 {
 		t.Errorf("没给子命令时该返回 2，实际 %d", code)
 	}

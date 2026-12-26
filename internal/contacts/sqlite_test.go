@@ -271,10 +271,6 @@ func TestPhoneBackfillSkipsKnownNumbersAndThrottles(t *testing.T) {
 		t.Fatalf("加载配置失败: %v", err)
 	}
 	cfg.OwnContactID = "self"
-	original := authLoginForTicket
-	authLoginForTicket = func(*config.Config) (string, string, error) { return "ticket", "token", nil }
-	defer func() { authLoginForTicket = original }()
-
 	requested := []string{}
 	backfill, err := OpenPhoneBackfillSync(cfg, time.Millisecond, func(contactID string) (*UserDetail, error) {
 		requested = append(requested, contactID)
@@ -313,5 +309,68 @@ func TestPhoneBackfillRequiresOwnContactID(t *testing.T) {
 	}
 	if _, err := OpenPhoneBackfillSync(cfg, time.Second, func(string) (*UserDetail, error) { return nil, nil }); !errors.Is(err, ErrOwnContactIDRequired) {
 		t.Fatalf("该要求 QMC_OWN_CONTACT_ID: %v", err)
+	}
+}
+
+func TestLatestPhoneSurvivesEmptyRefresh(test *testing.T) {
+	envFile := filepath.Join(test.TempDir(), ".env")
+	store, err := OpenStore(envFile)
+	if err != nil {
+		test.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.SavePhoneNumber("example", "13800000001"); err != nil {
+		test.Fatal(err)
+	}
+	for _, phone := range []string{"13800000002", ""} {
+		if err := store.ReplaceAll([]Contact{{ContactID: "example", PhoneNumber: phone}}, nil, nil); err != nil {
+			test.Fatal(err)
+		}
+	}
+	reader, err := OpenReader(envFile)
+	if err != nil {
+		test.Fatal(err)
+	}
+	defer reader.Close()
+	snapshot, err := reader.Load()
+	if err != nil || len(snapshot.LookupPhone("13800000002")) != 1 {
+		test.Fatal("旧手机号不应在缺号时重新出现")
+	}
+}
+
+func TestSeparateAccountCaches(test *testing.T) {
+	cfg := &config.Config{EnvFile: filepath.Join(test.TempDir(), ".env")}
+	seed := func(phone string) {
+		store, err := OpenStore(cfg.ContactPath())
+		if err != nil {
+			test.Fatal(err)
+		}
+		defer store.Close()
+		if err := store.ReplaceAll([]Contact{{ContactID: "shared", UserName: "示例"}}, nil, nil); err != nil {
+			test.Fatal(err)
+		}
+		if err := store.SavePhoneNumber("shared", phone); err != nil {
+			test.Fatal(err)
+		}
+	}
+	seed("13800000000")
+	for index, account := range []string{"first", "second"} {
+		cfg.Phone = account
+		if _, err := OpenReader(cfg.ContactPath()); !errors.Is(err, ErrNoData) {
+			test.Fatal("不得接管旧库或其他账号数据")
+		}
+		seed([]string{"13800000001", "13800000002"}[index])
+	}
+	for index, account := range []string{"", "first", "second"} {
+		cfg.Phone = account
+		reader, err := OpenReader(cfg.ContactPath())
+		if err != nil {
+			test.Fatal(err)
+		}
+		snapshot, err := reader.Load()
+		reader.Close()
+		if err != nil || len(snapshot.LookupPhone([]string{"13800000000", "13800000001", "13800000002"}[index])) != 1 {
+			test.Fatal("缓存串号或旧库丢失")
+		}
 	}
 }

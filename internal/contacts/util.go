@@ -1,16 +1,9 @@
 package contacts
 
-import "fmt"
-
-// preview truncates decoded response text for errors. It is only used on
-// authenticated contact payloads and must never print full personal data.
-func preview(data []byte) string {
-	const limit = 80
-	if len(data) > limit {
-		return fmt.Sprintf("%s…", string(data[:limit]))
-	}
-	return string(data)
-}
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // text normalizes JSON scalar values to a string.
 func text(value any) string {
@@ -34,6 +27,8 @@ func text(value any) string {
 // number accepts JSON numbers and numeric strings.
 func number(value any) int64 {
 	switch typed := value.(type) {
+	case json.Number:
+		return numeric(typed.String())
 	case float64:
 		return int64(typed)
 	case string:
@@ -66,6 +61,8 @@ func truthy(value any) bool {
 	switch typed := value.(type) {
 	case bool:
 		return typed
+	case json.Number:
+		return typed.String() == "1"
 	case float64:
 		return typed != 0
 	case string:
@@ -81,6 +78,8 @@ func successCode(value any) bool {
 		return true
 	}
 	switch typed := value.(type) {
+	case json.Number:
+		return typed.String() == "200"
 	case string:
 		return typed == "200"
 	case float64:
