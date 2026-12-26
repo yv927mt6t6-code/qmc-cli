@@ -159,6 +159,89 @@ func TestQueryMCPRejectsConflictingParams(t *testing.T) {
 	}
 }
 
+// lookup_phone 精确命中：found 为真，people 里就是那个人，号码照旧打码。
+func TestQueryMCPLookupPhoneHit(t *testing.T) {
+	cfg := mcpFixture(t)
+	result, err := QueryMCP(cfg, QueryParams{LookupPhone: "13900000003"}, nil)
+	if err != nil {
+		t.Fatalf("精确反查不该报错: %v", err)
+	}
+	if result["mode"] != "lookup_phone" {
+		t.Fatalf("mode 该是 lookup_phone: %v", result["mode"])
+	}
+	if result["matchKind"] != LookupPhoneMatchKind {
+		t.Fatalf("matchKind 该标出精确反查: %v", result["matchKind"])
+	}
+	if result["found"] != true {
+		t.Fatalf("命中时 found 该是 true: %v", result["found"])
+	}
+	people, _ := result["people"].([]map[string]any)
+	if len(people) != 1 || people[0]["userName"] != "王五" {
+		t.Fatalf("该命中王五一个人: %v", people)
+	}
+	if people[0]["phone"] != "139****0003" {
+		t.Fatalf("手机号默认该打码: %v", people[0]["phone"])
+	}
+
+	result, err = QueryMCP(cfg, QueryParams{LookupPhone: "13900000003", ShowPhone: true}, nil)
+	if err != nil {
+		t.Fatalf("精确反查不该报错: %v", err)
+	}
+	people, _ = result["people"].([]map[string]any)
+	if len(people) != 1 || people[0]["phone"] != "13900000003" {
+		t.Fatalf("show_phone 该给完整手机号: %v", people)
+	}
+}
+
+// lookup_phone 没命中：found 为假、people 是空数组，外加一句明确提示，
+// 不能伪装成一次正常的模糊搜索。
+func TestQueryMCPLookupPhoneMiss(t *testing.T) {
+	result, err := QueryMCP(mcpFixture(t), QueryParams{LookupPhone: "13700000000"}, nil)
+	if err != nil {
+		t.Fatalf("没命中不是查询失败: %v", err)
+	}
+	if result["mode"] != "lookup_phone" {
+		t.Fatalf("mode 该是 lookup_phone: %v", result["mode"])
+	}
+	if result["found"] != false {
+		t.Fatalf("没命中时 found 该是 false: %v", result["found"])
+	}
+	if people, _ := result["people"].([]map[string]any); len(people) != 0 {
+		t.Fatalf("没命中时 people 该是空数组: %v", people)
+	}
+	if hint, _ := result["hint"].(string); hint == "" {
+		t.Fatalf("没命中时该给提示: %v", result)
+	}
+}
+
+// 精确性：片段（少一位、只有前缀）一律不命中。
+func TestQueryMCPLookupPhoneRejectsFragments(t *testing.T) {
+	cfg := mcpFixture(t)
+	for _, needle := range []string{"1390000000", "1390000"} {
+		result, err := QueryMCP(cfg, QueryParams{LookupPhone: needle}, nil)
+		if err != nil {
+			t.Fatalf("片段反查不该报错: %v", err)
+		}
+		if result["found"] != false {
+			t.Errorf("%q 只是片段，found 该是 false: %v", needle, result["found"])
+		}
+		if people, _ := result["people"].([]map[string]any); len(people) != 0 {
+			t.Errorf("%q 只是片段，不该下发人: %v", needle, people)
+		}
+	}
+}
+
+// lookup_phone 与 search / department 互斥：同时给要报错，不能静默忽略。
+func TestQueryMCPLookupPhoneRejectsConflictingParams(t *testing.T) {
+	cfg := mcpFixture(t)
+	if _, err := QueryMCP(cfg, QueryParams{LookupPhone: "13900000003", Search: "王五"}, nil); err == nil || !strings.Contains(err.Error(), "不能一起用") {
+		t.Fatalf("lookup_phone 与 search 同时给该报错: %v", err)
+	}
+	if _, err := QueryMCP(cfg, QueryParams{LookupPhone: "13900000003", Department: "技术部"}, nil); err == nil || !strings.Contains(err.Error(), "不能一起用") {
+		t.Fatalf("lookup_phone 与 department 同时给该报错: %v", err)
+	}
+}
+
 // 还没有联系人数据时给可执行的提示。
 func TestQueryMCPWithoutDataExplains(t *testing.T) {
 	cfg, err := config.LoadFrom(filepath.Join(t.TempDir(), ".env"))

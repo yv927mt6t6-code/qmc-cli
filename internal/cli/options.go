@@ -20,6 +20,7 @@ type Options struct {
 	Addr          string
 	Dept          string
 	Search        string
+	LookupPhone   string
 	Recursive     bool
 	Refresh       bool
 	ShowPhone     bool

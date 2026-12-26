@@ -329,6 +329,7 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc contacts --dept <部门名或部门ID>` | 列出该部门的人（部门名支持部分匹配，匹配到多个会列出候选） |
 | `qmc contacts --dept <部门名> --recursive` | 连子部门的人一起列 |
 | `qmc contacts --search <关键字>` | 按姓名、手机号、用户 id 搜人，结果带所属部门（一人可多部门） |
+| `qmc contacts --lookup-phone <手机号>` | 按完整手机号精确反查联系人（与 `--search`、`--dept` 互斥） |
 | `qmc contacts --refresh` | 先重新登录并整表重建联系人数据，再查询（`.env` 里要有账号密码） |
 | `qmc contacts --show-phone` | 显示完整手机号（默认打码成 `138****0000`） |
 | `qmc contacts --json` | 结构化输出：部门树、人、所属部门、计数 |

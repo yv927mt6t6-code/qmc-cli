@@ -48,7 +48,7 @@ func contactsFixture(t *testing.T) *Server {
 	return server
 }
 
-// 定义里要有 qmc_contacts：参数是 department / search / recursive / refresh / show_phone。
+// 定义里要有 qmc_contacts：参数是 department / search / lookup_phone / recursive / refresh / show_phone。
 func TestContactsToolDefinition(t *testing.T) {
 	found := false
 	for _, item := range toolDefinitions() {
@@ -58,7 +58,7 @@ func TestContactsToolDefinition(t *testing.T) {
 		found = true
 		schema, _ := item["inputSchema"].(map[string]any)
 		properties, _ := schema["properties"].(map[string]any)
-		for _, key := range []string{"department", "search", "recursive", "refresh", "show_phone"} {
+		for _, key := range []string{"department", "search", "lookup_phone", "recursive", "refresh", "show_phone"} {
 			if _, ok := properties[key]; !ok {
 				t.Errorf("qmc_contacts 缺参数 %s：%v", key, properties)
 			}
@@ -240,5 +240,99 @@ func TestContactsToolRefreshFailureIsError(t *testing.T) {
 	text, isError := server.callTool("qmc_contacts", map[string]any{"refresh": true})
 	if !isError || !strings.Contains(text, "刷新联系人失败") || !strings.Contains(text, "占位网络错误") {
 		t.Fatalf("刷新失败该报错：%q（isError=%v）", text, isError)
+	}
+}
+
+// lookup_phone 必须真的传到查询层：命中时 found 为真、people 里就是那个人。
+func TestContactsToolLookupPhoneHit(t *testing.T) {
+	server := contactsFixture(t)
+	text, isError := server.callTool("qmc_contacts", map[string]any{"lookup_phone": "13900000003"})
+	if isError {
+		t.Fatalf("精确反查不该报错：%q", text)
+	}
+	var parsed struct {
+		Mode      string `json:"mode"`
+		MatchKind string `json:"matchKind"`
+		Found     bool   `json:"found"`
+		People    []struct {
+			UserName string `json:"userName"`
+			Phone    string `json:"phone"`
+		} `json:"people"`
+	}
+	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+		t.Fatalf("结果该是合法 JSON：%v（%q）", err, text)
+	}
+	if parsed.Mode != "lookup_phone" || !parsed.Found || len(parsed.People) != 1 {
+		t.Fatalf("精确反查结果不对：%+v", parsed)
+	}
+	if parsed.People[0].UserName != "王五" || parsed.People[0].Phone != "139****0003" {
+		t.Fatalf("命中的人不对（手机号默认打码）：%+v", parsed.People[0])
+	}
+}
+
+// lookup_phone 没命中：found 为假、people 是空数组，并带一句明确提示。
+func TestContactsToolLookupPhoneMiss(t *testing.T) {
+	server := contactsFixture(t)
+	text, isError := server.callTool("qmc_contacts", map[string]any{"lookup_phone": "13700000000"})
+	if isError {
+		t.Fatalf("没命中不是查询失败：%q", text)
+	}
+	var parsed struct {
+		Mode   string           `json:"mode"`
+		Found  bool             `json:"found"`
+		Hint   string           `json:"hint"`
+		People []map[string]any `json:"people"`
+	}
+	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+		t.Fatalf("结果该是合法 JSON：%v（%q）", err, text)
+	}
+	if parsed.Mode != "lookup_phone" || parsed.Found {
+		t.Fatalf("没命中时 found 该是 false：%+v", parsed)
+	}
+	if parsed.People == nil || len(parsed.People) != 0 {
+		t.Fatalf("没命中时 people 该是空数组：%v", parsed.People)
+	}
+	if parsed.Hint == "" {
+		t.Fatalf("没命中时该给提示：%+v", parsed)
+	}
+}
+
+// 精确性：号码片段一律不命中。
+func TestContactsToolLookupPhoneRejectsFragments(t *testing.T) {
+	server := contactsFixture(t)
+	for _, needle := range []string{"1390000000", "1390000"} {
+		text, isError := server.callTool("qmc_contacts", map[string]any{"lookup_phone": needle})
+		if isError {
+			t.Fatalf("片段反查不该报错：%q", text)
+		}
+		var parsed struct {
+			Found  bool             `json:"found"`
+			People []map[string]any `json:"people"`
+		}
+		if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+			t.Fatalf("结果该是合法 JSON：%v（%q）", err, text)
+		}
+		if parsed.Found || len(parsed.People) != 0 {
+			t.Errorf("%q 只是片段，不该命中：%+v", needle, parsed)
+		}
+	}
+}
+
+// lookup_phone 与 search / department 互斥：同时给要报错。
+func TestContactsToolLookupPhoneRejectsConflictingParams(t *testing.T) {
+	server := contactsFixture(t)
+	text, isError := server.callTool("qmc_contacts", map[string]any{
+		"lookup_phone": "13900000003",
+		"search":       "王五",
+	})
+	if !isError || !strings.Contains(text, "不能一起用") {
+		t.Fatalf("lookup_phone 与 search 同时给该报错：%q（isError=%v）", text, isError)
+	}
+	text, isError = server.callTool("qmc_contacts", map[string]any{
+		"lookup_phone": "13900000003",
+		"department":   "技术部",
+	})
+	if !isError || !strings.Contains(text, "不能一起用") {
+		t.Fatalf("lookup_phone 与 department 同时给该报错：%q（isError=%v）", text, isError)
 	}
 }

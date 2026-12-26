@@ -26,10 +26,16 @@ func RunContacts(cfg *config.Config, options Options) int {
 	case options.Dept != "" && options.Search != "":
 		reportContactsProblem(options, "参数错误：--dept 和 --search 不能一起用。")
 		return 2
+	case options.LookupPhone != "" && options.Search != "":
+		reportContactsProblem(options, "参数错误：--lookup-phone 和 --search 不能一起用。")
+		return 2
+	case options.LookupPhone != "" && options.Dept != "":
+		reportContactsProblem(options, "参数错误：--lookup-phone 和 --dept 不能一起用。")
+		return 2
 	case options.Recursive && options.Dept == "":
 		reportContactsProblem(options, "参数错误：--recursive 要配合 --dept 用。")
 		return 2
-	case options.SyncPhones && (options.Dept != "" || options.Search != "" || options.Refresh):
+	case options.SyncPhones && (options.Dept != "" || options.Search != "" || options.LookupPhone != "" || options.Refresh):
 		reportContactsProblem(options, "参数错误：--sync-phones 单独运行，补齐本地已有联系人缺失的手机号。")
 		return 2
 	}
@@ -100,6 +106,8 @@ func RunContacts(cfg *config.Config, options Options) int {
 		view.resolver = resolver.resolve
 	}
 	switch {
+	case options.LookupPhone != "":
+		return view.showLookupPhone()
 	case options.Dept != "":
 		return view.showDepartment()
 	case options.Search != "":
@@ -138,6 +146,8 @@ type contactsPayload struct {
 	Keyword    string              `json:"keyword"`
 	Recursive  bool                `json:"recursive"`
 	MatchKind  string              `json:"matchKind"`
+	Found      *bool               `json:"found,omitempty"`
+	Hint       string              `json:"hint,omitempty"`
 	Department *departmentPayload  `json:"department"`
 	Matches    []departmentPayload `json:"matches"`
 	Tree       []departmentPayload `json:"tree"`
@@ -369,6 +379,37 @@ func (v contactsView) showSearch() int {
 		return 1
 	}
 	fmt.Printf("关键字「%s」命中 %d 人：\n", v.options.Search, len(people))
+	v.printPeople(people)
+	return 0
+}
+
+// showLookupPhone 按完整手机号精确反查联系人：命中就列人，
+// 没命中就说清楚「查无此人」，不拿一份空名单糊弄过去。
+func (v contactsView) showLookupPhone() int {
+	people := v.snapshot.LookupPhone(v.options.LookupPhone)
+	found := len(people) > 0
+	if v.options.JSONOut {
+		payload := v.payload("lookup_phone")
+		payload.MatchKind = contacts.LookupPhoneMatchKind
+		payload.Keyword = v.phoneOf(v.options.LookupPhone)
+		payload.Found = &found
+		for _, person := range people {
+			payload.People = append(payload.People, v.personPayloadOf(person))
+		}
+		if !found {
+			payload.Hint = contacts.LookupPhoneMissHint
+		}
+		printJSON(payload)
+		if !found {
+			return 1
+		}
+		return 0
+	}
+	if !found {
+		fmt.Println(contacts.LookupPhoneMissHint)
+		return 1
+	}
+	fmt.Printf("手机号「%s」精确命中 %d 人：\n", v.phoneOf(v.options.LookupPhone), len(people))
 	v.printPeople(people)
 	return 0
 }
