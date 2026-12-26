@@ -3,6 +3,7 @@ package contacts
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -88,5 +89,28 @@ func TestFetchChildDepartmentsRejectsUnfinishedMemberPage(t *testing.T) {
 func TestParseContactsRejectsNonSuccessCode(t *testing.T) {
 	if _, err := parseContacts([]byte(`{"code":500,"data":[]}`)); err == nil {
 		t.Fatal("非成功 code 应报错")
+	}
+}
+
+// 19 位纯数字的 contactId 缺 pageType 时服务端直接回 HTTP 500，
+// 所以请求明文里必须带 pageType（键名小写驼峰，值固定 "1"）。
+func TestFetchUserDetailSendsPageType(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"code":200,"data":{"userId":"demo-contact","userName":"张三","phone":"13800000001","phoneNumber":"","loginId":"demo-login"}}`))
+	}))
+	defer server.Close()
+	poster := &fakePoster{server: server}
+	detail, err := FetchUserDetail(poster, "1234567890123456789", "demo-org", "demo-self")
+	if err != nil {
+		t.Fatalf("联系人详情获取失败: %v", err)
+	}
+	if poster.path != UserDetailPath {
+		t.Fatalf("详情路径不符合: %q", poster.path)
+	}
+	if !strings.Contains(poster.body, `"pageType":"1"`) {
+		t.Fatalf("请求明文应带 pageType: %q", poster.body)
+	}
+	if detail.Phone != "13800000001" {
+		t.Fatalf("详情字段解析不符合: %+v", detail)
 	}
 }
