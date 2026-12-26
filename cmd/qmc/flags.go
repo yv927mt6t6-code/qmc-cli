@@ -12,6 +12,7 @@ import (
 var knownCommands = []string{
 	"auto", "checkin",
 	"doctor", "status", "list", "contacts",
+	"attendance",
 	"configs",
 	"login",
 	"notify-test", "schedule", "version",
@@ -78,6 +79,8 @@ type flagSet struct {
 	showPhone     *bool
 	syncPhones    *bool
 	readOnly      *bool
+	month         *string
+	noDetails     *bool
 }
 
 // newFlagSet 按子命令注册 flag。
@@ -133,6 +136,13 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 	case "schedule":
 		set.scheduleAt = flags.String("at", "", "触发时刻，上班、下班各一个，逗号分隔，例如 --at 08:15,19:20")
 		set.scheduleForce = flags.Bool("force", false, "任务正在运行时也照旧重载或卸载（会打断正在跑的这次签到）")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "attendance":
+		set.month = flags.String("month", "", "统计哪个月（YYYY-MM，省略为当前考勤月）")
+		set.noDetails = flags.Bool("no-details", false, "只看统计汇总，不查每日明细")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "configs":
@@ -232,6 +242,12 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.readOnly != nil {
 		options.ReadOnly = *s.readOnly
+	}
+	if s.month != nil {
+		options.Month = *s.month
+	}
+	if s.noDetails != nil {
+		options.SkipDetails = *s.noDetails
 	}
 	return options
 }

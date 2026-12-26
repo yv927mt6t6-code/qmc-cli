@@ -161,6 +161,7 @@ func TestParseFlagsHandlesMixedOrder(t *testing.T) {
 // 连同它们用到的 flag。改了 CLI 就要同步这里。
 var documentedCommands = map[string][]string{
 	"auto":        {"dry-run", "no-delay", "no-probe", "verbose"},
+	"attendance":  {"month", "no-details", "json", "no-probe", "verbose"},
 	"doctor":      {"dry-run", "no-probe", "json", "verbose"},
 	"status":      {"dry-run", "no-probe", "json", "verbose"},
 	"notify-test": {"dry-run", "no-probe", "json", "verbose"},

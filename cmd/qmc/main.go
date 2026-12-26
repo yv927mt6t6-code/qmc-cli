@@ -127,6 +127,9 @@ func run(args []string) int {
 	case "list":
 		return cli.RunList(cfg, options)
 
+	case "attendance":
+		return cli.RunAttendance(cfg, options)
+
 	case "contacts":
 		return cli.RunContacts(cfg, options)
 
@@ -196,6 +199,7 @@ func usageTo(writer io.Writer) {
   qmc doctor          检查凭据还能不能用
   qmc status           查今天的签到记录
   qmc list             列出可签到的考勤点
+  qmc attendance       看个人月度考勤统计（--month 2026-12 指定月份，省略为当前月）
   qmc contacts         看联系人部门树（--dept 看某个部门，--search 搜人，--lookup-phone 按手机号精确反查）
   qmc contacts --sync-phones  批量补齐缺失手机号（每次请求间隔 2 秒）
 
