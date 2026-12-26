@@ -73,6 +73,19 @@ qmc mcp-serve
   那是过程日志，不是协议数据。
 - 输入关闭（EOF）时服务正常退出。
 - 想看更细的过程日志加 `--verbose`。
+- 想给模型只读能力就加 `--read-only`。这时只注册 `qmc_checkin_status`、
+  `qmc_checkin_list` 和 `qmc_contacts`；`qmc_login`、`qmc_checkin` 和
+  `qmc_configs` 不在工具清单里。客户端就算直接发写工具的 `tools/call`，
+  服务也会返回 `isError: true`，例如：
+
+  ```text
+  只读模式下不支持工具 qmc_checkin，服务以 --read-only 启动。
+  ```
+
+  `qmc_contacts` 仍可查询，但 `refresh: true` 会明确报
+  「只读模式不支持刷新联系人（refresh），请不带 refresh 重试。」
+  这比在客户端里只挑选允许的工具更可靠：拒绝发生在 server 侧，
+  不依赖客户端的权限控制。
 
 ### 2.2 客户端配置（可直接粘贴）
 
@@ -111,6 +124,22 @@ qmc mcp-serve
 - 不要往 `PATH` 里装同名的 `qmc`（旧的 Python 包 `qmc-attendance` 已卸载），
   否则客户端拉起来的可能是别的实现，参数跟本文对不上。用 `qmc version` 的
   commit 号确认版本。
+- 可以让同一个客户端同时接完整模式和只读模式：
+
+  ```json
+  {
+    "mcpServers": {
+      "qmc-full": {
+        "command": "qmc",
+        "args": ["mcp-serve"]
+      },
+      "qmc-read-only": {
+        "command": "qmc",
+        "args": ["mcp-serve", "--read-only"]
+      }
+    }
+  }
+  ```
 
 ### 2.3 一段完整的 JSON-RPC 交互
 
@@ -254,6 +283,12 @@ qmc mcp-serve
 | `qmc_checkin_list` | 列出可签到的考勤点（名称、中心经纬度、允许半径） | 无 | ✅ 只读 |
 | `qmc_configs` | 看 `.env` 里的配置项；给了 `key` + `value` 就改一项 | `key`、`value` | ⚠️ 不带参数只读；**带 `value` 时会写 `.env`** |
 | `qmc_contacts` | 查通讯录：部门树、某部门的人、搜人、按手机号精确反查 | `department`、`search`、`lookup_phone`、`recursive`、`refresh`、`show_phone` | ⚠️ 查询本身只读；**`refresh: true` 会重新登录并整表重建联系人**，`show_phone: true` 可能按需去服务端补号码 |
+
+「是否只读」与工具定义里 `annotations.readOnlyHint` 的口径一致：
+`qmc_checkin_status`、`qmc_checkin_list` 和 `qmc_contacts` 为 `true`，
+其余为 `false`。`qmc_configs` 虽然不带参数时只读，但工具级提示按写工具算；
+`qmc_contacts` 的 `refresh` 不单独标。`--read-only` 模式只注册前述三个
+`readOnlyHint: true` 的工具。
 
 「会改东西」的四类要记住：
 
@@ -2775,6 +2810,8 @@ MCP 是把本机能力交给模型的通道，几条边界要清楚：
 - 服务读写的是同一份 `~/.config/qmc/.env`（权限 600）。
   谁能启动这个 MCP 客户端，谁就能触发登录、改配置、提交签到 ——
   给客户端装工具时和给 shell 装工具是一样谨慎的事。
+- 想只让模型查状态、考勤点和通讯录时，用 `qmc mcp-serve --read-only` 启动。
+  写工具在 server 侧不注册，直接调用也会被拒绝；这比靠客户端白名单更稳。
 - 联系人数据存在 `.env` 同目录的 `contacts.data`（SQLite）里，查询只读打开；
   但 `refresh: true` 会整表重建、发真实请求，确认过再开。
 

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"qmc-attendance/internal/config"
@@ -20,7 +21,7 @@ func newTestServer(t *testing.T, content string) *Server {
 	if err != nil {
 		t.Fatalf("loadConfigFrom: %v", err)
 	}
-	return NewServer(cfg, "qmc", "test")
+	return NewServer(cfg, "qmc", "test", false)
 }
 
 // run 喂给服务几行请求，返回解析好的响应。
@@ -147,7 +148,7 @@ func TestToolNamesContract(t *testing.T) {
 		"qmc_contacts",
 	}
 	got := make([]string, 0, len(want))
-	for _, item := range toolDefinitions() {
+	for _, item := range toolDefinitions(false) {
 		got = append(got, item["name"].(string))
 	}
 	if len(got) != len(want) {
@@ -157,6 +158,86 @@ func TestToolNamesContract(t *testing.T) {
 		if name != want[index] {
 			t.Fatalf("工具清单顺序或名字变了：应为 %v，实际 %v", want, got)
 		}
+	}
+}
+
+// 只读模式只暴露三个只读工具，写工具直接不注册。
+func TestToolDefinitionsReadOnlyMode(t *testing.T) {
+	want := []string{
+		"qmc_checkin_status",
+		"qmc_checkin_list",
+		"qmc_contacts",
+	}
+	items := toolDefinitions(true)
+	got := make([]string, 0, len(want))
+	for _, item := range items {
+		got = append(got, item["name"].(string))
+	}
+	if len(got) != len(want) {
+		t.Fatalf("只读工具数量变了：应为 %v，实际 %v", want, got)
+	}
+	for index, name := range got {
+		if name != want[index] {
+			t.Fatalf("只读工具清单顺序或名字变了：应为 %v，实际 %v", want, got)
+		}
+	}
+}
+
+// annotations 的 readOnlyHint 是给客户端的读写提示，必须跟工具分类一致。
+func TestToolDefinitionsIncludeReadOnlyAnnotations(t *testing.T) {
+	want := map[string]bool{
+		"qmc_login":          false,
+		"qmc_checkin_status": true,
+		"qmc_checkin":        false,
+		"qmc_checkin_list":   true,
+		"qmc_configs":        false,
+		"qmc_contacts":       true,
+	}
+	for _, readOnly := range []bool{false, true} {
+		for _, item := range toolDefinitions(readOnly) {
+			name := item["name"].(string)
+			annotations, ok := item["annotations"].(map[string]any)
+			if !ok {
+				t.Fatalf("%s 缺 annotations", name)
+			}
+			hint, ok := annotations["readOnlyHint"].(bool)
+			if !ok {
+				t.Fatalf("%s 的 annotations 缺 readOnlyHint", name)
+			}
+			if hint != want[name] {
+				t.Fatalf("%s 的 readOnlyHint 应为 %v，实际 %v", name, want[name], hint)
+			}
+		}
+	}
+}
+
+// 只读模式下调写工具要明确拒绝，而不是让调用方猜。
+func TestReadOnlyModeRejectsWriteTools(t *testing.T) {
+	server := newTestServer(t, "")
+	server.readOnly = true
+	for _, name := range []string{"qmc_login", "qmc_checkin", "qmc_configs"} {
+		text, isError := server.callTool(name, map[string]any{})
+		if !isError {
+			t.Fatalf("只读模式调 %s 该是错误", name)
+		}
+		want := fmt.Sprintf("只读模式下不支持工具 %s，服务以 --read-only 启动。", name)
+		if text != want {
+			t.Fatalf("只读拒写文案应为 %q，实际 %q", want, text)
+		}
+	}
+}
+
+// qmc_contacts 在只读模式下仍可用，但 refresh=true 是写操作，要拒绝。
+func TestReadOnlyModeRejectsContactRefresh(t *testing.T) {
+	server := newTestServer(t, "")
+	server.readOnly = true
+	text, isError := server.callTool("qmc_contacts", map[string]any{"refresh": true})
+	if !isError {
+		t.Fatal("只读模式带 refresh 该是错误")
+	}
+	want := "只读模式不支持刷新联系人（refresh），请不带 refresh 重试。"
+	if text != want {
+		t.Fatalf("refresh 拒绝文案应为 %q，实际 %q", want, text)
 	}
 }
 

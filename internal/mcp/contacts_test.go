@@ -51,7 +51,7 @@ func contactsFixture(t *testing.T) *Server {
 // 定义里要有 qmc_contacts：参数是 department / search / lookup_phone / recursive / refresh / show_phone。
 func TestContactsToolDefinition(t *testing.T) {
 	found := false
-	for _, item := range toolDefinitions() {
+	for _, item := range toolDefinitions(false) {
 		if item["name"] != "qmc_contacts" {
 			continue
 		}

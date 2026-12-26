@@ -32,4 +32,5 @@ type Options struct {
 	GroupID       string
 	MsgID         string
 	MsgTime       string
+	ReadOnly      bool
 }

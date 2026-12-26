@@ -85,6 +85,7 @@ type flagSet struct {
 	groupID       *string
 	msgID         *string
 	msgTime       *string
+	readOnly      *bool
 }
 
 // newFlagSet 按子命令注册 flag。
@@ -163,6 +164,7 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "mcp-serve":
+		set.readOnly = flags.Bool("read-only", false, "只注册只读工具（查状态/考勤点/通讯录）；写工具不注册")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "web-serve":
@@ -269,6 +271,9 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.msgTime != nil {
 		options.MsgTime = *s.msgTime
+	}
+	if s.readOnly != nil {
+		options.ReadOnly = *s.readOnly
 	}
 	return options
 }

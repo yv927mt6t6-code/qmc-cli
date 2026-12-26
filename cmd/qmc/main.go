@@ -126,7 +126,7 @@ func run(args []string) int {
 		return cli.RunConfigs(cfg, options, remaining)
 
 	case "mcp-serve":
-		return cli.RunMCPServe(cfg, version)
+		return cli.RunMCPServe(cfg, version, options)
 
 	case "web-serve":
 		return web.Serve(cfg, version, options.Addr)
