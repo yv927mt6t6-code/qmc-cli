@@ -27,10 +27,11 @@ type toolDefinition struct {
 	Description string
 	Properties  map[string]any
 	Required    []string
+	ReadOnly    bool
 }
 
-// toolDefinitions 列出全部工具。
-func toolDefinitions() []map[string]any {
+// toolDefinitions 列出工具；只读模式只返回不会写本地状态的工具。
+func toolDefinitions(readOnly bool) []map[string]any {
 	definitions := []toolDefinition{
 		{
 			Name:        "qmc_login",
@@ -45,11 +46,13 @@ func toolDefinitions() []map[string]any {
 					"description": "登录密码，省略时用 .env 里的 QMC_PASSWORD",
 				},
 			},
+			ReadOnly: false,
 		},
 		{
 			Name:        "qmc_checkin_status",
 			Description: "看今天的签到记录、当前该打哪个场次，以及凭据是否可用。只读，不会签到。",
 			Properties:  map[string]any{},
+			ReadOnly:    true,
 		},
 		{
 			Name:        "qmc_checkin",
@@ -64,11 +67,13 @@ func toolDefinitions() []map[string]any {
 					"description": "只演练不提交，默认 false",
 				},
 			},
+			ReadOnly: false,
 		},
 		{
 			Name:        "qmc_checkin_list",
 			Description: "列出可签到的考勤点，含名称、中心经纬度与允许半径。只读。",
 			Properties:  map[string]any{},
+			ReadOnly:    true,
 		},
 		{
 			Name:        "qmc_configs",
@@ -83,6 +88,7 @@ func toolDefinitions() []map[string]any {
 					"description": "要写入的值。与 key 一起给出才会修改配置项",
 				},
 			},
+			ReadOnly: false,
 		},
 		{
 			Name:        "qmc_contacts",
@@ -113,7 +119,15 @@ func toolDefinitions() []map[string]any {
 					"description": "返回完整手机号；默认打码成 138****0000",
 				},
 			},
+			ReadOnly: true,
 		},
+	}
+	if readOnly {
+		definitions = []toolDefinition{
+			definitions[1],
+			definitions[3],
+			definitions[5],
+		}
 	}
 	result := make([]map[string]any, 0, len(definitions))
 	for _, item := range definitions {
@@ -128,6 +142,7 @@ func toolDefinitions() []map[string]any {
 			"name":        item.Name,
 			"description": item.Description,
 			"inputSchema": schema,
+			"annotations": map[string]any{"readOnlyHint": item.ReadOnly},
 		})
 	}
 	return result
@@ -144,6 +159,25 @@ var retiredTools = map[string]string{
 
 // callTool 执行一个工具，返回给模型的文本，以及是不是错误。
 func (s *Server) callTool(name string, arguments map[string]any) (string, bool) {
+	if s.readOnly {
+		if name == "qmc_contacts" {
+			refresh, _ := arguments["refresh"].(bool)
+			if refresh {
+				return "只读模式不支持刷新联系人（refresh），请不带 refresh 重试。", true
+			}
+			return s.toolContacts(arguments)
+		}
+		switch name {
+		case "qmc_login", "qmc_checkin", "qmc_configs":
+			return fmt.Sprintf("只读模式下不支持工具 %s，服务以 --read-only 启动。", name), true
+		case "qmc_checkin_status", "qmc_checkin_list":
+		default:
+			if fresh, ok := retiredTools[name]; ok {
+				return fmt.Sprintf("没有这个工具：%s，已改名为 %s，请改用 %s。", name, fresh, fresh), true
+			}
+			return fmt.Sprintf("没有这个工具：%s", name), true
+		}
+	}
 	switch name {
 	case "qmc_login":
 		return s.toolLogin(arguments)

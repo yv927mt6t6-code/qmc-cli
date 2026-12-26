@@ -169,7 +169,7 @@ var documentedCommands = map[string][]string{
 	"list":        {"json", "no-probe", "use", "verbose"},
 	"contacts":    {"dept", "search", "lookup-phone", "recursive", "refresh", "json", "show-phone", "sync-phones", "verbose"},
 	"configs":     {"json", "set", "show-secrets", "verbose"},
-	"mcp-serve":   {"verbose"},
+	"mcp-serve":   {"read-only", "verbose"},
 	"schedule":    {"at", "force", "verbose"},
 	"web-serve":   {"addr", "verbose"},
 }

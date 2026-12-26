@@ -25,16 +25,19 @@ type Server struct {
 	cfg        *config.Config
 	name       string
 	version    string
+	readOnly   bool
 	negotiated string
 	stateFor   func(token string) (map[string]any, error)
 }
 
 // NewServer 造一个 MCP 服务。cfg 是要用的 .env 配置。
-func NewServer(cfg *config.Config, name, version string) *Server {
+// readOnly 为 true 时只注册并放行只读工具。
+func NewServer(cfg *config.Config, name, version string, readOnly bool) *Server {
 	return &Server{
-		cfg:     cfg,
-		name:    name,
-		version: version,
+		cfg:      cfg,
+		name:     name,
+		version:  version,
+		readOnly: readOnly,
 		stateFor: func(token string) (map[string]any, error) {
 			return flow.QueryState(api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
 		},
@@ -80,7 +83,7 @@ func (s *Server) handle(transport *transport, item *request) {
 	case "ping":
 		s.writeResult(transport, item, version, map[string]any{})
 	case "tools/list":
-		s.writeResult(transport, item, version, map[string]any{"tools": toolDefinitions()})
+		s.writeResult(transport, item, version, map[string]any{"tools": toolDefinitions(s.readOnly)})
 	case "tools/call":
 		s.handleToolCall(transport, item, version)
 	default:

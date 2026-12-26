@@ -344,7 +344,7 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc schedule uninstall` | 卸载定时任务 |
 | `qmc schedule print` | 打印定时任务配置 |
 | `qmc notify-test` | 发一条测试通知（会真的发出去） |
-| `qmc mcp-serve` | 以 MCP 服务的方式跑起来（stdio），供大模型调用 |
+| `qmc mcp-serve` | 以 MCP 服务的方式跑起来（stdio），供大模型调用；支持 `--read-only` 只注册只读工具 |
 | `qmc web-serve` | 打开本机网页面板（默认 `127.0.0.1:8080`） |
 
 常用参数：
@@ -587,6 +587,10 @@ Claude Desktop、Cursor 这类客户端可以直接调用：
 `qmc_configs` 不带参数时列出配置项，给了 `key` 与 `value` 就改一项。
 服务读的是同一份 `.env`，token 过期时程序自己续期。
 `qmc_checkin` 会真的提交考勤记录，除非把 `dry_run` 设成 true。
+
+想给模型只读能力时，把启动参数改成 `["mcp-serve", "--read-only"]`；
+该模式只注册 `qmc_checkin_status`、`qmc_checkin_list` 和 `qmc_contacts`，
+写工具在 server 侧不注册。
 
 细节见 [`docs/使用说明.md`](docs/使用说明.md) 第 4.10 节。
 
