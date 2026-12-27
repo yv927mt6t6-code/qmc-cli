@@ -16,17 +16,14 @@ func TestStaticPageMaintainsUniformVerticalSpacing(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := string(page)
-	if !strings.Contains(source, ".page>*+*{margin-top:24px}") {
-		t.Fatal("页面顶层元素未统一使用 24px 垂直间距")
-	}
-	if strings.Contains(source, ".page>.section+.section") {
-		t.Fatal("旧的顶层相邻选择器只覆盖部分卡片，会让配置清单与分组卡片相邻挤压")
-	}
-	if strings.Contains(source, ".status-body") {
-		t.Fatal("状态容器只有 id，旧 class 选择器不会生效，会让考勤点卡片与上方卡片挤在一起")
-	}
-	if !strings.Contains(source, "#status-body>.section{margin-top:24px}") {
-		t.Fatal("状态页相邻卡片未统一使用 24px 垂直间距")
+	for _, rule := range []string{
+		".page.open,#status-body,.config-groups,.form,.modal-body{display:grid;gap:24px",
+		".grid{display:grid;gap:24px",
+		".page>:empty",
+	} {
+		if !strings.Contains(source, rule) {
+			t.Errorf("页面、分组和状态区块应统一间距，空消息不占位：%s", rule)
+		}
 	}
 	for _, expected := range []string{`id="page-configs"`, `id="config-groups"`, `id="config-message"`} {
 		if !strings.Contains(source, expected) {
@@ -41,7 +38,7 @@ func TestStaticPageKeepsBrandHeadingAtViewportTop(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := string(page)
-	if !strings.Contains(source, "svg#art-defs{display:block}") {
+	if !strings.Contains(source, "svg#art-defs{display:block;position:absolute}") {
 		t.Fatal("隐藏的 SVG 定义不应占据标题上方的行盒空白")
 	}
 	if !strings.Contains(source, ".brand{min-height:var(--topbar-h)") || !strings.Contains(source, ".topbar{position:sticky;top:0;height:var(--topbar-h)") {
@@ -57,9 +54,9 @@ func TestStaticPageUsesLightProductivityTheme(t *testing.T) {
 	source := string(page)
 	for _, expected := range []string{
 		"color-scheme:light",
-		"--bg:#f4f7fb", "--fg:#162b48", "--muted:#546983",
-		"--primary:#245ad6", "--accent:#087e69",
-		"--shadow-soft:", "--shadow-card:",
+		":focus-visible{outline:3px", "@media(prefers-reduced-motion:reduce)",
+		"@media(max-width:580px)", ".responsive td[data-label]::before",
+		"document.querySelector('.shell').inert=sidebarOpen", `aria-controls="sidebar"`,
 	} {
 		if !strings.Contains(source, expected) {
 			t.Errorf("浅色主题缺少定义：%s", expected)
@@ -91,7 +88,8 @@ func TestStaticPageKeepsProductivityLayoutAndStates(t *testing.T) {
 	source := string(page)
 	for _, expected := range []string{
 		`class="workbench-hero-body"`,
-		`id="status-kpis"`, `id="status-body"`,
+		`id="today"`, `records.map(renderRecord)`, `item.clockTime`, `item.normalTime`,
+		`item.clocked`, `item.address`, `id="start-checkin"`, `id="status-body"`,
 		`class="notice ${kind}" role="alert"`, `class="empty"`, `class="chip mono"`,
 		`role="dialog"`, `aria-modal="true"`, `id="confirm-overlay"`,
 		`id="confirm-text"`, `!=='确认'`, `aria-live="polite"`,
@@ -130,17 +128,23 @@ func TestLoginPageUsesWorkbenchHeroBanner(t *testing.T) {
 	if !strings.Contains(login, `class="workbench-hero"`) {
 		t.Fatal("登录页应使用与状态总览一致的通栏横幅")
 	}
-	if strings.Contains(login, `class="grid form"`) == false {
-		t.Fatal("登录页下方应是总览双栏卡片布局")
+	if !strings.Contains(login, `class="grid login-grid"`) ||
+		!strings.Contains(source, ".login-grid{align-items:stretch}") ||
+		!strings.Contains(source, ".login-grid .section{display:grid;grid-template-rows:auto 1fr auto}") ||
+		!strings.Contains(source, "@media(max-width:760px){\n .login-grid .section{display:block}") {
+		t.Fatal("登录页双栏应随较高卡片拉伸，单栏时卡片使用自然高度")
 	}
 	for _, expected := range []string{
-		`class="workbench-hero"`, `<use href="#qmc-sunrise"/>`, `从山湖清晨开始`,
+		`class="workbench-hero"`, `<use href="#qmc-sunrise"/>`, `登录量子密信`,
 		`本机工作台只保存考勤 token，不保存或回显密码。`,
 		`账号凭据`, `登录状态`,
 	} {
 		if !strings.Contains(login, expected) {
 			t.Fatalf("登录介绍卡缺少：%s", expected)
 		}
+	}
+	if strings.Contains(login, "已登录") || !strings.Contains(login, `type="password"`) {
+		t.Fatal("登录状态必须由接口决定，密码应使用密码输入框")
 	}
 	if strings.Count(login, `class="section"`) != 2 {
 		t.Fatalf("登录页横幅下应有账号凭据和登录状态两个区块：%s", login)
@@ -281,5 +285,47 @@ func TestSchedulePageShowsRunningState(t *testing.T) {
 		if !strings.Contains(loader, expected) {
 			t.Fatalf("定时任务页缺运行状态展示（%s）：%s", expected, loader)
 		}
+	}
+}
+
+func TestStaticPageGuardsCheckinAndSensitiveFields(t *testing.T) {
+	page, err := layoutStatic.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	for _, expected := range []string{
+		`post('/api/checkin',{place,confirm:false})`,
+		`data.result?.dryRun!==true||data.result.placeName!==place`,
+		`$('place').addEventListener('change',renderCheckin)`,
+		"function renderCheckin(){\n resetPreview()",
+		`$('confirm-overlay').showModal()`,
+		`if(!$('confirm-overlay').open||$('confirm-text').value.trim()!=='确认')return`,
+		`input.type=item.secret?'password':'text'`,
+		`input.value=item.set&&!item.secret?item.value:''`,
+		`$('config-overlay').onclose=()=>$('config-edit-value').value=''`,
+	} {
+		if !strings.Contains(source, expected) {
+			t.Errorf("缺少签到确认或敏感信息保护：%s", expected)
+		}
+	}
+	_, submit, found := strings.Cut(source, "async function submitCheckin()")
+	submit = strings.Split(submit, "function currentAttendanceMonth")[0]
+	guard := strings.Index(submit, `if(!state.preview||state.preview.placeName!==$('place').value)return`)
+	write := strings.Index(submit, `post('/api/checkin',{place,confirm:true})`)
+	if !found || guard < 0 || write <= guard || strings.Count(source, "confirm:true") != 1 {
+		t.Fatal("仅可在核对当前预检地点并明确确认后提交一次")
+	}
+	if strings.Contains(source, "show_phone") || strings.Count(source, "/api/schedule") != 1 ||
+		!strings.Contains(source, "jsonFetch('/api/schedule')") {
+		t.Fatal("组织架构只读脱敏号码，定时任务只允许读取")
+	}
+	_, onsubmit, found := strings.Cut(source, "$('login-form').onsubmit=async event=>{")
+	if !found || !strings.Contains(onsubmit, "if($('login-button').disabled)return;") ||
+		!strings.Contains(source, `id="login-button" type="submit" disabled`) ||
+		!strings.Contains(source, "$('login-form').addEventListener('input',updateLoginButton)") ||
+		!strings.Contains(source, "loggingIn||!$('login-user').value.trim()||!$('login-password').value") ||
+		!strings.Contains(onsubmit, "loggingIn=false;\n  updateLoginButton()") {
+		t.Fatal("凭据为空、提交中或提交后密码清空时，登录按钮应保持禁用")
 	}
 }
