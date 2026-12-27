@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -24,32 +25,12 @@ func TestEmptyConfigValueClearsKey(t *testing.T) {
 
 func postJSONToMux(t *testing.T, handler http.Handler, path, body string) (int, string) {
 	t.Helper()
-	response := &responseRecorder{}
+	response := httptest.NewRecorder()
 	request, err := http.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	request.Header.Set("Content-Type", "application/json")
 	handler.ServeHTTP(response, request)
-	return response.code, response.body
-}
-
-type responseRecorder struct {
-	code   int
-	body   string
-	header http.Header
-}
-
-func (r *responseRecorder) Header() http.Header {
-	if r.header == nil {
-		r.header = http.Header{}
-	}
-	return r.header
-}
-
-func (r *responseRecorder) WriteHeader(code int) { r.code = code }
-
-func (r *responseRecorder) Write(data []byte) (int, error) {
-	r.body += string(data)
-	return len(data), nil
+	return response.Code, response.Body.String()
 }

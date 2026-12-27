@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -11,13 +12,13 @@ import (
 	"qmc-attendance/internal/contacts"
 )
 
-func getContacts(test *testing.T, server *Server) *responseRecorder {
+func getContacts(test *testing.T, server *Server) *httptest.ResponseRecorder {
 	test.Helper()
 	request, err := http.NewRequest(http.MethodGet, "/api/contacts?show_phone=true&refresh=true", nil)
 	if err != nil {
 		test.Fatal(err)
 	}
-	response := &responseRecorder{}
+	response := httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, request)
 	if response.Header().Get("Cache-Control") != "no-store" {
 		test.Fatal("通讯录响应不应被缓存")
@@ -45,7 +46,7 @@ func TestContactsDirectory(test *testing.T) {
 	}
 	server := NewServer(cfg, "test")
 	response := getContacts(test, server)
-	if response.code != http.StatusOK || strings.Contains(response.body, people[0].PhoneNumber) {
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), people[0].PhoneNumber) {
 		test.Fatal("应成功返回脱敏通讯录")
 	}
 	type node struct {
@@ -65,7 +66,7 @@ func TestContactsDirectory(test *testing.T) {
 			Departments []node
 		}
 	}
-	if err := json.Unmarshal([]byte(response.body), &result); err != nil {
+	if err := json.Unmarshal([]byte(response.Body.String()), &result); err != nil {
 		test.Fatal(err)
 	}
 	if result.Counts["contacts"] != 1 || result.Counts["departments"] != 2 || result.Counts["members"] != 2 {
@@ -100,7 +101,7 @@ func TestContactsMissingAndInvalidDatabase(test *testing.T) {
 	server := NewServer(cfg, "test")
 	path := contacts.DataPath(cfg.EnvFile)
 	missing := getContacts(test, server)
-	if missing.code != http.StatusNotFound || !strings.Contains(missing.body, "qmc contacts --refresh") {
+	if missing.Code != http.StatusNotFound || !strings.Contains(missing.Body.String(), "qmc contacts --refresh") {
 		test.Fatal("未同步时应返回 404 并给出同步指引")
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -110,7 +111,7 @@ func TestContactsMissingAndInvalidDatabase(test *testing.T) {
 		test.Fatal(err)
 	}
 	failure := getContacts(test, server)
-	if failure.code != http.StatusInternalServerError || strings.Contains(failure.body, "contacts.data") || strings.Contains(failure.body, "SQL") {
+	if failure.Code != http.StatusInternalServerError || strings.Contains(failure.Body.String(), "contacts.data") || strings.Contains(failure.Body.String(), "SQL") {
 		test.Fatal("数据库不可读时应返回 500，且不暴露内部错误细节")
 	}
 }
@@ -142,12 +143,12 @@ func TestWebPhoneOnDemand(test *testing.T) {
 		if err != nil {
 			test.Fatal(err)
 		}
-		response := &responseRecorder{}
+		response := httptest.NewRecorder()
 		server.Handler().ServeHTTP(response, request)
-		if response.code != http.StatusOK {
+		if response.Code != http.StatusOK {
 			test.Fatal("目录查询失败")
 		}
-		return response.body
+		return response.Body.String()
 	}
 	if !strings.Contains(getDirectory("?show_phone=true"), "138****0012") {
 		test.Fatal("缺本人 ID 时仍须打码")

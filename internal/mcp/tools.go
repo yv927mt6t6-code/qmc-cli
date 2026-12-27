@@ -291,8 +291,8 @@ func (s *Server) toolStatus() (string, bool) {
 	}
 	enriched := flow.EnrichStatus(s.cfg, state, flow.LocalOwnDepartment(s.cfg.ContactPath()))
 	profile := enriched.Profile
-	lines := []string{fmt.Sprintf("用户：%s（单位：%s<%s>，部门：%s<%s>）",
-		profile.DisplayName(), api.OrDash(profile.Company), api.OrDash(profile.OrgID),
+	lines := []string{fmt.Sprintf("用户：%s（单位：%s，部门：%s<%s>）",
+		profile.DisplayName(), api.OrDash(profile.Company),
 		api.OrDash(profile.Depart), api.OrDash(profile.DepartID))}
 	if dayType := workday.DayType(s.cfg); dayType != "" {
 		lines = append(lines, fmt.Sprintf("今天：%s", dayType))

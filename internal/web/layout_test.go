@@ -55,7 +55,7 @@ func TestStaticPageKeepsInlineSunriseBanner(t *testing.T) {
 	source := string(page)
 	for _, expected := range []string{
 		`id="art-defs"`, `<symbol id="qmc-sunrise"`, `aria-label="原创插画：山湖日出"`,
-		`href="#qmc-sunrise"`, `class="workbench-hero"`, `class="login-banner"`,
+		`href="#qmc-sunrise"`, `class="workbench-hero"`,
 	} {
 		if !strings.Contains(source, expected) {
 			t.Errorf("横幅契约缺少：%s", expected)
@@ -70,7 +70,7 @@ func TestStaticPageKeepsProductivityLayoutAndStates(t *testing.T) {
 	}
 	source := string(page)
 	for _, expected := range []string{
-		`class="workbench-hero-body"`, `class="login-banner-body"`,
+		`class="workbench-hero-body"`,
 		`id="status-kpis"`, `id="status-body"`,
 		`class="notice ${kind}" role="alert"`, `class="empty"`, `class="chip mono"`,
 		`role="dialog"`, `aria-modal="true"`, `id="confirm-overlay"`,
@@ -79,6 +79,51 @@ func TestStaticPageKeepsProductivityLayoutAndStates(t *testing.T) {
 		if !strings.Contains(source, expected) {
 			t.Errorf("生产力布局或状态契约缺少：%s", expected)
 		}
+	}
+}
+
+func TestLoginPageUsesWorkbenchHeroBanner(t *testing.T) {
+	page, err := layoutStatic.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	for _, expected := range []string{
+		`id="page-login"`, `id="login-user"`, `id="login-password"`, `id="login-button"`,
+		`id="login-detail"`, `aria-hidden="true"`,
+	} {
+		if !strings.Contains(source, expected) {
+			t.Errorf("登录页缺少平铺布局或品牌点缀：%s", expected)
+		}
+	}
+	_, login, found := strings.Cut(source, `id="page-login"`)
+	if !found {
+		t.Fatal("登录页不存在")
+	}
+	login = strings.Split(login, "</section>")[0]
+	if strings.Contains(login, `<aside`) || strings.Contains(login, `login-layout`) || strings.Contains(login, `login-banner`) {
+		t.Fatal("登录页不应保留左栏布局或独立横幅样式")
+	}
+	if strings.Contains(login, `login-intro`) {
+		t.Fatal("登录页不应保留左栏插画卡片")
+	}
+	if !strings.Contains(login, `class="workbench-hero"`) {
+		t.Fatal("登录页应使用与状态总览一致的通栏横幅")
+	}
+	if strings.Contains(login, `class="grid form"`) == false {
+		t.Fatal("登录页下方应是总览双栏卡片布局")
+	}
+	for _, expected := range []string{
+		`class="workbench-hero"`, `<use href="#qmc-sunrise"/>`, `从山湖清晨开始`,
+		`本机工作台只保存考勤 token，不保存或回显密码。`,
+		`账号凭据`, `登录状态`,
+	} {
+		if !strings.Contains(login, expected) {
+			t.Fatalf("登录介绍卡缺少：%s", expected)
+		}
+	}
+	if strings.Count(login, `class="section"`) != 2 {
+		t.Fatalf("登录页横幅下应有账号凭据和登录状态两个区块：%s", login)
 	}
 }
 
@@ -123,6 +168,61 @@ func TestConfigRowsUseActualSetStateColor(t *testing.T) {
 	}
 	if strings.Contains(configLoader, `class="pill neutral">${item.set`) {
 		t.Fatal("配置项状态标签固定用 neutral，会掩盖已设置状态")
+	}
+}
+
+func TestReapplyPageIsPreviewOnly(t *testing.T) {
+	page, err := layoutStatic.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	for _, expected := range []string{
+		`data-page="reapply"`, `id="page-reapply"`, `id="reapply-month"`, `id="reapply-reason"`,
+		`id="reapply-preview"`, `/api/reapply-preview`, `不会提交补卡申请`, `不写入本机防重记录`,
+		`local_status`, `status==='可申请'`, `没有符合条件的缺卡记录`,
+	} {
+		if !strings.Contains(source, expected) {
+			t.Errorf("补卡预检页缺少：%s", expected)
+		}
+	}
+	reapply := strings.Split(source, "function renderReapply")[1]
+	reapply = strings.Split(reapply, "function resetReapply")[0]
+	if strings.Contains(reapply, `confirm:true`) || strings.Contains(reapply, `submit`) {
+		t.Fatal("补卡页面不得出现确认或提交字段")
+	}
+}
+
+func TestReapplyPeopleUseStructuredRoles(t *testing.T) {
+	page, err := layoutStatic.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	_, helper, found := strings.Cut(source, "function reapplyPeople")
+	if !found {
+		t.Fatal("补卡页面缺审批人辅助函数")
+	}
+	helper = strings.Split(helper, "function renderReapply")[0]
+	if strings.Contains(helper, "操作人：") {
+		t.Fatal("审批与抄送不能共用「操作人」标签")
+	}
+	for _, expected := range []string{
+		"`${label}：${operators}`",
+		`reapplyPeople(row.approval,'审批人')`, `reapplyPeople(row.cc,'抄送人')`,
+		"text(people?.status,'未核实')",
+	} {
+		if !strings.Contains(helper+strings.Split(source, "function reapplyPeople")[1], expected) {
+			t.Errorf("补卡人员展示缺少：%s", expected)
+		}
+	}
+	if approval := strings.Index(source, `reapplyPeople(row.approval,'审批人')`); approval < 0 {
+		t.Fatal("审批人标签未绑定 approval 字段")
+	} else if cc := strings.Index(source, `reapplyPeople(row.cc,'抄送人')`); cc < approval {
+		t.Fatal("抄送人标签未绑定 cc 字段")
+	}
+	if strings.Contains(source, "候选：${candidates}") || strings.Contains(source, "candidates") {
+		t.Fatal("补卡网页结果不应展示候选人")
 	}
 }
 

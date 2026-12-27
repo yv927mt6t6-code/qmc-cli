@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +49,7 @@ type Server struct {
 	sendResult     func(*config.Config, notify.Message) bool
 	loginForToken  func(cfg *config.Config) (string, error)
 	prepareDetails contacts.DetailFactory
+	monthlyClient  func(cfg *config.Config, token string) flow.MonthlyClient
 }
 
 func NewServer(cfg *config.Config, version string) *Server {
@@ -64,6 +67,9 @@ func NewServer(cfg *config.Config, version string) *Server {
 		sendResult:     notify.SendResult,
 		loginForToken:  auth.LoginForToken,
 		prepareDetails: auth.NewContactDetails,
+		monthlyClient: func(cfg *config.Config, token string) flow.MonthlyClient {
+			return api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
+		},
 	}
 	server.mux.HandleFunc("GET /{$}", indexHandler(version))
 	server.mux.HandleFunc("GET /api/status", server.handleStatus)
@@ -74,6 +80,7 @@ func NewServer(cfg *config.Config, version string) *Server {
 	server.mux.HandleFunc("GET /api/configs", server.handleConfigs)
 	server.mux.HandleFunc("POST /api/configs", server.handleUpdateConfigs)
 	server.mux.HandleFunc("GET /api/schedule", server.handleSchedule)
+	server.mux.HandleFunc("POST /api/reapply-preview", server.handleReapplyPreview)
 	return server
 }
 
@@ -154,18 +161,58 @@ func writeError(w http.ResponseWriter, status int, message string) {
 }
 
 func decodeJSON(r *http.Request, target any) error {
-	reader := http.MaxBytesReader(nil, r.Body, 1<<20)
-	data, err := io.ReadAll(reader)
+	data, err := io.ReadAll(r.Body)
 	if err != nil {
 		return errors.New("请求体过大或读取失败")
 	}
+	r.Body = io.NopCloser(bytes.NewReader(data))
 	if len(strings.TrimSpace(string(data))) == 0 {
 		return errors.New("请求体不能为空")
 	}
-	if err := json.Unmarshal(data, target); err != nil {
+	if r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" {
+		values, err := url.ParseQuery(string(data))
+		if err != nil {
+			return errors.New("表单数据不是合法 URL 编码")
+		}
+		form, ok := target.(*reapplyPreviewRequest)
+		if !ok {
+			return errors.New("请求体只能是 JSON")
+		}
+		for key := range values {
+			if key != "month" && key != "reason" {
+				return errors.New("网页预检不支持提交参数")
+			}
+		}
+		form.Month, form.Reason = values.Get("month"), values.Get("reason")
+		return nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
 		return errors.New("请求体不是合法 JSON")
 	}
+	if decoder.More() {
+		return errors.New("请求体只能是单个 JSON 对象")
+	}
+	if hasExtraJSONField(data, target) {
+		return errors.New("请求体包含未知字段")
+	}
 	return nil
+}
+
+func hasExtraJSONField(data []byte, target any) bool {
+	if request, ok := target.(*reapplyPreviewRequest); ok {
+		var shape struct {
+			Month  any `json:"month"`
+			Reason any `json:"reason"`
+		}
+		if json.Unmarshal(data, &shape) != nil {
+			return true
+		}
+		var probe map[string]json.RawMessage
+		return json.Unmarshal(data, &probe) == nil && (probe["month"] == nil && request.Month == "" && probe["reason"] == nil)
+	}
+	return false
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +283,11 @@ type checkinRequest struct {
 type loginRequest struct {
 	User     string `json:"user"`
 	Password string `json:"password"`
+}
+
+type reapplyPreviewRequest struct {
+	Month  string `json:"month"`
+	Reason string `json:"reason"`
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -410,6 +462,42 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		Error:     inspection.Error,
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"schedule": result})
+}
+
+func (s *Server) handleReapplyPreview(w http.ResponseWriter, r *http.Request) {
+	if len(r.URL.Query()) != 0 {
+		writeError(w, http.StatusBadRequest, "网页预检不支持提交参数")
+		return
+	}
+	var request reapplyPreviewRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reason := strings.TrimSpace(request.Reason)
+	if reason == "" {
+		reason = config.DefaultMonthlyReapplyReason
+	}
+	options := flow.MonthlyOptions{
+		History: flow.MonthlyHistory{}, Month: strings.TrimSpace(request.Month), Reason: reason,
+		DryRun: true, Now: s.now(),
+	}
+	if err := options.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	token := s.cfg.Token
+	valid, detail := auth.TokenIsValid(s.cfg, token, false)
+	if !valid {
+		writeError(w, http.StatusUnauthorized, "未登录："+detail)
+		return
+	}
+	report, err := flow.ReapplyMonth(r.Context(), s.monthlyClient(s.cfg, token), options)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"report": report})
 }
 
 func (s *Server) todayState() (string, map[string]any, error) {

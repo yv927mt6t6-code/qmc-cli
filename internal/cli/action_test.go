@@ -57,6 +57,9 @@ func TestPrintCheckinRecordsProfileAndSummary(t *testing.T) {
 			t.Errorf("文本输出应包含 %q：%q", want, output)
 		}
 	}
+	if strings.Contains(output, "组织 id") {
+		t.Errorf("att status 不应再展示组织 id：%q", output)
+	}
 }
 
 func TestPrintCheckinRecordsJSON(t *testing.T) {
