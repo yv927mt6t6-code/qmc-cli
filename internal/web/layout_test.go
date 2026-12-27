@@ -131,7 +131,7 @@ func TestLoginPageUsesWorkbenchHeroBanner(t *testing.T) {
 	if !strings.Contains(login, `class="grid login-grid"`) ||
 		!strings.Contains(source, ".login-grid{align-items:stretch}") ||
 		!strings.Contains(source, ".login-grid .section{display:grid;grid-template-rows:auto 1fr auto}") ||
-		!strings.Contains(source, "@media(max-width:760px){\n .login-grid .section{display:block}") {
+		!strings.Contains(source, "@media(max-width:760px){\n .checkin-grid .section,.login-grid .section{display:block}") {
 		t.Fatal("登录页双栏应随较高卡片拉伸，单栏时卡片使用自然高度")
 	}
 	for _, expected := range []string{
@@ -162,7 +162,9 @@ func TestContactsPageUsesLocalDirectory(t *testing.T) {
 		`if(name==='contacts')loadContacts()`, `jsonFetch('/api/contacts')`,
 		`id="department-tree"`, `class="dept-id">${escapeHTML(node.id)}`,
 		`id="contacts-list"`, `id="contacts-recursive" checked`,
-		`person.departments.some(item=>ids.has(item.id))`, `escapeHTML(text(person.phone))`,
+		`person.departments.some(item=>ids.has(item.id))`, `id="contact-search"`, `post('/api/contacts/phone'`,
+		`button.setAttribute('aria-pressed'`, `view!==phoneView`, `if(activePage==='contacts')hidePhones()`,
+		`class="sidebar-foot">命令行工作台`, `class="grid checkin-grid"`, `.checkin-grid,.login-grid{align-items:stretch}`,
 		`$('contacts-refresh').addEventListener('click',loadContacts)`,
 	} {
 		if !strings.Contains(source, expected) {
@@ -318,7 +320,7 @@ func TestStaticPageGuardsCheckinAndSensitiveFields(t *testing.T) {
 	}
 	if strings.Contains(source, "show_phone") || strings.Count(source, "/api/schedule") != 1 ||
 		!strings.Contains(source, "jsonFetch('/api/schedule')") {
-		t.Fatal("组织架构只读脱敏号码，定时任务只允许读取")
+		t.Fatal("组织架构禁止批量显示号码，定时任务只允许读取")
 	}
 	_, onsubmit, found := strings.Cut(source, "$('login-form').onsubmit=async event=>{")
 	if !found || !strings.Contains(onsubmit, "if($('login-button').disabled)return;") ||

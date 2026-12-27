@@ -49,6 +49,7 @@ type Server struct {
 	sendResult     func(*config.Config, notify.Message) bool
 	loginForToken  func(cfg *config.Config) (string, error)
 	prepareDetails contacts.DetailFactory
+	directory      directoryScope
 	monthlyClient  func(cfg *config.Config, token string) flow.MonthlyClient
 }
 
@@ -75,6 +76,7 @@ func NewServer(cfg *config.Config, version string) *Server {
 	server.mux.HandleFunc("GET /api/status", server.handleStatus)
 	server.mux.HandleFunc("GET /api/list", server.handleList)
 	server.mux.HandleFunc("GET /api/contacts", server.handleContacts)
+	server.mux.Handle("POST /api/contacts/phone", http.NewCrossOriginProtection().Handler(http.HandlerFunc(server.handlePhone)))
 	server.mux.HandleFunc("POST /api/checkin", server.handleCheckin)
 	server.mux.HandleFunc("POST /api/login", server.handleLogin)
 	server.mux.HandleFunc("GET /api/configs", server.handleConfigs)
@@ -249,30 +251,6 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		"locations": parsed.Locations,
 		"selected":  s.cfg.PlaceName,
 	})
-}
-
-func (server *Server) handleContacts(writer http.ResponseWriter, request *http.Request) {
-	writer.Header().Set("Cache-Control", "no-store")
-	reader, err := contacts.OpenReader(server.cfg.ContactPath())
-	if errors.Is(err, contacts.ErrNoData) {
-		writeError(writer, http.StatusNotFound, "暂无通讯录数据，请先运行 qmc login 或 qmc contacts --refresh")
-		return
-	}
-	if err != nil {
-		writeError(writer, http.StatusInternalServerError, "打开本地通讯录失败")
-		return
-	}
-	defer reader.Close()
-	snapshot, err := reader.Load()
-	if err != nil {
-		writeError(writer, http.StatusInternalServerError, "读取本地通讯录失败")
-		return
-	}
-	showPhone := request.URL.Query().Get("show_phone") == "true" && server.cfg.OwnContactID != ""
-	if showPhone {
-		showPhone = contacts.FillMissingPhones(server.cfg, snapshot.People, server.prepareDetails) == nil
-	}
-	writeJSON(writer, http.StatusOK, snapshot.DirectoryPayload(showPhone))
 }
 
 type checkinRequest struct {

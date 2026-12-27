@@ -567,6 +567,9 @@ qmc web-serve --addr 127.0.0.1:18080
 浅色操作台提供状态总览、手动签到、补卡申请、组织架构、配置、定时任务和登录页面。
 「组织架构」从本地 `contacts.data` 读取部门树，显示部门 ID、直属人数和含子部门人数。
 选择部门即可查看联系人和脱敏手机号，取消勾选「包含子部门」可只看直属联系人。
+可按姓名或联系人 ID 在本地搜索全部部门。点眼睛显示单人号码，再点隐藏。
+缺号时点「获取」才会查询该人的授权详情，成功后按账号缓存，页面仍显示脱敏号码。
+号码操作需配置当前账号、组织和本人联系人 ID（`QMC_OWN_CONTACT_ID`），获取还需登录密码。
 
 打卡先预检且不发通知；预检响应固定包含
 `result.userName` / `placeName` / `slotLabel` / `detail` / `lng` / `lat` / `offsetM`，
@@ -761,7 +764,7 @@ internal/
 | `internal/clock` | 「时:分」时刻解析与比较 |
 | `internal/geo` | 测地线距离、圆内随机取点与合法性校验 |
 | `internal/mcp` | MCP 服务与暴露给大模型的签到工具 |
-| `internal/web` | `web-serve` 本机网页面板：路由、嵌入界面、只读组织架构与定时任务展示 |
+| `internal/web` | `web-serve` 本机网页面板：路由、嵌入界面、组织架构与定时任务展示 |
 | `internal/textscan` | 查 URL 参数、抠 HTML 属性值的轻量扫描 |
 | `internal/log` | 日志输出（标准输出 + `~/.com.qmc.cli/sign.log`） |
 | `internal/taskid` | 工具的统一标识：任务名、短名与日志目录名 |

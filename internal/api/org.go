@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"qmc-attendance/internal/geo"
@@ -84,6 +85,8 @@ func MainOrg(list []OrgInfo) (OrgInfo, bool) {
 	return list[0], true
 }
 
+var ErrSealForbidden = errors.New("请求失败: HTTP 403")
+
 // PostSeal 发一次加密请求：明文进、解密后的 JSON 出。
 func (c *SealClient) PostSeal(path, plain string) ([]byte, error) {
 	if c.session == nil {
@@ -122,6 +125,9 @@ func (c *SealClient) PostSeal(path, plain string) ([]byte, error) {
 	status, _, data, err := c.http.DoJSON(http.MethodPost, c.baseURL+path, headers, nil, body)
 	if err != nil {
 		return nil, err
+	}
+	if status == http.StatusForbidden {
+		return nil, ErrSealForbidden
 	}
 	if status != http.StatusOK {
 		return nil, fmt.Errorf("请求失败: HTTP %d", status)

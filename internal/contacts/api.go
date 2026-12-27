@@ -3,6 +3,7 @@ package contacts
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -216,6 +217,8 @@ func FetchUserDetail(poster sealedPoster, contactID string, orgID string, ownCon
 	return parseUserDetail(data)
 }
 
+var ErrDetailForbidden = errors.New("联系人详情接口返回 code 403")
+
 // parseUserDetail extracts the phone fields from the user-detail response.
 func parseUserDetail(data []byte) (*UserDetail, error) {
 	var wrapper struct {
@@ -237,6 +240,9 @@ func parseUserDetail(data []byte) (*UserDetail, error) {
 	}
 	if err := decodeDirectory(data, &wrapper); err != nil {
 		return nil, fmt.Errorf("联系人详情解析失败")
+	}
+	if wrapper.Code == 403 {
+		return nil, ErrDetailForbidden
 	}
 	if !wrapper.Success || wrapper.Code != 200 {
 		return nil, fmt.Errorf("联系人详情接口返回 code %d", wrapper.Code)
