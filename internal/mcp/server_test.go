@@ -122,14 +122,18 @@ func TestToolsList(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"qmc_login", "qmc_checkin_status", "qmc_checkin",
-		"qmc_checkin_list", "qmc_configs", "qmc_contacts",
+		"qmc_login", "qmc_att_status", "qmc_att_checkin",
+		"qmc_att_list", "qmc_configs", "qmc_contacts",
 	} {
 		if !names[want] {
 			t.Errorf("工具清单里少了 %s", want)
 		}
 	}
-	for _, retired := range []string{"qmc_locations", "qmc_configs_get", "qmc_configs_set"} {
+	for _, retired := range []string{
+		"qmc_locations", "qmc_status",
+		"qmc_checkin_status", "qmc_checkin", "qmc_checkin_list",
+		"qmc_configs_get", "qmc_configs_set",
+	} {
 		if names[retired] {
 			t.Errorf("工具清单里不该再有 %s", retired)
 		}
@@ -137,13 +141,13 @@ func TestToolsList(t *testing.T) {
 }
 
 // 工具名是对模型的契约，不能随手改：
-// CLI 的 `qmc status` / `qmc list` 与 MCP 工具名是两套，这里锁住 MCP 这套。
+// CLI 的 `qmc att status` / `qmc att list` 与 MCP 工具名是两套，这里锁住 MCP 这套。
 func TestToolNamesContract(t *testing.T) {
 	want := []string{
 		"qmc_login",
-		"qmc_checkin_status",
-		"qmc_checkin",
-		"qmc_checkin_list",
+		"qmc_att_status",
+		"qmc_att_checkin",
+		"qmc_att_list",
 		"qmc_configs",
 		"qmc_contacts",
 	}
@@ -164,8 +168,8 @@ func TestToolNamesContract(t *testing.T) {
 // 只读模式只暴露三个只读工具，写工具直接不注册。
 func TestToolDefinitionsReadOnlyMode(t *testing.T) {
 	want := []string{
-		"qmc_checkin_status",
-		"qmc_checkin_list",
+		"qmc_att_status",
+		"qmc_att_list",
 		"qmc_contacts",
 	}
 	items := toolDefinitions(true)
@@ -186,12 +190,12 @@ func TestToolDefinitionsReadOnlyMode(t *testing.T) {
 // annotations 的 readOnlyHint 是给客户端的读写提示，必须跟工具分类一致。
 func TestToolDefinitionsIncludeReadOnlyAnnotations(t *testing.T) {
 	want := map[string]bool{
-		"qmc_login":          false,
-		"qmc_checkin_status": true,
-		"qmc_checkin":        false,
-		"qmc_checkin_list":   true,
-		"qmc_configs":        false,
-		"qmc_contacts":       true,
+		"qmc_login":       false,
+		"qmc_att_status":  true,
+		"qmc_att_checkin": false,
+		"qmc_att_list":    true,
+		"qmc_configs":     false,
+		"qmc_contacts":    true,
 	}
 	for _, readOnly := range []bool{false, true} {
 		want["qmc_contacts"] = readOnly
@@ -216,7 +220,7 @@ func TestToolDefinitionsIncludeReadOnlyAnnotations(t *testing.T) {
 func TestReadOnlyModeRejectsWriteTools(t *testing.T) {
 	server := newTestServer(t, "")
 	server.readOnly = true
-	for _, name := range []string{"qmc_login", "qmc_checkin", "qmc_configs"} {
+	for _, name := range []string{"qmc_login", "qmc_att_checkin", "qmc_configs"} {
 		text, isError := server.callTool(name, map[string]any{})
 		if !isError {
 			t.Fatalf("只读模式调 %s 该是错误", name)
@@ -413,9 +417,13 @@ func TestConfigsRequiresBothKeyAndValue(t *testing.T) {
 func TestRetiredToolNameSuggestsNewName(t *testing.T) {
 	server := newTestServer(t, "")
 	cases := map[string]string{
-		"qmc_locations":   "qmc_checkin_list",
-		"qmc_configs_get": "qmc_configs",
-		"qmc_configs_set": "qmc_configs",
+		"qmc_locations":      "qmc_att_list",
+		"qmc_status":         "qmc_att_status",
+		"qmc_checkin_status": "qmc_att_status",
+		"qmc_checkin":        "qmc_att_checkin",
+		"qmc_checkin_list":   "qmc_att_list",
+		"qmc_configs_get":    "qmc_configs",
+		"qmc_configs_set":    "qmc_configs",
 	}
 	for old, fresh := range cases {
 		text, isError := server.callTool(old, map[string]any{})
@@ -424,6 +432,48 @@ func TestRetiredToolNameSuggestsNewName(t *testing.T) {
 		}
 		if !strings.Contains(text, fresh) {
 			t.Errorf("调 %s 该提示新名字 %s，实际 %q", old, fresh, text)
+		}
+	}
+}
+
+// 参数透传：改名后 place 与 dry_run 照旧送进签到流程，校验行为不变。
+func TestCheckinArgumentsPassThrough(t *testing.T) {
+	server := newTestServer(t, "")
+	for _, args := range []map[string]any{
+		{"place": "示例园区"},
+		{"dry_run": true},
+		{"place": "示例园区", "dry_run": true},
+	} {
+		text, isError := server.callTool("qmc_att_checkin", args)
+		if !isError {
+			t.Fatalf("空配置下不该签到成功：%q", text)
+		}
+		if strings.Contains(text, "签到参数仅支持") {
+			t.Errorf("合法参数不该被判为非法：%q", text)
+		}
+	}
+	// 未知参数仍然被挡住（参数集合没有变）。
+	text, isError := server.callTool("qmc_att_checkin", map[string]any{"place_name": "示例园区"})
+	if !isError || !strings.Contains(text, "签到参数仅支持") {
+		t.Errorf("未知参数该被挡住：%q", text)
+	}
+}
+
+// 旧工具名不再执行业务：调用只得到改名提示，不会走到签到或查询。
+func TestRetiredCheckinToolsHaveNoSideEffects(t *testing.T) {
+	server := newTestServer(t, "")
+	for _, old := range []string{"qmc_checkin", "qmc_checkin_status", "qmc_checkin_list"} {
+		text, isError := server.callTool(old, map[string]any{"place": "示例园区", "dry_run": true})
+		if !isError {
+			t.Errorf("调旧工具 %s 该是错误", old)
+		}
+		if !strings.Contains(text, "已改名为") {
+			t.Errorf("调 %s 该给出改名提示：%q", old, text)
+		}
+		for _, business := range []string{"签到成功", "今天的签到记录", "可签到的考勤点"} {
+			if strings.Contains(text, business) {
+				t.Errorf("调 %s 不该执行业务（出现了 %q）：%q", old, business, text)
+			}
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"qmc-attendance/internal/log"
 	"qmc-attendance/internal/schedule"
 	"qmc-attendance/internal/web"
+	"strings"
 )
 
 // 以下三个变量在构建时由 Makefile 通过 -ldflags -X 注入；
@@ -60,6 +61,18 @@ func run(args []string) int {
 		return 0
 	}
 
+	// 搬进 qmc att 的老命令不再执行业务：只说清该敲哪条新命令，别让人以为跑成了。
+	// 这里刻意排在参数解析与配置加载之前 —— 老入口一个字节的业务都不碰。
+	if moved, ok := movedCommands[command]; ok {
+		fmt.Fprintf(os.Stderr, "qmc %s 已经改成 qmc %s 了，老入口不再执行任何操作。\n", command, moved)
+		fmt.Fprintf(os.Stderr, "请改用：qmc %s（参数原样照抄）\n", moved)
+		return 2
+	}
+
+	// 兼容入口：老版本装好的定时任务还在调 `qmc auto`，它必须还能跑，
+	// 否则升级后当天就漏签。这个入口不再写进帮助，但功能与 qmc att auto 完全一样。
+	compatTarget, isCompat := compatCommands[command]
+
 	// 子命令写错时明确说错在哪，别只丢一份用法让人自己找。
 	if !isKnownCommand(command) {
 		fmt.Fprintf(os.Stderr, "未知子命令：%s\n", command)
@@ -77,9 +90,22 @@ func run(args []string) int {
 		return 2
 	}
 
-	flags, set := newFlagSet(command)
+	// att 底下还挂着一层子命令：qmc att status / qmc att list / qmc att request；
+	// 不带子命令的裸 qmc att 仍然是个人月度考勤统计。
 	input := args[1:]
-	if command != "reapply" {
+	switch {
+	case isCompat:
+		command = compatTarget
+	case command == "att":
+		resolved, rest, handled, code := resolveAtt(args[1:])
+		if handled {
+			return code
+		}
+		command, input = resolved, rest
+	}
+
+	flags, set := newFlagSet(command)
+	if command != "att request" {
 		input = normalizeSetArgs(input)
 	}
 	positional, err := parseFlags(flags, input)
@@ -88,7 +114,7 @@ func run(args []string) int {
 			commandUsageTo(os.Stdout, command, flags)
 			return 0
 		}
-		if command == "reapply" {
+		if command == "att request" {
 			fmt.Fprintln(os.Stderr, "补卡参数错误，未提交")
 			return 2
 		}
@@ -100,12 +126,19 @@ func run(args []string) int {
 
 	options := set.options()
 	remaining := positional
-	if command == "reapply" && (len(remaining) != 0 || !validReapplyArgs(input, flags, options)) {
+	if command == "att request" && (len(remaining) != 0 || !validReapplyArgs(input, flags, options)) {
 		fmt.Fprintln(os.Stderr, "补卡参数错误：检查重复参数、日期及月度与单日选项，未提交")
 		return 2
 	}
-	if (command == "auto" || command == "checkin" || command == "notify-test" || command == "mcp-serve") && len(remaining) > 0 {
+	if (command == "att auto" || command == "att checkin" || command == "notify-test" || command == "mcp-serve") && len(remaining) > 0 {
 		fmt.Fprintln(os.Stderr, "参数错误：该命令不接受位置参数")
+		return 2
+	}
+	// 月报模式下混进来的位置参数，多半是把子命令写在了开关后面：
+	// 报错说清楚，绝不悄悄回退去查当月。
+	if command == "att" && len(remaining) > 0 {
+		fmt.Fprintf(os.Stderr, "参数错误：qmc att 的子命令要写在最前面（%s）\n", remaining[0])
+		attUsageTo(os.Stderr)
 		return 2
 	}
 	if options.JSONOut {
@@ -120,29 +153,32 @@ func run(args []string) int {
 	}
 
 	switch command {
-	case "auto":
+	case "att auto":
 		return flow.RunAuto(cfg, flow.AutoOptions{
 			DryRun:  options.DryRun,
 			NoDelay: options.NoDelay,
 			NoProbe: options.NoProbe,
 		})
 
-	case "doctor", "status", "notify-test":
+	case "doctor", "notify-test":
 		return cli.RunAction(cfg, command, options)
 
 	case "login":
 		return cli.RunLogin(cfg, options)
 
-	case "checkin":
+	case "att checkin":
 		return cli.RunCheckin(cfg, options)
 
-	case "list":
+	case "att status":
+		return cli.RunAction(cfg, "status", options)
+
+	case "att list":
 		return cli.RunList(cfg, options)
 
-	case "attendance":
+	case "att":
 		return cli.RunAttendance(cfg, options)
 
-	case "reapply":
+	case "att request":
 		return cli.RunReapply(cfg, options)
 
 	case "contacts":
@@ -191,6 +227,33 @@ func parseFlags(flags *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
+// resolveAtt 认出 qmc att 后面跟的是月报还是三个子命令之一。
+//
+// 不带子命令（没有参数，或者第一个参数是开关）时就是月报：裸 qmc att 查当月，
+// 参数原样交给月报。第一个参数是子命令名就交给子命令；
+// 是别的词一律报错 —— 拼错的子命令绝不能悄悄回退去查当月。
+//
+// handled 为真表示这次调用已经处理完（帮助或报错），退出码在 code 里。
+func resolveAtt(args []string) (command string, input []string, handled bool, code int) {
+	if len(args) == 0 {
+		return "att", nil, false, 0
+	}
+	first := args[0]
+	if first == "--help" || first == "-h" || first == "help" {
+		attUsageTo(os.Stdout)
+		return "", nil, true, 0
+	}
+	if isKnownAttCommand(first) {
+		return "att " + first, args[1:], false, 0
+	}
+	if strings.HasPrefix(first, "-") {
+		return "att", args, false, 0
+	}
+	fmt.Fprintf(os.Stderr, "未知的 att 子命令：%s\n", first)
+	attUsageTo(os.Stderr)
+	return "", nil, true, 2
+}
+
 // usage 打印常用子命令。
 func usage() {
 	usageTo(os.Stdout)
@@ -205,25 +268,25 @@ func usageTo(writer io.Writer) {
   qmc help                同上
 
 签到：
-  qmc auto             完整流程（定时任务用的就是它）
-  qmc auto --dry-run   走完整流程但不真的签到
-  qmc auto --no-delay  跳过随机等待，立刻执行
-  qmc checkin --at 地点 在指定考勤点签到
+  qmc att auto           完整流程（定时任务用的就是它）
+  qmc att auto --dry-run 走完整流程但不真的签到
+  qmc att auto --no-delay 跳过随机等待，立刻执行
+  qmc att checkin --at 地点 在指定考勤点签到
 
 查询：
   qmc doctor          检查凭据还能不能用
-  qmc status           查今天的签到记录
-  qmc list             列出可签到的考勤点
-  qmc attendance       看个人月度考勤统计（--month 2026-12 指定月份，省略为当前月）
+  qmc att             看个人月度考勤统计（--month 2026-12 指定月份，省略为当前月）
+  qmc att status      查今天的签到记录
+  qmc att list        列出可签到的考勤点
   qmc contacts         看联系人部门树（--dept 看某个部门，--search 搜人，--lookup-phone 按手机号精确反查）
   qmc contacts --sync-phones  批量补齐缺失手机号（每次请求间隔 2 秒）
 
 补卡申请：
-  qmc reapply --date 2026-01 --dry-run                   联网查缺卡和逐条预检，默认不提交
+  qmc att request --date 2026-01 --dry-run               联网查缺卡和逐条预检，默认不提交
   月度可省略 --reason，默认使用「`+config.DefaultMonthlyReapplyReason+`」
-  qmc reapply --date 2026-01 --reason 示例理由 --submit    真实提交符合条件的申请，--dry-run 优先
+  qmc att request --date 2026-01 --reason 示例理由 --submit  真实提交符合条件的申请，--dry-run 优先
   本机无记录不代表未申请；月报尚不能确认未申请，当前逐条阻止提交
-  qmc reapply --date 2026-01-15 --shift 上班 --reason 示例理由 --form-model <表单定义.json>
+  qmc att request --date 2026-01-15 --shift 上班 --reason 示例理由 --form-model <表单定义.json>
   单日模式只演练：--fetch-form 只读获取表单，--preview 联网预检，--confirm 只在本地组装密文
 
 配置：
@@ -241,6 +304,29 @@ func usageTo(writer io.Writer) {
   qmc web-serve        打开本机网页面板（默认 127.0.0.1:8080）
   qmc version          查看版本`)
 	fmt.Fprintln(writer, scheduleUsageLine())
+}
+
+// attUsageTo 打印 qmc att 的用法：月报（默认）与三个子命令。
+func attUsageTo(writer io.Writer) {
+	fmt.Fprintln(writer, `考勤查询与补卡申请（qmc att）：
+
+月报（不带子命令时就是它）：
+  qmc att                    看个人月度考勤统计（省略 --month 为当前考勤月）
+  qmc att --month 2026-12    指定月份（YYYY-MM）
+  qmc att --no-details       只看统计汇总，不查每日明细
+  qmc att --json             结构化输出
+
+子命令：
+  qmc att auto       完整流程（定时任务用的就是它）
+  qmc att status     查今天的签到记录
+  qmc att list       列出可签到的考勤点
+  qmc att checkin    在指定考勤点手动签到
+  qmc att request    补卡申请（月度联网预检与申请、单日离线演练）
+
+用法：
+  qmc att [参数]
+  qmc att <子命令> [参数]
+  qmc att <子命令> --help   看这个子命令支持哪些参数`)
 }
 
 // scheduleUsageLine 返回 qmc schedule 在用法里占的那一行。

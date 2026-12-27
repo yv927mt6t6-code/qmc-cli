@@ -15,11 +15,11 @@ import (
 
 func TestParseFlagsReportsHelpRequest(t *testing.T) {
 	// --help 不是参数错误，是「我要看用法」：调用方据此退出 0。
-	flags, _ := newFlagSet("auto")
+	flags, _ := newFlagSet("att auto")
 	if _, err := parseFlags(flags, []string{"--help"}); !errors.Is(err, errHelp) {
 		t.Fatalf("--help 应该返回 errHelp，实际 %v", err)
 	}
-	flags, _ = newFlagSet("auto")
+	flags, _ = newFlagSet("att auto")
 	if _, err := parseFlags(flags, []string{"-h"}); !errors.Is(err, errHelp) {
 		t.Fatalf("-h 应该返回 errHelp，实际 %v", err)
 	}
@@ -38,7 +38,7 @@ func TestReapplyReasonPresence(t *testing.T) {
 		{[]string{"--reason", "示例理由"}, true, "示例理由"},
 	} {
 		input := append([]string{"--date", "2026-01"}, item.args...)
-		flags, set := newFlagSet("reapply")
+		flags, set := newFlagSet("att request")
 		rest, err := parseFlags(flags, input)
 		options := set.options()
 		if err != nil || len(rest) != 0 || !validReapplyArgs(input, flags, options) ||
@@ -52,7 +52,7 @@ func TestReapplyMonthlyArguments(t *testing.T) {
 	valid := []string{"--date", "2026-01", "--reason", "示例理由"}
 	for _, extra := range [][]string{nil, {"--dry-run"}, {"--submit"}, {"--submit", "--dry-run", "--json"}} {
 		input := append(slices.Clone(valid), extra...)
-		flags, set := newFlagSet("reapply")
+		flags, set := newFlagSet("att request")
 		rest, err := parseFlags(flags, input)
 		options := set.options()
 		if err != nil || len(rest) != 0 || !validReapplyArgs(input, flags, options) ||
@@ -67,7 +67,7 @@ func TestReapplyMonthlyArguments(t *testing.T) {
 		{"--submit", "--dry-run=false"},
 	} {
 		input := append(slices.Clone(valid), extra...)
-		flags, set := newFlagSet("reapply")
+		flags, set := newFlagSet("att request")
 		rest, err := parseFlags(flags, input)
 		if err == nil && len(rest) == 0 && validReapplyArgs(input, flags, set.options()) {
 			t.Fatal("误写、重复或混用单日参数不能触发提交")
@@ -77,7 +77,7 @@ func TestReapplyMonthlyArguments(t *testing.T) {
 		{"--date", "2026-01", "--reason", "--dry-run", "--submit"},
 		{"--date", "2026-01-01", "--reason", "示例", "--submit"},
 	} {
-		flags, set := newFlagSet("reapply")
+		flags, set := newFlagSet("att request")
 		if _, err := parseFlags(flags, input); err == nil && validReapplyArgs(input, flags, set.options()) {
 			t.Fatal("单日或缺少理由时不能启用提交")
 		}
@@ -85,7 +85,7 @@ func TestReapplyMonthlyArguments(t *testing.T) {
 }
 
 func TestParseFlagsStillRejectsUnknownFlag(t *testing.T) {
-	flags, _ := newFlagSet("auto")
+	flags, _ := newFlagSet("att auto")
 	_, err := parseFlags(flags, []string{"--not-a-flag"})
 	if err == nil {
 		t.Fatal("未知参数应该报错")
@@ -107,9 +107,19 @@ func TestKnownCommandsMatchDocumentedCommands(t *testing.T) {
 		known[command] = true
 	}
 	for command := range documentedCommands {
+		// qmc att 底下还挂着一层：文档里的 `qmc att <子命令>` 不是顶层子命令。
+		if sub, ok := strings.CutPrefix(command, "att "); ok {
+			if !isKnownAttCommand(sub) {
+				t.Errorf("attCommands 里少了 %s", sub)
+			}
+			continue
+		}
 		if !known[command] {
 			t.Errorf("knownCommands 里少了 %s", command)
 		}
+	}
+	if !known["att"] {
+		t.Error("knownCommands 里少了 att")
 	}
 	if !known["version"] {
 		t.Error("knownCommands 里少了 version")
@@ -118,21 +128,21 @@ func TestKnownCommandsMatchDocumentedCommands(t *testing.T) {
 
 func TestCommandUsageListsCommandFlags(t *testing.T) {
 	var builder strings.Builder
-	flags, _ := newFlagSet("auto")
-	commandUsageTo(&builder, "auto", flags)
+	flags, _ := newFlagSet("att auto")
+	commandUsageTo(&builder, "att auto", flags)
 	text := builder.String()
-	for _, name := range documentedCommands["auto"] {
+	for _, name := range documentedCommands["att auto"] {
 		if !strings.Contains(text, "--"+name) {
-			t.Errorf("qmc auto 的参数说明里没有 --%s", name)
+			t.Errorf("qmc att auto 的参数说明里没有 --%s", name)
 		}
 	}
-	if !strings.Contains(text, "qmc auto") {
+	if !strings.Contains(text, "qmc att auto") {
 		t.Error("参数说明里应该写明是哪个子命令")
 	}
 }
 
 // TestUsageHasSingleCommandForLocations 考勤点只能有一个入口：
-// `qmc points` → `qmc locations` → `qmc list`，老名字不该再出现在用法里。
+// `qmc points` → `qmc locations` → `qmc list` → `qmc att list`，老名字不该再出现在用法里。
 func TestUsageHasSingleCommandForLocations(t *testing.T) {
 	var builder strings.Builder
 	usageTo(&builder)
@@ -141,19 +151,22 @@ func TestUsageHasSingleCommandForLocations(t *testing.T) {
 		t.Error("usage 里不该再有 qmc get locations（已合并进 qmc points）")
 	}
 	if strings.Contains(text, "qmc points") {
-		t.Error("usage 里不该再有 qmc points（已改名成 qmc list）")
+		t.Error("usage 里不该再有 qmc points（已改名成 qmc att list）")
 	}
 	if strings.Contains(text, "qmc locations") {
-		t.Error("usage 里不该再有 qmc locations（已改名成 qmc list）")
+		t.Error("usage 里不该再有 qmc locations（已改名成 qmc att list）")
 	}
-	if !strings.Contains(text, "qmc list") {
-		t.Error("usage 里应该有 qmc list")
+	if strings.Contains(text, "qmc list") {
+		t.Error("usage 里不该再有 qmc list（已搬成 qmc att list）")
+	}
+	if !strings.Contains(text, "qmc att list") {
+		t.Error("usage 里应该有 qmc att list")
 	}
 }
 
-// TestRemovedCommandsStayRemoved 已经删掉的命令别再回来。
+// TestRemovedCommandsStayRemoved 已经删掉或搬走的命令别再回来。
 func TestRemovedCommandsStayRemoved(t *testing.T) {
-	for _, command := range []string{"ticket-from-app", "token-from-har", "get", "submit", "probe"} {
+	for _, command := range []string{"ticket-from-app", "token-from-har", "get", "submit", "probe", "status", "list", "reapply", "checkin"} {
 		if isKnownCommand(command) {
 			t.Errorf("qmc %s 已删除，不该再被当成子命令", command)
 		}
@@ -161,7 +174,7 @@ func TestRemovedCommandsStayRemoved(t *testing.T) {
 }
 
 // TestUsageHasSingleCommandForRecords 今日签到记录只能有一个入口：
-// `qmc query` → `qmc check` → `qmc status`，老名字不该再出现在用法里。
+// `qmc query` → `qmc check` → `qmc status` → `qmc att status`，老名字不该再出现在用法里。
 func TestUsageHasSingleCommandForRecords(t *testing.T) {
 	var builder strings.Builder
 	usageTo(&builder)
@@ -170,13 +183,16 @@ func TestUsageHasSingleCommandForRecords(t *testing.T) {
 		t.Error("usage 里不该再有 qmc get checkin（已合并进 qmc status）")
 	}
 	if strings.Contains(text, "qmc query") {
-		t.Error("usage 里不该再有 qmc query（已改名成 qmc status）")
+		t.Error("usage 里不该再有 qmc query（已改名成 qmc att status）")
 	}
 	if strings.Contains(text, "qmc check ") {
-		t.Error("usage 里不该再有 qmc check（已改名成 qmc status）")
+		t.Error("usage 里不该再有 qmc check（已改名成 qmc att status）")
 	}
-	if !strings.Contains(text, "qmc status") {
-		t.Error("usage 里应该有 qmc status")
+	if strings.Contains(text, "qmc status") {
+		t.Error("usage 里不该再有 qmc status（已搬成 qmc att status）")
+	}
+	if !strings.Contains(text, "qmc att status") {
+		t.Error("usage 里应该有 qmc att status")
 	}
 }
 
@@ -189,7 +205,7 @@ func TestParseFlagsHandlesMixedOrder(t *testing.T) {
 		return flags, dryRun, phone
 	}
 
-	// 位置参数在前、flag 在后（qmc checkin --at 地点 --dry-run 这种用法）
+	// 位置参数在前、flag 在后（qmc att checkin --at 地点 --dry-run 这种用法）
 	flags, dryRun, _ := newFlags()
 	positional, err := parseFlags(flags, []string{"capture.har", "--dry-run"})
 	if err != nil {
@@ -219,16 +235,16 @@ func TestParseFlagsHandlesMixedOrder(t *testing.T) {
 // documentedCommands 是 docs/使用说明.md 里列出的命令，
 // 连同它们用到的 flag。改了 CLI 就要同步这里。
 var documentedCommands = map[string][]string{
-	"auto":        {"dry-run", "no-delay", "no-probe", "verbose"},
-	"attendance":  {"month", "no-details", "json", "no-probe", "verbose"},
+	"att auto":    {"dry-run", "no-delay", "no-probe", "verbose"},
+	"att":         {"month", "no-details", "json", "no-probe", "verbose"},
 	"doctor":      {"dry-run", "no-probe", "json", "verbose"},
-	"status":      {"dry-run", "no-probe", "json", "verbose"},
+	"att status":  {"dry-run", "no-probe", "json", "verbose"},
 	"notify-test": {"dry-run", "no-probe", "json", "verbose"},
 	"login":       {"user", "phone", "pass", "pass-stdin", "verbose"},
-	"checkin":     {"at", "dry-run", "verbose"},
-	"list":        {"json", "no-probe", "use", "verbose"},
+	"att checkin": {"at", "dry-run", "verbose"},
+	"att list":    {"json", "no-probe", "use", "verbose"},
 	"contacts":    {"dept", "search", "lookup-phone", "recursive", "refresh", "json", "show-phone", "sync-phones", "verbose"},
-	"reapply":     {"date", "shift", "time", "reason", "form-model", "fetch-form", "preview", "process-code", "node-dtos", "confirm", "submit", "dry-run", "json", "verbose"},
+	"att request": {"date", "shift", "time", "reason", "form-model", "fetch-form", "preview", "process-code", "node-dtos", "confirm", "submit", "dry-run", "json", "verbose"},
 	"configs":     {"json", "set", "show-secrets", "verbose"},
 	"mcp-serve":   {"read-only", "verbose"},
 	"schedule":    {"at", "force", "verbose"},
@@ -248,7 +264,7 @@ func TestDocumentedCommandsAcceptTheirFlags(t *testing.T) {
 
 func TestFlagsAreScopedPerCommand(t *testing.T) {
 	// 每个子命令只暴露自己用得到的 flag：
-	// `qmc list --help` 里不该冒出 `--at` 这种无关参数。
+	// `qmc att list --help` 里不该冒出 `--at` 这种无关参数。
 	for command := range documentedCommands {
 		flags, _ := newFlagSet(command)
 		allowed := documentedCommands[command]
@@ -281,9 +297,12 @@ func TestUsageDocMatchesImplementation(t *testing.T) {
 	table := extractCommandTable(string(content))
 	documented := map[string][]string{}
 	for _, match := range docCommandPattern.FindAllStringSubmatch(table, -1) {
-		command := match[1]
+		command, rest := docCommandOf(t, match[1], match[2])
+		if command == "" {
+			continue
+		}
 		var names []string
-		for _, flagMatch := range docFlagPattern.FindAllStringSubmatch(match[2], -1) {
+		for _, flagMatch := range docFlagPattern.FindAllStringSubmatch(rest, -1) {
 			names = append(names, flagMatch[1])
 		}
 		documented[command] = append(documented[command], names...)
@@ -324,11 +343,34 @@ func TestUsageDocHasNoUnknownCommands(t *testing.T) {
 		known[command] = true
 	}
 	for _, match := range docCommandPattern.FindAllStringSubmatch(extractCommandTable(string(content)), -1) {
-		command := match[1]
+		command, _ := docCommandOf(t, match[1], match[2])
+		if command == "" {
+			continue
+		}
 		if !known[command] {
 			t.Errorf("%s 写了不存在的子命令 `qmc %s`", usageDoc, command)
 		}
 	}
+}
+
+// docCommandOf 把文档里的一条命令行拆成（命令名, 参数部分）。
+// qmc att 是两层命令：文档里写成 `qmc att <子命令> ...`，
+// 拆的时候要把子命令并进命令名，后面才能跟实现的 flag 集合对上；
+// 裸 `qmc att` 和只带开关的 `qmc att --month ...` 是月报，命令名就是 att。
+func docCommandOf(t *testing.T, head, rest string) (string, string) {
+	t.Helper()
+	if head != "att" {
+		return head, rest
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 || strings.HasPrefix(fields[0], "-") {
+		return "att", rest
+	}
+	if !isKnownAttCommand(fields[0]) {
+		t.Errorf("%s 写了 `qmc att`，但后面不是已知子命令：%q", usageDoc, rest)
+		return "", ""
+	}
+	return "att " + fields[0], strings.Join(fields[1:], " ")
 }
 
 // extractCommandTable 取出「子命令速查」那一节的表格正文。
@@ -423,22 +465,27 @@ func captureError(t *testing.T, fn func()) string {
 	return string(data)
 }
 
-// emptyEnv 把 .env 指到一个空文件，让用例不碰真实凭据。
+// emptyEnv 把 .env 指到一个空文件，让用例不碰真实凭据；
+// 主目录与日志目录也一并指到临时目录，免得用例写到真实的 ~/.config/qmc 与日志目录。
 func emptyEnv(t *testing.T) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), ".env")
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
 	if err := os.WriteFile(path, []byte("# 空配置\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("QMC_ENV_FILE", path)
 	t.Setenv("QMC_PROJECT_DIR", filepath.Dir(path))
+	t.Setenv("QMC_LOG_DIR", filepath.Join(dir, "logs"))
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 }
 
 // run() 是能测的入口（main 只是 os.Exit(run(...))）。
 // 用例都不碰网络。
 func TestRunRejectsBadUsage(t *testing.T) {
 	emptyEnv(t)
-	for _, args := range [][]string{{"auto", "dry-run"}, {"checkin", "dry-run"}, {"notify-test", "dry-run"}, {"mcp-serve", "read-only"}, {"urgent"}} {
+	for _, args := range [][]string{{"att", "auto", "dry-run"}, {"checkin", "dry-run"}, {"notify-test", "dry-run"}, {"mcp-serve", "read-only"}, {"urgent"}} {
 		if code := run(args); code != 2 {
 			t.Fatal("不应忽略错误参数")
 		}
@@ -449,7 +496,7 @@ func TestRunRejectsBadUsage(t *testing.T) {
 	if code := run([]string{"不存在的子命令"}); code != 2 {
 		t.Errorf("子命令写错时该返回 2，实际 %d", code)
 	}
-	if code := run([]string{"auto", "--不存在的参数"}); code != 2 {
+	if code := run([]string{"att", "auto", "--不存在的参数"}); code != 2 {
 		t.Errorf("参数写错时该返回 2，实际 %d", code)
 	}
 }
@@ -487,12 +534,12 @@ func TestRunUnknownCommandExplains(t *testing.T) {
 			t.Errorf("改过名的老命令该返回 2，实际 %d", code)
 		}
 	})
-	if !strings.Contains(renamed, "改名叫 qmc status 了") {
-		t.Errorf("该告诉用户新名字是 status：%q", renamed)
+	if !strings.Contains(renamed, "改名叫 qmc att status 了") {
+		t.Errorf("该告诉用户新名字是 att status：%q", renamed)
 	}
 
 	// locations / check 也改过名了，老名字同样要指出新名字。
-	for old, want := range map[string]string{"check": "status", "locations": "list"} {
+	for old, want := range map[string]string{"check": "att status", "locations": "att list"} {
 		output := captureError(t, func() {
 			if code := run([]string{old}); code != 2 {
 				t.Errorf("改过名的老命令 %s 该返回 2，实际 %d", old, code)
@@ -528,6 +575,12 @@ func TestRunCommandHelpSucceeds(t *testing.T) {
 			t.Errorf("qmc %s --help 该返回 0，实际 %d", command, code)
 		}
 	}
+	// att 底下的子命令也要能看自己的参数说明。
+	for _, sub := range attCommands {
+		if code := run([]string{"att", sub, "--help"}); code != 0 {
+			t.Errorf("qmc att %s --help 该返回 0，实际 %d", sub, code)
+		}
+	}
 }
 
 // 没有 token 时 doctor 要说「未登录」，并把用户引到 qmc login。
@@ -558,5 +611,392 @@ func TestRunScheduleWithoutActionShowsUsage(t *testing.T) {
 	})
 	if !strings.Contains(output, "qmc schedule install") {
 		t.Errorf("该给出用法：%q", output)
+	}
+}
+
+// captureBoth 同时抓标准输出与标准错误（各走各的管道）。
+func captureBoth(t *testing.T, fn func()) (string, string) {
+	t.Helper()
+	outReader, outWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	errReader, errWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalOut, originalErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = outWriter, errWriter
+	fn()
+	os.Stdout, os.Stderr = originalOut, originalErr
+	outWriter.Close()
+	errWriter.Close()
+	outData, err := io.ReadAll(outReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errData, err := io.ReadAll(errReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outReader.Close()
+	errReader.Close()
+	return string(outData), string(errData)
+}
+
+// att 分发：三条子命令都要真的走到各自的业务入口。
+// 空配置下它们分别停在「未登录」和补卡的参数检查上，全程不联网、不碰真实凭据。
+func TestRunAttDispatchesSubcommands(t *testing.T) {
+	emptyEnv(t)
+	for _, item := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"att", "status"}, 1, "登录"},
+		{[]string{"att", "list"}, 1, "登录"},
+		// 手动签到也要真的走到签到流程：空配置下停在「未登录」，不会提交任何记录。
+		{[]string{"att", "checkin", "--dry-run"}, 1, "登录"},
+		{[]string{"att", "request"}, 2, "缺少 --date"},
+		// 单日模式走到补卡逻辑里才要表单定义：证明 --date/--shift 原样透传到了业务层。
+		{[]string{"att", "request", "--date", "2026-01-15", "--shift", "上班"}, 2, "表单定义"},
+	} {
+		var code int
+		out, errOut := captureBoth(t, func() { code = run(item.args) })
+		if code != item.code {
+			t.Errorf("run(%v) 该返回 %d，实际 %d（输出 %q%q）", item.args, item.code, code, out, errOut)
+		}
+		if !strings.Contains(out+errOut, item.want) {
+			t.Errorf("run(%v) 的输出里该有 %q：%q%q", item.args, item.want, out, errOut)
+		}
+	}
+}
+
+// 裸 qmc att 与只带开关的 qmc att 仍然是月报，参数原样交给月报。
+func TestRunAttWithoutSubcommandIsMonthlyReport(t *testing.T) {
+	emptyEnv(t)
+	for _, args := range [][]string{
+		{"att"},
+		{"att", "--json"},
+		{"att", "--no-details"},
+		{"att", "--month", "2026-11"},
+		{"att", "--month", "2026-11", "--no-details", "--json"},
+	} {
+		var code int
+		out, errOut := captureBoth(t, func() { code = run(args) })
+		if code != 1 {
+			t.Errorf("run(%v) 在空配置下该停在未登录（1），实际 %d（输出 %q%q）", args, code, out, errOut)
+		}
+		if !strings.Contains(out+errOut, "登录") {
+			t.Errorf("run(%v) 该提示去登录：%q%q", args, out, errOut)
+		}
+	}
+	// 月份写坏由月报自己报错（退出码 2），说明参数确实透传进了月报。
+	var code int
+	out, errOut := captureBoth(t, func() { code = run([]string{"att", "--month", "2026-13"}) })
+	if code != 2 {
+		t.Errorf("月份写坏该返回 2，实际 %d（输出 %q%q）", code, out, errOut)
+	}
+	if !strings.Contains(out+errOut, "YYYY-MM") {
+		t.Errorf("该由月报报出月份格式：%q%q", out, errOut)
+	}
+}
+
+// 未知子命令要报错，绝不能悄悄回退去查当月。
+func TestRunAttRejectsUnknownSubcommand(t *testing.T) {
+	emptyEnv(t)
+	for _, args := range [][]string{
+		{"att", "stauts"},
+		{"att", "chekin"},
+		{"att", "--json", "status"},
+	} {
+		var code int
+		out, errOut := captureBoth(t, func() { code = run(args) })
+		if code != 2 {
+			t.Errorf("run(%v) 该返回 2，实际 %d（输出 %q%q）", args, code, out, errOut)
+		}
+		if !strings.Contains(errOut, "未知的 att 子命令") && !strings.Contains(errOut, "子命令要写在最前面") {
+			t.Errorf("run(%v) 该说清是 att 的子命令写错了：%q", args, errOut)
+		}
+		// 月报真跑起来会把报告或「未登录」打到标准输出；报错时标准输出该是空的。
+		if out != "" {
+			t.Errorf("run(%v) 不该回退去跑月报（标准输出应为空）：%q", args, out)
+		}
+		if strings.Contains(out+errOut, "未登录") {
+			t.Errorf("run(%v) 不该走进月报业务：%q%q", args, out, errOut)
+		}
+	}
+}
+
+// 无效输入：未知参数、位置参数、重复与混用的补卡参数都要挡住，退出码 2。
+func TestRunAttRejectsInvalidInput(t *testing.T) {
+	emptyEnv(t)
+	for _, args := range [][]string{
+		{"att", "--不存在的参数"},
+		{"att", "status", "--不存在的参数"},
+		{"att", "list", "--不存在的参数"},
+		{"att", "request", "--不存在的参数"},
+		{"att", "request", "多余的参数"},
+		{"att", "request", "--submit"},
+		{"att", "request", "--date", "2026-01", "--date", "2026-02"},
+		{"att", "request", "--date", "2026-01", "--submit", "--shift", "上班"},
+		{"att", "request", "--date", "2026-01-15", "--reason", "示例", "--submit"},
+		{"att", "request", "--submit", "--date", "2026-01", "status"},
+	} {
+		var code int
+		out, errOut := captureBoth(t, func() { code = run(args) })
+		if code != 2 {
+			t.Errorf("run(%v) 该返回 2，实际 %d（输出 %q%q）", args, code, out, errOut)
+		}
+	}
+}
+
+// qmc att --help 要同时给出月报用法和三个子命令。
+func TestRunAttHelpListsMonthlyAndSubcommands(t *testing.T) {
+	emptyEnv(t)
+	for _, args := range [][]string{{"att", "--help"}, {"att", "-h"}, {"att", "help"}} {
+		var code int
+		out, errOut := captureBoth(t, func() { code = run(args) })
+		if code != 0 {
+			t.Errorf("run(%v) 该返回 0，实际 %d", args, code)
+		}
+		for _, want := range []string{"qmc att --month", "qmc att status", "qmc att list", "qmc att checkin", "qmc att request"} {
+			if !strings.Contains(out+errOut, want) {
+				t.Errorf("run(%v) 的帮助里该有 %q：%q%q", args, want, out, errOut)
+			}
+		}
+	}
+}
+
+// 搬走的老入口不再执行业务：只提示新命令，退出码 2。
+func TestRunMovedCommandsOnlyHint(t *testing.T) {
+	emptyEnv(t)
+	for old, moved := range map[string]string{
+		"status":     "att status",
+		"list":       "att list",
+		"reapply":    "att request",
+		"checkin":    "att checkin",
+		"attendance": "att",
+	} {
+		for _, args := range [][]string{
+			{old},
+			{old, "--json"},
+			{old, "--submit", "--date", "2026-01"},
+			{old, "--month", "2026-11"},
+		} {
+			var code int
+			out, errOut := captureBoth(t, func() { code = run(args) })
+			if code != 2 {
+				t.Errorf("run(%v) 该返回 2，实际 %d（输出 %q%q）", args, code, out, errOut)
+			}
+			if !strings.Contains(errOut, "qmc "+moved) {
+				t.Errorf("run(%v) 该提示新命令 qmc %s：%q", args, moved, errOut)
+			}
+			for _, business := range []string{"未登录", "个人月度考勤统计", "补卡申请"} {
+				if strings.Contains(out+errOut, business) {
+					t.Errorf("run(%v) 不该执行业务（出现了 %q）：%q%q", args, business, out, errOut)
+				}
+			}
+		}
+	}
+}
+
+// 参数透传：att 下注册的 flag 与默认值跟搬迁前完全一致。
+func TestAttFlagsMatchMovedCommands(t *testing.T) {
+	expected := map[string]map[string]string{
+		"att": {
+			"month": "", "no-details": "false", "json": "false", "no-probe": "false", "verbose": "false",
+		},
+		"att status": {
+			"dry-run": "false", "no-probe": "false", "json": "false", "verbose": "false",
+		},
+		"att list": {
+			"json": "false", "no-probe": "false", "use": "", "verbose": "false",
+		},
+		"att checkin": {
+			"at": "", "dry-run": "false", "verbose": "false",
+		},
+		"att request": {
+			"date": "", "shift": "", "time": "", "reason": "", "form-model": "",
+			"fetch-form": "false", "preview": "false", "process-code": "", "node-dtos": "",
+			"confirm": "false", "submit": "false", "dry-run": "false", "json": "false", "verbose": "false",
+		},
+	}
+	for command, want := range expected {
+		flags, _ := newFlagSet(command)
+		seen := map[string]bool{}
+		flags.VisitAll(func(item *flag.Flag) {
+			seen[item.Name] = true
+			defaultValue, ok := want[item.Name]
+			if !ok {
+				t.Errorf("qmc %s 多注册了 --%s", command, item.Name)
+				return
+			}
+			if item.DefValue != defaultValue {
+				t.Errorf("qmc %s 的 --%s 默认值该是 %q，实际 %q", command, item.Name, defaultValue, item.DefValue)
+			}
+		})
+		for name := range want {
+			if !seen[name] {
+				t.Errorf("qmc %s 少了 --%s", command, name)
+			}
+		}
+	}
+}
+
+// 手动签到的老入口零副作用：不加载配置、不签到、不写任何文件。
+func TestRunMovedCheckinEntryHasNoSideEffects(t *testing.T) {
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, ".env")
+	if err := os.WriteFile(envPath, []byte("# 空配置\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QMC_ENV_FILE", envPath)
+	t.Setenv("QMC_PROJECT_DIR", dir)
+	t.Setenv("QMC_LOG_DIR", filepath.Join(dir, "logs"))
+	t.Setenv("HOME", dir)
+	before := dirEntries(t, dir)
+
+	var code int
+	out, errOut := captureBoth(t, func() { code = run([]string{"checkin", "--at", "示例园区"}) })
+	if code != 2 {
+		t.Errorf("老入口该返回 2，实际 %d（输出 %q%q）", code, out, errOut)
+	}
+	if !strings.Contains(errOut, "qmc att checkin") {
+		t.Errorf("该提示新命令 qmc att checkin：%q", errOut)
+	}
+	if out != "" {
+		t.Errorf("老入口不该有标准输出：%q", out)
+	}
+	if strings.Contains(errOut, "未登录") || strings.Contains(errOut, "签到") {
+		t.Errorf("老入口不该走进签到流程：%q", errOut)
+	}
+	if after := dirEntries(t, dir); !slices.Equal(before, after) {
+		t.Errorf("老入口不该留下文件：之前 %v，之后 %v", before, after)
+	}
+}
+
+// dirEntries 列出目录里的条目名（排序后），用来对比「有没有留下文件」。
+func dirEntries(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	slices.Sort(names)
+	return names
+}
+
+// 手动签到只有一个入口：用法里该是 qmc att checkin，老的 qmc checkin 不该再出现。
+func TestUsageHasSingleCommandForManualCheckin(t *testing.T) {
+	var builder strings.Builder
+	usageTo(&builder)
+	text := builder.String()
+	if strings.Contains(text, "qmc checkin") {
+		t.Error("usage 里不该再有 qmc checkin（已改名成 qmc att checkin）")
+	}
+	if !strings.Contains(text, "qmc att checkin") {
+		t.Error("usage 里应该有 qmc att checkin")
+	}
+}
+
+// qmc att auto 要真的走到完整流程：
+// 空配置下它会停在「非工作日跳过」或「未登录」，但绝不是参数错误（2），
+// 也绝不会提交任何考勤记录。
+func TestRunAttAutoDispatches(t *testing.T) {
+	emptyEnv(t)
+	for _, args := range [][]string{
+		{"att", "auto", "--dry-run", "--no-delay"},
+		{"att", "auto", "--dry-run", "--no-delay", "--no-probe", "--verbose"},
+	} {
+		var code int
+		out, errOut := captureBoth(t, func() { code = run(args) })
+		if code == 2 {
+			t.Errorf("run(%v) 不该是参数错误：%q%q", args, out, errOut)
+		}
+		if !strings.Contains(out+errOut, "量子密信命令行工具") {
+			t.Errorf("run(%v) 该走进完整流程：%q%q", args, out, errOut)
+		}
+		if strings.Contains(out+errOut, "签到成功") {
+			t.Errorf("run(%v) 不该真的签到：%q%q", args, out, errOut)
+		}
+	}
+}
+
+// 参数透传：att auto 的开关与默认值跟搬迁前完全一致。
+func TestAttAutoFlagsUnchanged(t *testing.T) {
+	flags, set := newFlagSet("att auto")
+	rest, err := parseFlags(flags, []string{"--dry-run", "--no-delay", "--no-probe", "--verbose"})
+	options := set.options()
+	if err != nil || len(rest) != 0 {
+		t.Fatalf("att auto 的参数该原样解析：%v %v", rest, err)
+	}
+	if !options.DryRun || !options.NoDelay || !options.NoProbe {
+		t.Errorf("开关该原样透传：%+v", options)
+	}
+	flags, set = newFlagSet("att auto")
+	options = set.options()
+	if options.DryRun || options.NoDelay || options.NoProbe {
+		t.Errorf("默认值该都是 false：%+v", options)
+	}
+}
+
+// 兼容入口 qmc auto 还得能跑：
+// 老版本装好的定时任务调的就是它，升级后不能因此漏签。
+// 它不在帮助里，但行为跟 qmc att auto 一样。
+func TestAutoCompatEntryStillRuns(t *testing.T) {
+	emptyEnv(t)
+	var compatCode, newCode int
+	compatOut, compatErr := captureBoth(t, func() {
+		compatCode = run([]string{"auto", "--dry-run", "--no-delay"})
+	})
+	captureBoth(t, func() {
+		newCode = run([]string{"att", "auto", "--dry-run", "--no-delay"})
+	})
+	if compatCode != newCode {
+		t.Errorf("兼容入口与新命令的退出码该一致：%d vs %d", compatCode, newCode)
+	}
+	if compatCode == 2 {
+		t.Errorf("兼容入口不该是参数错误：%q%q", compatOut, compatErr)
+	}
+	if !strings.Contains(compatOut+compatErr, "量子密信命令行工具") {
+		t.Errorf("兼容入口该走到完整流程：%q%q", compatOut, compatErr)
+	}
+	if strings.Contains(compatOut+compatErr, "签到成功") {
+		t.Errorf("兼容入口不该真的签到：%q%q", compatOut, compatErr)
+	}
+}
+
+// 兼容入口不该出现在帮助里：它只是给老定时任务留的过渡入口。
+func TestAutoCompatEntryNotInUsage(t *testing.T) {
+	var builder strings.Builder
+	usageTo(&builder)
+	if strings.Contains(builder.String(), "qmc auto") {
+		t.Errorf("usage 里不该再有 qmc auto（已搬成 qmc att auto）：\n%s", builder.String())
+	}
+	if !strings.Contains(builder.String(), "qmc att auto") {
+		t.Error("usage 里应该有 qmc att auto")
+	}
+	var attBuilder strings.Builder
+	attUsageTo(&attBuilder)
+	if !strings.Contains(attBuilder.String(), "qmc att auto") {
+		t.Errorf("att 的帮助里该列出 qmc att auto：\n%s", attBuilder.String())
+	}
+}
+
+// 老入口与新入口在帮助里的分工：auto 是兼容入口，checkin 之类才是真删了。
+func TestAutoIsCompatNotMoved(t *testing.T) {
+	if _, ok := movedCommands["auto"]; ok {
+		t.Error("qmc auto 是兼容入口，不该当成搬走的命令")
+	}
+	if _, ok := removedCommands["auto"]; ok {
+		t.Error("qmc auto 是兼容入口，不该当成删掉的命令")
+	}
+	if compatCommands["auto"] != "att auto" {
+		t.Errorf("qmc auto 该指向 qmc att auto，实际 %q", compatCommands["auto"])
 	}
 }

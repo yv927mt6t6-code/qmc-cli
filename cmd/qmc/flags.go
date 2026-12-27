@@ -12,10 +12,8 @@ import (
 // knownCommands 是全部子命令，顺序按用途分组。
 // main 用它判断子命令是否存在，测试用它跟文档核对。
 var knownCommands = []string{
-	"auto", "checkin",
-	"doctor", "status", "list", "contacts",
-	"attendance",
-	"reapply",
+	"auto",
+	"doctor", "att", "contacts",
 	"configs",
 	"login",
 	"notify-test", "schedule", "version",
@@ -23,23 +21,45 @@ var knownCommands = []string{
 	"web-serve",
 }
 
-// renamedCommands 记着改过名的老命令：用户敲老名字时直接告诉他新名字。
+// attCommands 是 qmc att 下的子命令，顺序按用途排。
+// 这五条原来是顶层命令（auto / status / list / checkin / reapply），现在统一挂在 att 下面；
+// 不带子命令的裸 qmc att 仍然是个人月度考勤统计。
+var attCommands = []string{"auto", "status", "list", "checkin", "request"}
+
+// movedCommands 记着搬进 qmc att 的老命令：老入口不再执行业务，
+// 只告诉用户该敲哪条新命令（参数原样照抄）。
+var movedCommands = map[string]string{
+	"status":     "att status",
+	"list":       "att list",
+	"reapply":    "att request",
+	"checkin":    "att checkin",
+	"attendance": "att",
+}
+
+// compatCommands 是还能用、但不再写进帮助的兼容入口。
+// qmc auto 留在这里：老版本装好的定时任务还在调它，升级后不能因此漏签。
+// 重新装一次定时任务（qmc schedule install）就会换成新的 att auto 写法。
+var compatCommands = map[string]string{
+	"auto": "att auto",
+}
+
+// renamedCommands 记着更早以前改过名的老命令：用户敲老名字时直接告诉他新名字。
 var renamedCommands = map[string]string{
-	"query":     "status",
-	"points":    "list",
-	"check":     "status",
-	"locations": "list",
+	"query":     "att status",
+	"points":    "att list",
+	"check":     "att status",
+	"locations": "att list",
 }
 
 // removedCommands 记着已经删掉的命令：用户敲老名字时告诉他该用哪个替代。
 var removedCommands = map[string]string{
-	"submit": "签到请用 `qmc checkin`（完整流程用 `qmc auto`）",
+	"submit": "签到请用 `qmc att checkin`（完整流程用 `qmc att auto`）",
 	"probe":  "凭据体检请用 `qmc doctor`",
 }
 
 // commandNotes 是某些子命令需要额外补一句的话。
 var commandNotes = map[string]string{
-	"reapply": "月度预检会联网发送时间和理由，本地结果含理由与人员显示名。仅月度 --submit 可进入正式模式，--dry-run 优先。月报尚不能确认未申请，当前逐条阻止提交。本机无记录不代表尚未申请，已提交不代表审批通过。单日模式不能提交。",
+	"att request": "月度预检会联网发送时间和理由，本地结果含理由与人员显示名。仅月度 --submit 可进入正式模式，--dry-run 优先。月报尚不能确认未申请，当前逐条阻止提交。本机无记录不代表尚未申请，已提交不代表审批通过。单日模式不能提交。",
 	"schedule": "定时任务的后端按操作系统自动选：macOS 用 launchd，Linux 用 systemd timer" +
 		"（机器上没有 systemd 就退回 crontab），Windows 用「任务计划程序」，其它 POSIX 用 crontab。",
 }
@@ -51,12 +71,26 @@ func isKnownCommand(name string) bool {
 			return true
 		}
 	}
+	// 兼容入口也算受支持：敲了能跑，只是不出现在帮助里。
+	if _, ok := compatCommands[name]; ok {
+		return true
+	}
+	return false
+}
+
+// isKnownAttCommand 报告 qmc att 下的子命令名是否是受支持的。
+func isKnownAttCommand(name string) bool {
+	for _, command := range attCommands {
+		if command == name {
+			return true
+		}
+	}
 	return false
 }
 
 // flagSet 收集各子命令可能用到的 flag 指针。
 // 只给当前子命令注册它真正用得到的 flag，
-// 这样 `qmc list --help` 里不会再冒出 `--at` 这种无关参数。
+// 这样 `qmc att list --help` 里不会再冒出 `--at` 这种无关参数。
 type flagSet struct {
 	dryRun        *bool
 	noDelay       *bool
@@ -107,13 +141,13 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 	flags.Usage = func() {}
 	set := &flagSet{}
 	switch command {
-	case "auto":
+	case "att auto":
 		set.dryRun = flags.Bool("dry-run", false, "走完整流程但不真的签到")
 		set.noDelay = flags.Bool("no-delay", false, "跳过随机等待，立刻执行")
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
-	case "doctor", "status", "notify-test":
+	case "doctor", "att status", "notify-test":
 		set.dryRun = flags.Bool("dry-run", false, "只演练，不真的提交")
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
@@ -126,12 +160,12 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.passStdin = flags.Bool("pass-stdin", false, "从标准输入读取密码")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
-	case "checkin":
+	case "att checkin":
 		set.at = flags.String("at", "", "在哪个考勤点签到")
 		set.dryRun = flags.Bool("dry-run", false, "只演练，不真的提交")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
-	case "list":
+	case "att list":
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.use = flags.String("use", "", "把某个考勤点设为默认（写进 .env 的 QMC_PLACE_NAME）")
@@ -153,14 +187,14 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.scheduleForce = flags.Bool("force", false, "任务正在运行时也照旧重载或卸载（会打断正在跑的这次签到）")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
-	case "attendance":
+	case "att":
 		set.month = flags.String("month", "", "统计哪个月（YYYY-MM，省略为当前考勤月）")
 		set.noDetails = flags.Bool("no-details", false, "只看统计汇总，不查每日明细")
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
-	case "reapply":
+	case "att request":
 		set.date = flags.String("date", "", "YYYY-MM 按月联网查询和预检；YYYY-MM-DD 单日演练")
 		set.shift = flags.String("shift", "", "补哪个场次：上班 / 下班")
 		set.shiftTime = flags.String("time", "", "补卡时间（HH:MM，即当天这个场次的正常时间；省略用缺省值）")

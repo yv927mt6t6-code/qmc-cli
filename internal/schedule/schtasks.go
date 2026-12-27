@@ -23,7 +23,7 @@ func windowsBinary(projectDir string) string {
 // 不管用户有没有登录都能跑，又不用把密码存进系统。
 func buildTaskXML(projectDir, logDir string, triggers []clock.Clock, userID string) string {
 	binary := windowsBinary(projectDir)
-	arguments := fmt.Sprintf(`/c ""%s" auto >> "%s" 2>> "%s""`,
+	arguments := fmt.Sprintf(`/c ""%s" att auto >> "%s" 2>> "%s""`,
 		binary,
 		filepath.Join(logDir, "cron.out.log"),
 		filepath.Join(logDir, "cron.err.log"),

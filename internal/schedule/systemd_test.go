@@ -7,12 +7,12 @@ import (
 	"testing"
 )
 
-// service 要跑运行目录里的 qmc auto，工作目录也指向运行目录。
+// service 要跑运行目录里的 qmc att auto，工作目录也指向运行目录。
 func TestSystemdServicePointsAtProjectBinary(t *testing.T) {
 	project := t.TempDir()
 	logDir := t.TempDir()
 	service := buildSystemdService(project, logDir)
-	if !strings.Contains(service, "ExecStart="+filepath.Join(project, "qmc")+" auto\n") {
+	if !strings.Contains(service, "ExecStart="+filepath.Join(project, "qmc")+" att auto\n") {
 		t.Fatalf("service 里 ExecStart 不对:\n%s", service)
 	}
 	if !strings.Contains(service, "WorkingDirectory="+project+"\n") {

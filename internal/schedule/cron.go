@@ -19,7 +19,7 @@ const (
 
 // buildCronEntries 生成 crontab 里的任务行：每天固定两个时刻各跑一次。
 func buildCronEntries(triggers []clock.Clock, projectDir, logDir string) []string {
-	command := fmt.Sprintf("cd %s && %s auto >> %s 2>> %s",
+	command := fmt.Sprintf("cd %s && %s att auto >> %s 2>> %s",
 		shellQuote(projectDir),
 		shellQuote(runtimeBinary(projectDir)),
 		shellQuote(filepath.Join(logDir, "cron.out.log")),

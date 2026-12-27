@@ -24,7 +24,7 @@ const (
 	LocationTries  = 5
 )
 
-// AutoOptions 是 qmc auto 的运行参数。
+// AutoOptions 是 qmc att auto 的运行参数。
 type AutoOptions struct {
 	DryRun  bool
 	NoDelay bool
@@ -40,7 +40,7 @@ type autoServices struct {
 	notify  func(*config.Config, notify.Message) bool
 }
 
-// RunAuto 是 qmc auto 的主流程。
+// RunAuto 是 qmc att auto 的主流程。
 func RunAuto(cfg *config.Config, options AutoOptions) int {
 	return runAuto(cfg, options, autoServices{
 		now: time.Now, workday: workday.Check, warmup: auth.WarmupToken, token: auth.EnsureToken,

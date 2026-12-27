@@ -43,9 +43,9 @@ func RunList(cfg *config.Config, options Options) int {
 		return usePlace(cfg, locations, options.Use)
 	}
 	if cfg.PlaceName == "" {
-		fmt.Println("（还没指定考勤点：用 `qmc list --use <地点>` 选一个，之后签到就用它）")
+		fmt.Println("（还没指定考勤点：用 `qmc att list --use <地点>` 选一个，之后签到就用它）")
 	} else {
-		fmt.Println("（换默认点用 `qmc list --use <地点>`；单次临时换点用 `qmc checkin --at <地点>`）")
+		fmt.Println("（换默认点用 `qmc att list --use <地点>`；单次临时换点用 `qmc att checkin --at <地点>`）")
 	}
 	return 0
 }

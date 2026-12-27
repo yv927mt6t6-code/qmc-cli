@@ -50,6 +50,15 @@ func TestTaskXMLEscapesSpecialCharacters(t *testing.T) {
 	}
 }
 
+// 任务调的是 qmc att auto：新装的任务要传 att 和 auto 两个参数。
+func TestTaskXMLUsesNewCommand(t *testing.T) {
+	project := t.TempDir()
+	document := buildTaskXML(project, project, []clock.Clock{{Hour: 8, Minute: 15}}, "CORP\\someone")
+	if !strings.Contains(document, " att auto &gt;&gt; ") {
+		t.Fatalf("任务里该调 qmc att auto:\n%s", document)
+	}
+}
+
 // 任务定义写出再读回，触发时刻要一模一样。
 func TestTaskTriggersRoundTrip(t *testing.T) {
 	project := t.TempDir()
