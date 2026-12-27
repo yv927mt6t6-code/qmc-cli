@@ -41,7 +41,7 @@ func TestReadOnlyRequiresExistingToken(test *testing.T) {
 func TestInvalidCheckinArguments(test *testing.T) {
 	server := newTestServer(test, "")
 	for _, args := range []map[string]any{{"dry_run": "true"}, {"dryRun": true}, {"place": false}} {
-		if message, failed := server.callTool("qmc_checkin", args); !failed || (!strings.Contains(message, "dry_run") && !strings.Contains(message, "place")) {
+		if message, failed := server.callTool("qmc_att_checkin", args); !failed || (!strings.Contains(message, "dry_run") && !strings.Contains(message, "place")) {
 			test.Fatal("应在查询前拒绝错误参数")
 		}
 	}

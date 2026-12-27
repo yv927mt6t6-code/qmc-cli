@@ -31,7 +31,7 @@ func systemdAvailable() bool {
 	return true
 }
 
-// buildSystemdService 生成 qmc-cli.service（跑一次 qmc auto）。
+// buildSystemdService 生成 qmc-cli.service（跑一次 qmc att auto）。
 func buildSystemdService(projectDir, logDir string) string {
 	var builder strings.Builder
 	builder.WriteString("[Unit]\n")
@@ -40,7 +40,7 @@ func buildSystemdService(projectDir, logDir string) string {
 	builder.WriteString("[Service]\n")
 	builder.WriteString("Type=oneshot\n")
 	builder.WriteString("WorkingDirectory=" + projectDir + "\n")
-	builder.WriteString("ExecStart=" + runtimeBinary(projectDir) + " auto\n")
+	builder.WriteString("ExecStart=" + runtimeBinary(projectDir) + " att auto\n")
 	builder.WriteString("StandardOutput=append:" + filepath.Join(logDir, "systemd.out.log") + "\n")
 	builder.WriteString("StandardError=append:" + filepath.Join(logDir, "systemd.err.log") + "\n")
 	return builder.String()

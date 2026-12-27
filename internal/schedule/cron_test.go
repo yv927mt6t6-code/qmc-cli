@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// crontab 条目形如：分 时 * * * cd '目录' && '二进制' auto。
+// crontab 条目形如：分 时 * * * cd '目录' && '二进制' att auto。
 func TestCronEntryFormat(t *testing.T) {
 	project := "/tmp/qmc run"
 	logDir := "/tmp/logs"
@@ -24,7 +24,7 @@ func TestCronEntryFormat(t *testing.T) {
 	if !strings.Contains(entries[0], "cd '/tmp/qmc run'") {
 		t.Fatalf("条目里没有切到运行目录：%s", entries[0])
 	}
-	if !strings.Contains(entries[0], "'/tmp/qmc run/qmc' auto") {
+	if !strings.Contains(entries[0], "'/tmp/qmc run/qmc' att auto") {
 		t.Fatalf("条目里没有跑运行目录里的 qmc：%s", entries[0])
 	}
 	if !strings.Contains(entries[0], ">> '/tmp/logs/cron.out.log' 2>> '/tmp/logs/cron.err.log'") {
@@ -56,7 +56,7 @@ func TestRemoveCronBlockKeepsOtherEntries(t *testing.T) {
 	other := "0 3 * * * /usr/bin/backup.sh\n"
 	content := upsertCronBlock(other, buildCronBlock([]clock.Clock{{Hour: 8, Minute: 15}}, "/tmp/a", "/tmp/logs"))
 	cleaned := removeCronBlock(content)
-	if strings.Contains(cleaned, cronBlockStart) || strings.Contains(cleaned, "qmc' auto") {
+	if strings.Contains(cleaned, cronBlockStart) || strings.Contains(cleaned, "qmc' att auto") {
 		t.Fatalf("自己的块没删干净：\n%s", cleaned)
 	}
 	if !strings.Contains(cleaned, "/usr/bin/backup.sh") {

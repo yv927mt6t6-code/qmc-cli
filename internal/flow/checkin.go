@@ -146,7 +146,7 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 	return result, nil
 }
 
-// notifyManualCheckin 给 qmc checkin 与 web 手动提交发送单渠道通知。
+// notifyManualCheckin 给 qmc att checkin 与 web 手动提交发送单渠道通知。
 // 演练不发通知；预检与提交失败也发，方便用户第一时间知道手动签到没成功。
 func notifyManualCheckin(cfg *config.Config, token string, result CheckinResult, state map[string]any, title, reason string, err error, options CheckinOptions) {
 	if options.DryRun {

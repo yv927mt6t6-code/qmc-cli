@@ -39,16 +39,16 @@ Protocol），跑在标准输入输出（stdio）上。客户端启动一个 `qm
 
 它的价值在于：**不用记命令、不用记参数名**。你只要用大白话问「今天上班卡打了没」，
 模型自己挑工具、填参数、把返回翻译成人话。命令行里要敲
-`qmc checkin --at 公司总部 --dry-run`，在对话里就是一句「先演练一下在
+`qmc att checkin --at 公司总部 --dry-run`，在对话里就是一句「先演练一下在
 公司总部签到」。
 
 ### 1.2 CLI 与 MCP 怎么选
 
 | 场景 | 用 CLI | 用 MCP |
 |---|---|---|
-| 定时任务、脚本、CI | ✅ 唯一选择，`qmc auto` 就是给定时任务调的 | ❌ 不适合，进程要有人说话 |
+| 定时任务、脚本、CI | ✅ 唯一选择，`qmc att auto` 就是给定时任务调的 | ❌ 不适合，进程要有人说话 |
 | 想把密码留在终端里，不进对话记录 | ✅ `qmc login --pass-stdin` | ⚠️ `qmc_login` 的密码会出现在对话记录里 |
-| 只想查一条命令的输出、给脚本消费 | ✅ `qmc status --json`、`qmc contacts --json` | ❌ 多绕一层 |
+| 只想查一条命令的输出、给脚本消费 | ✅ `qmc att status --json`、`qmc contacts --json` | ❌ 多绕一层 |
 | 忘了参数名、忘了有哪些考勤点 | ❌ 得翻文档 | ✅ 直接问，模型自己列 |
 | 一次要串好几步（看状态 → 演练 → 真签） | ✅ 但要自己敲三遍 | ✅ 一句话说清，模型按顺序调 |
 | 要精确控制每一次请求、看得见每个字节 | ✅ | ❌ 中间隔了一层模型 |
@@ -73,13 +73,13 @@ qmc mcp-serve
   那是过程日志，不是协议数据。
 - 输入关闭（EOF）时服务正常退出。
 - 想看更细的过程日志加 `--verbose`。
-- 想给模型只读能力就加 `--read-only`。该模式只用现有考勤 token，不自动登录或续期；失效时需在外部运行 `qmc login`。这时只注册 `qmc_checkin_status`、
-  `qmc_checkin_list` 和 `qmc_contacts`；`qmc_login`、`qmc_checkin` 和
+- 想给模型只读能力就加 `--read-only`。该模式只用现有考勤 token，不自动登录或续期；失效时需在外部运行 `qmc login`。这时只注册 `qmc_att_status`、
+  `qmc_att_list` 和 `qmc_contacts`；`qmc_login`、`qmc_att_checkin` 和
   `qmc_configs` 不在工具清单里。客户端就算直接发写工具的 `tools/call`，
   服务也会返回 `isError: true`，例如：
 
   ```text
-  只读模式下不支持工具 qmc_checkin，服务以 --read-only 启动。
+  只读模式下不支持工具 qmc_att_checkin，服务以 --read-only 启动。
   ```
 
   `qmc_contacts` 仍可查询，但 `refresh: true` 会明确报
@@ -156,7 +156,7 @@ qmc mcp-serve
 **② 服务 → 客户端：握手响应**
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"qmc","version":"1.7.3"},"instructions":"量子密信命令行工具的工具集。\n签到走账号密码登录，凭据存在 .env（权限 600）里，token 过期时程序自己续期。\nqmc_checkin 会真的提交考勤记录，执行前最好先问用户一句；\n只想看会打在哪就把 dry_run 设成 true。\n工具结果里不会回显密码与 token。"}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"qmc","version":"1.7.3"},"instructions":"量子密信命令行工具的工具集。\n签到走账号密码登录，凭据存在 .env（权限 600）里，token 过期时程序自己续期。\nqmc_att_checkin 会真的提交考勤记录，执行前最好先问用户一句；\n只想看会打在哪就把 dry_run 设成 true。\n工具结果里不会回显密码与 token。"}}
 ```
 
 `instructions` 是服务自带的说明，客户端通常会把它塞进模型的上下文里。
@@ -182,7 +182,7 @@ qmc mcp-serve
   "result": {
     "tools": [
       {
-        "name": "qmc_checkin_status",
+        "name": "qmc_att_status",
         "description": "看今天的签到记录、当前该打哪个场次，以及凭据是否可用。只读，不会签到。",
         "inputSchema": {
           "type": "object",
@@ -227,14 +227,14 @@ qmc mcp-serve
 }
 ```
 
-完整清单是 `qmc_login`、`qmc_checkin_status`、`qmc_checkin`、
-`qmc_checkin_list`、`qmc_configs`、`qmc_contacts`，每个的 `inputSchema`
+完整清单是 `qmc_login`、`qmc_att_status`、`qmc_att_checkin`、
+`qmc_att_list`、`qmc_configs`、`qmc_contacts`，每个的 `inputSchema`
 见[第 4 节](#4-工具详解)。**6 个工具的参数都可省略**，没有一个是 `required`。
 
 **⑥ 客户端 → 服务：`tools/call`**
 
 ```json
-{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"qmc_checkin_status","arguments":{}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"qmc_att_status","arguments":{}}}
 ```
 
 **⑦ 服务 → 客户端：工具结果**
@@ -246,7 +246,7 @@ qmc mcp-serve
 结果的结构是固定的：`result.content[0].text` 是一段文本，`result.isError`
 是布尔值。
 
-- `qmc_login` / `qmc_checkin_status` / `qmc_checkin` / `qmc_checkin_list` /
+- `qmc_login` / `qmc_att_status` / `qmc_att_checkin` / `qmc_att_list` /
   `qmc_configs` 的 `text` 是**给人看的多行文本**；
 - `qmc_contacts` 的 `text` 是**一段 JSON 字符串**（需要再解析一层），
   键名稳定，详见[第 5 节](#5-通讯录查询场景重点)。
@@ -278,14 +278,14 @@ qmc mcp-serve
 | 工具名 | 一句话用途 | 主要参数 | 是否只读 |
 |---|---|---|---|
 | `qmc_login` | 用手机号 + 密码登录，把考勤 token 写进 `.env` | `phone`、`password` | ❌ 会写 `.env`，还会顺手同步一次通讯录 |
-| `qmc_checkin_status` | 今天的签到记录、当前该打哪个场次、凭据是否可用 | 无 | ✅ 只读（会查询考勤；仅普通模式可能自动续期） |
-| `qmc_checkin` | 在考勤点签到 | `place`、`dry_run` | ❌ 会真的提交考勤记录，除非 `dry_run: true` |
-| `qmc_checkin_list` | 列出可签到的考勤点（名称、中心经纬度、允许半径） | 无 | ✅ 只读 |
+| `qmc_att_status` | 今天的签到记录、当前该打哪个场次、凭据是否可用 | 无 | ✅ 只读（会查询考勤；仅普通模式可能自动续期） |
+| `qmc_att_checkin` | 在考勤点签到 | `place`、`dry_run` | ❌ 会真的提交考勤记录，除非 `dry_run: true` |
+| `qmc_att_list` | 列出可签到的考勤点（名称、中心经纬度、允许半径） | 无 | ✅ 只读 |
 | `qmc_configs` | 看 `.env` 里的配置项；给了 `key` + `value` 就改一项 | `key`、`value` | ⚠️ 不带参数只读；**带 `value` 时会写 `.env`** |
 | `qmc_contacts` | 查通讯录：部门树、某部门的人、搜人、按手机号精确反查 | `department`、`search`、`lookup_phone`、`recursive`、`refresh`、`show_phone` | ⚠️ 默认只查本地；**`refresh: true` 会重新登录并整表重建联系人**，普通模式下 `show_phone: true` 可按需查询并保存缺失号码 |
 
 「是否只读」与工具定义里 `annotations.readOnlyHint` 的口径一致：
-`qmc_checkin_status`、`qmc_checkin_list` 和 `qmc_contacts` 为 `true`，
+`qmc_att_status`、`qmc_att_list` 和 `qmc_contacts` 为 `true`，
 其余为 `false`。`qmc_configs` 虽然不带参数时只读，但工具级提示按写工具算；
 `qmc_contacts` 的 `refresh` 不单独标。`--read-only` 模式只注册前述三个
 `readOnlyHint: true` 的工具。
@@ -293,7 +293,7 @@ qmc mcp-serve
 「会改东西」的四类要记住：
 
 - `qmc_login` —— 写 `.env`（手机号、密码、token），并同步通讯录。
-- `qmc_checkin` —— 提交考勤记录（`dry_run: true` 时不提交）。
+- `qmc_att_checkin` —— 提交考勤记录（`dry_run: true` 时不提交）。
 - `qmc_configs` —— **同时**给了 `key` 与 `value` 时写 `.env`。
 - `qmc_contacts` 的 `refresh: true` —— 重新登录 + 整表重建联系人数据，发真实请求。
 
@@ -304,7 +304,7 @@ qmc mcp-serve
 ### 4.1 `qmc_login`
 
 **用途**：用账号密码走一遍登录链，拿到考勤 token 并写进 `.env`。
-之后 `qmc_checkin_status` / `qmc_checkin` / `qmc_checkin_list` /
+之后 `qmc_att_status` / `qmc_att_checkin` / `qmc_att_list` /
 `qmc_contacts` 都能用。登录成功时会顺手把组织信息与通讯录同步一遍。
 
 **参数**
@@ -449,7 +449,7 @@ token 写回 `~/.config/qmc/.env`。凭据现在可用。
   与 `QMC_PASSWORD`。」
 - 连续多次失败可能锁定账号，别拿它做冒烟测试。
 
-### 4.2 `qmc_checkin_status`
+### 4.2 `qmc_att_status`
 
 **用途**：看今天的签到记录、当前该打哪个场次，顺带确认凭据是否可用。
 **只读，不会签到。**
@@ -467,7 +467,7 @@ token 写回 `~/.config/qmc/.env`。凭据现在可用。
   "id": 20,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin_status",
+    "name": "qmc_att_status",
     "arguments": {}
   }
 }
@@ -505,7 +505,7 @@ token 写回 `~/.config/qmc/.env`。凭据现在可用。
   "id": 21,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin_status",
+    "name": "qmc_att_status",
     "arguments": {}
   }
 }
@@ -542,7 +542,7 @@ token 写回 `~/.config/qmc/.env`。凭据现在可用。
   "id": 22,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin_status",
+    "name": "qmc_att_status",
     "arguments": {}
   }
 }
@@ -579,11 +579,11 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
   `当前该打：<场次>（<原因>）` 或 `现在不该签到：<原因>`。
 - 没打过的场次时间是 `-`，状态是「未签到」。
 - 「当前该打」用的是自动流程的判定（会套上班卡截止时间、也会看今天打过没），
-  和 `qmc_checkin` 自己的判定**不是同一套**，所以两边结论偶尔会不一致
-  （见 [4.3](#43-qmc_checkin)）。
+  和 `qmc_att_checkin` 自己的判定**不是同一套**，所以两边结论偶尔会不一致
+  （见 [4.3](#43-qmc_att_checkin)）。
 - 名字取自考勤接口的个人资料；资料里没有名字时退回手机号。
 
-### 4.3 `qmc_checkin`
+### 4.3 `qmc_att_checkin`
 
 **用途**：在考勤点签到。**会真的提交考勤记录**，除非把 `dry_run` 设成 `true`。
 
@@ -605,7 +605,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
   "id": 30,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin",
+    "name": "qmc_att_checkin",
     "arguments": {
       "place": "研发中心",
       "dry_run": true
@@ -646,7 +646,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
   "id": 31,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin",
+    "name": "qmc_att_checkin",
     "arguments": {
       "place": "研发中心"
     }
@@ -685,7 +685,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
   "id": 32,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin",
+    "name": "qmc_att_checkin",
     "arguments": {}
   }
 }
@@ -722,7 +722,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
   "id": 33,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin",
+    "name": "qmc_att_checkin",
     "arguments": {
       "place": "星海广场"
     }
@@ -748,7 +748,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
 ```
 
 **模型回复**：没签成，你的考勤组下没有叫「星海广场」的考勤点。要我先列一下
-你能签的考勤点（`qmc_checkin_list`），你挑一个再说？
+你能签的考勤点（`qmc_att_list`），你挑一个再说？
 
 **注意事项与坑**
 
@@ -761,7 +761,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
 - 场次判定只看服务端下发的有效时段（接口没下发时用兜底时段
   07:00-09:30 / 08:30-17:30 / 17:30-23:59），**不套上班卡截止时间，
   也不看今天打过没**。所以「今天已经打过上班卡」时再调它仍会提交一次，
-  服务端可能拒绝（限流）或覆盖记录。**先看 `qmc_checkin_status`。**
+  服务端可能拒绝（限流）或覆盖记录。**先看 `qmc_att_status`。**
 - 真签成功或失败都会发一条通知（按 `.env` 里配的渠道）；演练不发。
 - 提交失败会重试 3 次：报「外勤」就往圆心收，报「N 秒内不能再次打卡」
   就等 8 秒再试，其他情况等 5 秒。
@@ -769,7 +769,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
   「签到失败: 现在不在任何场次的有效时段内：当前 06:30 不在任何场次的有效时段内」。
 - 没有考勤点列表时报「签到失败: 接口没有返回考勤点列表」。
 
-### 4.4 `qmc_checkin_list`
+### 4.4 `qmc_att_list`
 
 **用途**：列出可签到的考勤点，含名称、中心经纬度与允许半径。**只读。**
 
@@ -786,7 +786,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
   "id": 40,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin_list",
+    "name": "qmc_att_list",
     "arguments": {}
   }
 }
@@ -828,7 +828,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
   "id": 41,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin_list",
+    "name": "qmc_att_list",
     "arguments": {}
   }
 }
@@ -866,7 +866,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
   "id": 42,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin_list",
+    "name": "qmc_att_list",
     "arguments": {}
   }
 }
@@ -895,7 +895,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
 
 **注意事项与坑**
 
-- 只读，但会发一次查询请求（和 `qmc_checkin_status` 一样，token 不可用时
+- 只读，但会发一次查询请求（和 `qmc_att_status` 一样，token 不可用时
   可能自己续期）。
 - 列表来自考勤接口的考勤点列表，**同名围栏会合并成一个**。
 - 「← 当前默认」只在名称与 `.env` 里的 `QMC_PLACE_NAME` **完全相同**时才标。
@@ -2331,10 +2331,10 @@ CLI 侧（`qmc contacts`）同样的约束写法不同：
 
 签到在 MCP 里是唯一会**真的写考勤记录**的操作。固定套路：
 
-1. `qmc_checkin_status` —— 看今天打了没、现在该不该打；
-2. `qmc_checkin`（`dry_run: true`）—— 预演，看会打在哪、落点离圆心多远；
+1. `qmc_att_status` —— 看今天打了没、现在该不该打；
+2. `qmc_att_checkin`（`dry_run: true`）—— 预演，看会打在哪、落点离圆心多远；
 3. 让用户确认；
-4. `qmc_checkin` —— 真签。
+4. `qmc_att_checkin` —— 真签。
 
 ### 6.1 一次完整的「该不该打 → 演练 → 真签」链路
 
@@ -2347,7 +2347,7 @@ CLI 侧（`qmc contacts`）同样的约束写法不同：
   "id": 90,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin_status",
+    "name": "qmc_att_status",
     "arguments": {}
   }
 }
@@ -2382,7 +2382,7 @@ CLI 侧（`qmc contacts`）同样的约束写法不同：
   "id": 91,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin",
+    "name": "qmc_att_checkin",
     "arguments": {
       "place": "公司总部",
       "dry_run": true
@@ -2421,7 +2421,7 @@ CLI 侧（`qmc contacts`）同样的约束写法不同：
   "id": 92,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin",
+    "name": "qmc_att_checkin",
     "arguments": {
       "place": "公司总部"
     }
@@ -2460,7 +2460,7 @@ CLI 侧（`qmc contacts`）同样的约束写法不同：
   "id": 93,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin_status",
+    "name": "qmc_att_status",
     "arguments": {}
   }
 }
@@ -2498,7 +2498,7 @@ CLI 侧（`qmc contacts`）同样的约束写法不同：
   "id": 94,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin_list",
+    "name": "qmc_att_list",
     "arguments": {}
   }
 }
@@ -2534,7 +2534,7 @@ CLI 侧（`qmc contacts`）同样的约束写法不同：
   "id": 95,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin",
+    "name": "qmc_att_checkin",
     "arguments": {
       "place": "研发中心",
       "dry_run": true
@@ -2574,7 +2574,7 @@ CLI 侧（`qmc contacts`）同样的约束写法不同：
   "id": 96,
   "method": "tools/call",
   "params": {
-    "name": "qmc_checkin",
+    "name": "qmc_att_checkin",
     "arguments": {
       "place": "研发中心"
     }
@@ -2777,14 +2777,22 @@ MCP 是把本机能力交给模型的通道，几条边界要清楚：
 老客户端按旧名调用时会得到一条改名提示（`isError: true`）：
 
 ```text
-没有这个工具：qmc_locations，已改名为 qmc_checkin_list，请改用 qmc_checkin_list。
-没有这个工具：qmc_status，已改名为 qmc_checkin_status，请改用 qmc_checkin_status。
+没有这个工具：qmc_locations，已改名为 qmc_att_list，请改用 qmc_att_list。
+没有这个工具：qmc_status，已改名为 qmc_att_status，请改用 qmc_att_status。
+没有这个工具：qmc_checkin_status，已改名为 qmc_att_status，请改用 qmc_att_status。
+没有这个工具：qmc_checkin，已改名为 qmc_att_checkin，请改用 qmc_att_checkin。
+没有这个工具：qmc_checkin_list，已改名为 qmc_att_list，请改用 qmc_att_list。
 没有这个工具：qmc_configs_get，已改名为 qmc_configs，请改用 qmc_configs。
 没有这个工具：qmc_configs_set，已改名为 qmc_configs，请改用 qmc_configs。
 ```
 
 看到这条说明客户端配置里还在用旧工具名，把调用改成新名字即可；
-`tools/list` 里从来没有过这四个旧名。
+`tools/list` 里从来没有过这些旧名。
+
+考勤工具名是对齐 CLI 的：`qmc_att_status` / `qmc_att_list` / `qmc_att_checkin`
+对应 `qmc att status` / `qmc att list` / `qmc att checkin`。
+工具的参数、schema、结果与默认值都没变，只是名字换了；
+改名之前的那些名字一律不再注册，也不执行任何业务。
 
 ### 9.2 `contacts not ready`（还没有联系人数据）
 
@@ -2821,11 +2829,11 @@ token 过期时程序会先用 `.env` 里的账号密码自动续期；续不上
 
 | 报错（节选） | 意思 | 应对 |
 |---|---|---|
-| `找不到考勤点` | 给的 `place` 名字在考勤点列表里匹配不到 | 先 `qmc_checkin_list` 对照，名字写全或写对 |
-| `现在不在任何场次的有效时段内` | 当前时间不在服务端下发的时段里 | 看 `qmc_checkin_status` 的「当前该打」，到时段里再签 |
+| `找不到考勤点` | 给的 `place` 名字在考勤点列表里匹配不到 | 先 `qmc_att_list` 对照，名字写全或写对 |
+| `现在不在任何场次的有效时段内` | 当前时间不在服务端下发的时段里 | 看 `qmc_att_status` 的「当前该打」，到时段里再签 |
 | `接口没有返回考勤点列表` | 服务端这次没给考勤组 | 稍后重试；持续出现先在 App 里确认考勤组 |
 | 提交失败提到「外勤」 | 服务端认为坐标超出考勤范围 | 程序会自动往圆心收重试；仍失败先 `dry_run` 核对反查地址 |
-| 提交失败提到「N 秒内不能再次打卡」 | 触发了服务端限流（今天这个场次已打过） | 先看 `qmc_checkin_status` 确认，别反复签 |
+| 提交失败提到「N 秒内不能再次打卡」 | 触发了服务端限流（今天这个场次已打过） | 先看 `qmc_att_status` 确认，别反复签 |
 
 ### 9.6 其它
 
@@ -2844,10 +2852,10 @@ token 过期时程序会先用 `.env` 里的账号密码自动续期；续不上
 
 | 用户会怎么问 | 用哪个工具 | 关键参数 |
 |---|---|---|
-| 「今天打了没 / 现在该不该打」 | `qmc_checkin_status` | 无 |
-| 「我能在哪打卡 / 有哪些考勤点」 | `qmc_checkin_list` | 无 |
-| 「先演练一下在 X 打卡」 | `qmc_checkin` | `place: "X"`, `dry_run: true` |
-| 「真签 / 打上班卡 / 打下班卡」 | `qmc_checkin` | `place`（可省略用默认点） |
+| 「今天打了没 / 现在该不该打」 | `qmc_att_status` | 无 |
+| 「我能在哪打卡 / 有哪些考勤点」 | `qmc_att_list` | 无 |
+| 「先演练一下在 X 打卡」 | `qmc_att_checkin` | `place: "X"`, `dry_run: true` |
+| 「真签 / 打上班卡 / 打下班卡」 | `qmc_att_checkin` | `place`（可省略用默认点） |
 | 「登录一下」 | `qmc_login` | `phone`、`password`（都可省略） |
 | 「看看配置」 | `qmc_configs` | 无 |
 | 「把默认考勤点改成 X」 | `qmc_configs` | `key: "QMC_PLACE_NAME"`, `value: "X"` |

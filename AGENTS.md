@@ -52,7 +52,7 @@
 
 | 包 | 职责 |
 |---|---|
-| `internal/cli` | 子命令实现（doctor / status / notify-test / login / checkin / list / configs） |
+| `internal/cli` | 子命令实现（doctor / att status / att list / att request / notify-test / login / att checkin / configs） |
 | `internal/mcp` | MCP 服务：JSON-RPC 协议层与暴露给大模型的签到工具 |
 | `internal/flow` | 签到主流程：场次判定、提交重试、`auto` 编排 |
 | `internal/api` | 协议常量、加密签名、HTTP 客户端、数据模型与解析 |
@@ -78,11 +78,11 @@
 - 协议常量（域名、路径、加密参数）集中在 `internal/api/protocol.go`；所有 HTTP 请求统一走 `internal/api/http.go` 的客户端。
 - 选点与随机取点统一用 `internal/api` 的 `ResolvePlace()` / `internal/geo` 的 `RandomPointInCircle()`，不要另写一份实现。
 - **坐标由服务端给，用户不填经纬度**：考勤点靠名称选（`.env` 的 `QMC_PLACE_NAME`
-  或 `qmc checkin --at`），圆心与允许半径从 `groupPlaceList[]` 里取；
+  或 `qmc att checkin --at`），圆心与允许半径从 `groupPlaceList[]` 里取；
   `clock/query` 的 lng/lat 固定传 0（服务端查询时不校验它们）。
 - 场次判定（是否该打、是否已打）统一走 `internal/flow` 的 `DecideSlot()`，判重逻辑只有这一处；提交与重试在 `internal/flow/submit.go`，主流程在 `internal/flow/autoflow.go`。
-- **手动签到的流程写在 `internal/flow/checkin.go`**：CLI 的 `qmc checkin` 与 MCP 的
-  `qmc_checkin` 工具都调 `flow.Checkin()`，选点、判场次、取点、提交只有这一份实现。
+- **手动签到的流程写在 `internal/flow/checkin.go`**：CLI 的 `qmc att checkin` 与 MCP 的
+  `qmc_att_checkin` 工具都调 `flow.Checkin()`，选点、判场次、取点、提交只有这一份实现。
   失败原因用 `ErrNoLocations` / `ErrNoPlace` / `ErrNoSlot` 区分，措辞由调用方决定。
 - **MCP 服务的标准输出只能有协议消息**：`qmc mcp-serve` 启动时要
   `log.SetOutput(os.Stderr)`，日志全走标准错误。
@@ -149,7 +149,7 @@
 - **工作流里不写凭据**：CI 只编译和测，不需要 `.env`，也不要把真实 token 写进 workflow。
 - 跑签到流程用 `RANDOM_START_ENABLED=0` 或 `--no-delay` 跳过随机等待，避免测试时干等；调试用 `--dry-run`。
 - **手动运行会真实签到**，注意当天是否已签到：
-  `qmc auto` / `qmc checkin` 不带 `--dry-run` 会真的提交考勤记录。
-  要验证命令能不能跑，只跑只读命令（`qmc doctor` / `qmc status` / `qmc list`）
-  或加 `--dry-run`（`qmc auto` / `qmc checkin`）；
+  `qmc att auto` / `qmc att checkin` 不带 `--dry-run` 会真的提交考勤记录。
+  要验证命令能不能跑，只跑只读命令（`qmc doctor` / `qmc att status` / `qmc att list`）
+  或加 `--dry-run`（`qmc att auto` / `qmc att checkin`）；
   `qmc notify-test` 会真发 Telegram，`qmc login` 连续失败可能锁定账号，这两个别用来做冒烟测试。

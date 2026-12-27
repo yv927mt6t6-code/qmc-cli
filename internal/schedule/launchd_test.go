@@ -63,8 +63,8 @@ func TestLaunchdPlistPointsAtProjectBinary(t *testing.T) {
 	if !strings.Contains(blob, "<string>"+want+"</string>") {
 		t.Fatalf("plist 里没有指向 %s 的二进制:\n%s", want, blob)
 	}
-	if !strings.Contains(blob, "<string>auto</string>") {
-		t.Fatalf("plist 里没有 auto 子命令:\n%s", blob)
+	if !strings.Contains(blob, "<string>att</string>") || !strings.Contains(blob, "<string>auto</string>") {
+		t.Fatalf("plist 里没有 att auto 子命令:\n%s", blob)
 	}
 	if strings.Contains(blob, "go-build") {
 		t.Fatalf("plist 里出现了 go run 的临时路径:\n%s", blob)
@@ -133,7 +133,7 @@ func writeLaunchdPlistForTest(t *testing.T, path, binary, workDir string) {
 	t.Helper()
 	document := launchdPlist{
 		Label:            taskLabel,
-		ProgramArguments: []string{binary, "auto"},
+		ProgramArguments: []string{binary, "att", "auto"},
 		WorkingDirectory: workDir,
 	}
 	data, err := plist.MarshalIndent(document, plist.XMLFormat, "\t")

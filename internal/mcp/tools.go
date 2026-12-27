@@ -17,7 +17,7 @@ import (
 // instructions 是给模型看的服务说明，随 initialize / server/discover 返回。
 const instructions = `量子密信命令行工具的工具集。
 签到走账号密码登录，凭据存在 .env（权限 600）里，token 过期时程序自己续期。
-qmc_checkin 会真的提交考勤记录，执行前最好先问用户一句；
+qmc_att_checkin 会真的提交考勤记录，执行前最好先问用户一句；
 只想看会打在哪就把 dry_run 设成 true。
 工具结果里不会回显密码与 token。`
 
@@ -49,13 +49,13 @@ func toolDefinitions(readOnly bool) []map[string]any {
 			ReadOnly: false,
 		},
 		{
-			Name:        "qmc_checkin_status",
+			Name:        "qmc_att_status",
 			Description: "看今天的签到记录、当前该打哪个场次，以及凭据是否可用。只读，不会签到。",
 			Properties:  map[string]any{},
 			ReadOnly:    true,
 		},
 		{
-			Name:        "qmc_checkin",
+			Name:        "qmc_att_checkin",
 			Description: "在考勤点签到。会真的提交考勤记录，除非把 dry_run 设成 true。",
 			Properties: map[string]any{
 				"place": map[string]any{
@@ -70,7 +70,7 @@ func toolDefinitions(readOnly bool) []map[string]any {
 			ReadOnly: false,
 		},
 		{
-			Name:        "qmc_checkin_list",
+			Name:        "qmc_att_list",
 			Description: "列出可签到的考勤点，含名称、中心经纬度与允许半径。只读。",
 			Properties:  map[string]any{},
 			ReadOnly:    true,
@@ -154,11 +154,16 @@ func toolDefinitions(readOnly bool) []map[string]any {
 
 // retiredTools 记着已经改过名的旧工具名：
 // 老客户端还按旧名调用时，告诉他该换哪个名字。
+// 每条都指向**最新**的名字：历史改名一环扣一环，
+// 别让用户从 qmc_status 跳到另一个已经作废的名字。
 var retiredTools = map[string]string{
-	"qmc_locations":   "qmc_checkin_list",
-	"qmc_status":      "qmc_checkin_status",
-	"qmc_configs_get": "qmc_configs",
-	"qmc_configs_set": "qmc_configs",
+	"qmc_locations":      "qmc_att_list",
+	"qmc_status":         "qmc_att_status",
+	"qmc_checkin_status": "qmc_att_status",
+	"qmc_checkin":        "qmc_att_checkin",
+	"qmc_checkin_list":   "qmc_att_list",
+	"qmc_configs_get":    "qmc_configs",
+	"qmc_configs_set":    "qmc_configs",
 }
 
 // callTool 执行一个工具，返回给模型的文本，以及是不是错误。
@@ -175,9 +180,9 @@ func (s *Server) callTool(name string, arguments map[string]any) (string, bool) 
 			return s.toolContacts(arguments)
 		}
 		switch name {
-		case "qmc_login", "qmc_checkin", "qmc_configs":
+		case "qmc_login", "qmc_att_checkin", "qmc_configs":
 			return fmt.Sprintf("只读模式下不支持工具 %s，服务以 --read-only 启动。", name), true
-		case "qmc_checkin_status", "qmc_checkin_list":
+		case "qmc_att_status", "qmc_att_list":
 		default:
 			if fresh, ok := retiredTools[name]; ok {
 				return fmt.Sprintf("没有这个工具：%s，已改名为 %s，请改用 %s。", name, fresh, fresh), true
@@ -188,9 +193,9 @@ func (s *Server) callTool(name string, arguments map[string]any) (string, bool) 
 	switch name {
 	case "qmc_login":
 		return s.toolLogin(arguments)
-	case "qmc_checkin_status":
+	case "qmc_att_status":
 		return s.toolStatus()
-	case "qmc_checkin":
+	case "qmc_att_checkin":
 		for key, value := range arguments {
 			switch key {
 			case "dry_run":
@@ -206,7 +211,7 @@ func (s *Server) callTool(name string, arguments map[string]any) (string, bool) 
 			}
 		}
 		return s.toolCheckin(arguments)
-	case "qmc_checkin_list":
+	case "qmc_att_list":
 		return s.toolList()
 	case "qmc_configs":
 		return s.toolConfigs(arguments)

@@ -103,8 +103,8 @@ func ReapplyPageURL(bukaTime string) string {
 // ReapplyFormModel 是 formModel/v2/getForm 的 result。
 //
 // 表单定义是服务端按 code 下发的，客户端没有固定的一份；
-// 可以用 `qmc reapply --fetch-form` 只读拉一次，也可以把补卡表单页 localStorage 的
-// oaData 导出成 JSON，用 `qmc reapply --form-model <文件>` 交给本程序。
+// 可以用 `qmc att request --fetch-form` 只读拉一次，也可以把补卡表单页 localStorage 的
+// oaData 导出成 JSON，用 `qmc att request --form-model <文件>` 交给本程序。
 type ReapplyFormModel struct {
 	FormDefID    string            `json:"formDefId"`
 	FormID       string            `json:"formId"`

@@ -255,8 +255,8 @@ qmc login
 
 ```bash
 qmc doctor       # 凭据能不能用、接口通不通
-qmc list         # 列出可签到的考勤点，确认 QMC_PLACE_NAME 写对了
-qmc status       # 今天的签到记录
+qmc att list     # 列出可签到的考勤点，确认 QMC_PLACE_NAME 写对了
+qmc att status   # 今天的签到记录
 ```
 
 **6. 装定时任务**
@@ -300,14 +300,14 @@ qmc schedule install --at ,18:45        # 只改下班：上班那格留空
 ```bash
 qmc login                        # 登录，拿到考勤 token
 qmc doctor                       # 凭据能不能用、接口通不通
-qmc list                         # 我能在哪签到
-qmc status                       # 今天打了没
-qmc checkin --at 星海广场         # 在指定考勤点签到
-qmc auto                         # 完整流程，定时任务调用的就是它
+qmc att list                     # 我能在哪签到
+qmc att status                   # 今天打了没
+qmc att checkin --at 星海广场    # 在指定考勤点签到
+qmc att auto                     # 完整流程，定时任务调用的就是它
 qmc schedule install             # 装定时任务，到点自动签到
 ```
 
-手动跑 `qmc auto` / `qmc checkin` 会真的提交考勤记录，
+手动跑 `qmc att auto` / `qmc att checkin` 会真的提交考勤记录，
 调试时加 `--dry-run` 只演练不提交。
 手动签到成功或失败都会推通知；`--dry-run` 不推。
 
@@ -323,9 +323,11 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc login --user <手机号> --pass-stdin` | 密码从标准输入读，不进 shell 历史 |
 | `qmc login --user <手机号> --pass <密码>` | 密码写在命令行上（会进 shell 历史） |
 | `qmc doctor` | 检查凭据还能不能用（token 是否有效、接口探不探得通） |
-| `qmc status` | 查今天的签到记录 |
-| `qmc list` | 列出可签到的考勤点 |
-| `qmc list --use <地点>` | 选一个考勤点设为默认（写进 `.env` 的 `QMC_PLACE_NAME`） |
+| `qmc att` | 看个人月度考勤统计（`--month 2026-12` 指定月份，省略为当前月） |
+| `qmc att status` | 查今天的签到记录 |
+| `qmc att list` | 列出可签到的考勤点 |
+| `qmc att list --use <地点>` | 选一个考勤点设为默认（写进 `.env` 的 `QMC_PLACE_NAME`） |
+| `qmc att request --date 2026-01 --dry-run` | 按月联网预检补卡，默认不提交（`--submit` 才进入正式申请） |
 | `qmc contacts` | 看联系人部门树：每层部门名 + 直属人数 + 含子部门人数 |
 | `qmc contacts --dept <部门名或部门ID>` | 列出该部门的人（部门名支持部分匹配，匹配到多个会列出候选） |
 | `qmc contacts --dept <部门名> --recursive` | 连子部门的人一起列 |
@@ -334,10 +336,10 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc contacts --refresh` | 先重新登录并整表重建联系人数据，再查询（`.env` 里要有账号密码） |
 | `qmc contacts --show-phone` | 显示完整手机号，按需补号并缓存（默认打码成 `138****0000`） |
 | `qmc contacts --json` | 结构化输出：部门树、人、所属部门、计数 |
-| `qmc checkin --at <地点>` | 在指定考勤点签到 |
+| `qmc att checkin --at <地点>` | 在指定考勤点签到 |
 | `qmc configs` | 看 `.env` 里的配置项与当前值 |
 | `qmc configs --set KEY=VALUE` | 改一项配置（只认清单里的名字） |
-| `qmc auto` | 完整流程（定时任务用的就是它） |
+| `qmc att auto` | 完整流程（定时任务用的就是它） |
 | `qmc schedule install` | 安装定时任务（后端按平台自动选） |
 | `qmc schedule install --at 08:15,19:20` | 改触发时刻（上班、下班），写进 `.env` |
 | `qmc schedule status` | 看定时任务状态 |
@@ -351,10 +353,10 @@ qmc schedule install             # 装定时任务，到点自动签到
 
 | 参数 | 支持的命令 | 作用 |
 | --- | --- | --- |
-| `--dry-run` | `auto` / `checkin` / `doctor` / `status` / `notify-test` | 只演练，不真的提交 |
-| `--no-delay` | `auto` | 跳过随机等待，立刻执行 |
-| `--no-probe` | `auto` / `doctor` / `status` / `notify-test` / `list` | 不探测 token 可用性，直接用现成的 |
-| `--json` | `doctor` / `status` / `notify-test` / `list` / `contacts` / `configs` | 以 JSON 输出，便于脚本消费 |
+| `--dry-run` | `att auto` / `att checkin` / `att status` / `doctor` / `notify-test` | 只演练，不真的提交 |
+| `--no-delay` | `att auto` | 跳过随机等待，立刻执行 |
+| `--no-probe` | `att auto` / `att status` / `att list` / `doctor` / `notify-test` | 不探测 token 可用性，直接用现成的 |
+| `--json` | `att` / `att status` / `att list` / `doctor` / `notify-test` / `contacts` / `configs` | 以 JSON 输出，便于脚本消费 |
 | `--refresh` | `contacts` | 先重新登录并整表重建联系人数据，再查询 |
 | `--show-phone` | `contacts` | 显示完整手机号（默认打码） |
 | `--verbose` | 除 `version` 外的全部子命令 | 输出更多过程信息 |
@@ -369,13 +371,26 @@ qmc schedule install             # 装定时任务，到点自动签到
 
 | 旧命令 | 现在是 |
 | --- | --- |
-| `qmc check` | `qmc status` |
-| `qmc locations` | `qmc list` |
-| `qmc query` | `qmc status` |
-| `qmc points` | `qmc list` |
+| `qmc check` | `qmc att status` |
+| `qmc locations` | `qmc att list` |
+| `qmc query` | `qmc att status` |
+| `qmc points` | `qmc att list` |
+| `qmc status` | `qmc att status` |
+| `qmc list` | `qmc att list` |
+| `qmc reapply` | `qmc att request` |
+| `qmc checkin` | `qmc att checkin` |
+| `qmc attendance` | `qmc att` |
+| `qmc auto` | `qmc att auto`（兼容入口，见下） |
+
+后五行是老入口：它们已经不再执行任何业务，只提示对应的新命令（参数原样照抄）。
+
+`qmc auto` 是例外：它是**兼容入口**，还能照常跑完整流程，只是不再写进帮助。
+老版本装好的定时任务调的就是它，留着是为了升级后当天不漏签；
+重新执行一次 `qmc schedule install` 就会换成新的 `qmc att auto` 写法，
+任务标识、触发时刻和路径策略都不变，也不会多出第二份任务。
 
 另外 `qmc submit`（签到）与 `qmc probe`（凭据体检）已经去掉，
-分别用 `qmc checkin` 和 `qmc doctor`。
+分别用 `qmc att checkin` 和 `qmc doctor`。
 
 > 没登录过时，命令直接提示「未登录」：`.env` 里没有考勤 token、也没有账号密码时，
 > 打印「未登录」并给出 `qmc login --user <你的手机号>`，不会甩一堆接口错误。
@@ -486,7 +501,7 @@ tail -50 ~/.com.qmc.cli/sign.log
 通知渠道由 `NOTIFY_CHANNEL` 选一个，取值是 `telegram` / `feishu` / `dingtalk`，
 默认 `telegram`；没有回退到其他渠道。选中渠道的凭据配齐才会推通知。
 内容由同一条结构化数据渲染，带签到时间、地点、场次、考勤点距离与失败原因。
-`qmc auto` 和真实 `qmc checkin` 都会用这个通知；`qmc checkin --dry-run` 不发。
+`qmc att auto` 和真实 `qmc att checkin` 都会用这个通知；`qmc att checkin --dry-run` 不发。
 
 - **Telegram**：配置 `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHAT_ID`。
 - **飞书**：群里先加「自定义机器人」，复制 webhook 地址。开启「签名校验」时把密钥配到 `FEISHU_SECRET`；未开启则留空。
@@ -583,13 +598,13 @@ Claude Desktop、Cursor 这类客户端可以直接调用：
 }
 ```
 
-工具：`qmc_login`、`qmc_checkin_status`、`qmc_checkin`、`qmc_checkin_list`、`qmc_configs`、`qmc_contacts`。
+工具：`qmc_login`、`qmc_att_status`、`qmc_att_checkin`、`qmc_att_list`、`qmc_configs`、`qmc_contacts`。
 `qmc_configs` 不带参数时列出配置项，给了 `key` 与 `value` 就改一项。
 服务读的是同一份 `.env`，token 过期时程序自己续期。
-`qmc_checkin` 会真的提交考勤记录，除非把 `dry_run` 设成 true。
+`qmc_att_checkin` 会真的提交考勤记录，除非把 `dry_run` 设成 true。
 
 想给模型只读能力时，把启动参数改成 `["mcp-serve", "--read-only"]`；
-该模式只注册 `qmc_checkin_status`、`qmc_checkin_list` 和 `qmc_contacts`，
+该模式只注册 `qmc_att_status`、`qmc_att_list` 和 `qmc_contacts`，
 写工具在 server 侧不注册。只读模式不自动登录或续期，考勤查询需要现有 token；通讯录只查本地数据。
 
 细节见 [`docs/使用说明.md`](docs/使用说明.md) 第 4.10 节。
@@ -732,7 +747,7 @@ internal/
 | --- | --- |
 | `cmd/qmc` | CLI 入口：参数解析与子命令分发 |
 | `internal/cli` | `doctor` / `status` / `notify-test` / `login` / `checkin` / `list` / `configs` |
-| `internal/flow` | 场次判定、提交与重试、`qmc auto` 主流程编排 |
+| `internal/flow` | 场次判定、提交与重试、`qmc att auto` 主流程编排 |
 | `internal/api` | 协议常量、AES / RSA / 签名、HTTP 客户端、资料与签到记录模型 |
 | `internal/auth` | 账号密码登录、seal 登录链、国密封装 |
 | `internal/config` | `.env` 读写（自动保持 600 权限）与配置项清单 |

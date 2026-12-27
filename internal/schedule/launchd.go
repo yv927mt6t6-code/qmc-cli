@@ -65,7 +65,7 @@ func buildLaunchdPlist(projectDir, logDir string, triggers []clock.Clock) (strin
 		Label:                  taskLabel,
 		LimitLoadToSessionType: "Aqua",
 		ProcessType:            "Interactive",
-		ProgramArguments:       []string{paths.Binary, "auto"},
+		ProgramArguments:       []string{paths.Binary, "att", "auto"},
 		StandardErrorPath:      filepath.Join(logDir, "launchd.err.log"),
 		StandardOutPath:        filepath.Join(logDir, "launchd.out.log"),
 		StartCalendarInterval:  items,
