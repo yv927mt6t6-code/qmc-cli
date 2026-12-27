@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
 )
@@ -133,6 +134,8 @@ func phoneServer(t *testing.T) *Server {
 		{ContactID: "empty", UserName: "示例乙"},
 		{ContactID: "retry", UserName: "示例丙"},
 		{ContactID: "outside"},
+		{ContactID: "protected", EncryptFlag: true},
+		{ContactID: "masked", PhoneNumber: "138****0012"},
 	}
 	departments := []contacts.Department{{DepartmentID: "org", DepartmentName: "示例公司"}, {DepartmentID: "team", ParentID: "org", DepartmentName: "示例小组"}}
 	members := map[string][]contacts.Membership{}
@@ -187,9 +190,14 @@ func TestWebPhoneOnDemand(t *testing.T) {
 		}, nil
 	}
 	key := directoryKey(t, s)
-	phoneAction(t, s, key, "outside", "fetch", 403)
-	phoneAction(t, s, key, "unknown", "fetch", 403)
-	phoneAction(t, s, key, "new", "reveal", 403)
+	for _, id := range []string{"outside", "unknown", "protected"} {
+		for _, action := range []string{"fetch", "reveal"} {
+			checkPhoneError(t, phoneAction(t, s, key, id, action, 403), "本地身份或通讯录校验未通过")
+		}
+	}
+	for _, id := range []string{"new", "masked"} {
+		checkPhoneError(t, phoneAction(t, s, key, id, "reveal", 403), "本地缓存中没有完整手机号")
+	}
 	phoneAction(t, s, key, "known", "fetch", 200)
 	if calls != 0 {
 		t.Fatal("不应自动获取")
@@ -212,13 +220,61 @@ func TestWebPhoneOnDemand(t *testing.T) {
 		}
 	}
 	s.cfg.OwnContactID = "known"
-	phoneAction(t, s, directoryKey(t, s), "known", "reveal", 403)
+	checkPhoneError(t, phoneAction(t, s, directoryKey(t, s), "known", "reveal", 403), "本地身份或通讯录校验未通过")
 	s.cfg.OwnContactID = ""
 	phoneAction(t, s, key, "known", "reveal", 409)
 	phoneAction(t, s, directoryKey(t, s), "known", "reveal", 403)
 	s.cfg.OwnContactID = "self"
 	s.cfg.OrgID = "other"
 	phoneAction(t, s, directoryKey(t, s), "known", "reveal", 403)
+}
+
+func TestWebPhoneDetailPriority(t *testing.T) {
+	const want = "13800000011"
+	for _, tc := range []struct {
+		name   string
+		detail contacts.UserDetail
+	}{
+		{"缺省标记", contacts.UserDetail{Phone: want}},
+		{"加密标记且首选号码可用", contacts.UserDetail{EncryptFlag: true, Phone: want, PhoneNumber: "13800000022"}},
+		{"加密标记且备用号码可用", contacts.UserDetail{EncryptFlag: true, PhoneNumber: want}},
+		{"隐藏标记且有号码", contacts.UserDetail{HidePhone: "1", Phone: want}},
+		{"同时提供脱敏和完整号码", contacts.UserDetail{HidePhone: "138****0011", Phone: want}},
+		{"两种标记且有备用号码", contacts.UserDetail{EncryptFlag: true, HidePhone: "1", Phone: " ", PhoneNumber: " " + want + " "}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := phoneServer(t)
+			key := directoryKey(t, s)
+			calls := 0
+			s.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
+				return func(id string) (*contacts.UserDetail, error) {
+					calls++
+					detail := tc.detail
+					detail.UserID, detail.OrgID = id, "org"
+					return &detail, nil
+				}, nil
+			}
+			for range 2 {
+				body := phoneAction(t, s, key, "new", "fetch", 200)
+				if !strings.Contains(body, contacts.MaskPhone(want)) || calls != 1 {
+					t.Fatal("应按顺序选取号码、脱敏并复用缓存")
+				}
+			}
+			directoryKey(t, s)
+			body := phoneAction(t, s, key, "new", "reveal", 200)
+			if !strings.Contains(body, want) || calls != 1 {
+				t.Fatal("显式查看应返回已缓存的选中号码")
+			}
+		})
+	}
+}
+
+func checkPhoneError(t *testing.T, body, want string) {
+	t.Helper()
+	var result map[string]string
+	if json.Unmarshal([]byte(body), &result) != nil || len(result) != 1 || result["error"] != want {
+		t.Errorf("手机号操作应仅返回提示「%s」", want)
+	}
 }
 
 func TestWebPhonePrivacy(t *testing.T) {
@@ -228,19 +284,29 @@ func TestWebPhonePrivacy(t *testing.T) {
 		detail *contacts.UserDetail
 		err    error
 		status int
+		want   string
 	}{
-		{nil, errors.New("13800000011"), 502},
-		{nil, contacts.ErrDetailForbidden, 403},
-		{&contacts.UserDetail{UserID: "new", OrgID: "org"}, nil, 404},
-		{&contacts.UserDetail{UserID: "new", OrgID: "org", HidePhone: "138****0011", Phone: "13800000011"}, nil, 403},
-		{&contacts.UserDetail{UserID: "new", OrgID: "org", EncryptFlag: true, Phone: "13800000011"}, nil, 403},
-		{&contacts.UserDetail{UserID: "new", OrgID: "other", Phone: "13800000011"}, nil, 403},
-		{&contacts.UserDetail{UserID: "other", OrgID: "org", Phone: "13800000011"}, nil, 403},
+		{nil, errors.New("13800000011"), 502, "获取手机号失败，请稍后重试"},
+		{nil, contacts.ErrDetailForbidden, 403, "服务端拒绝了手机号查询请求"},
+		{nil, api.ErrSealForbidden, 403, "服务端拒绝了手机号查询请求"},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org"}, nil, 404, "该联系人未提供手机号"},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org", HidePhone: "1"}, nil, 403, "联系人详情带有隐藏标记，无法显示手机号"},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org", HidePhone: "138****0011"}, nil, 403, "返回的手机号已脱敏"},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org", PhoneNumber: "138****0011"}, nil, 403, "返回的手机号已脱敏"},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org", EncryptFlag: true, Phone: "138****0011"}, nil, 403, "返回的手机号已脱敏"},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org", EncryptFlag: true}, nil, 403, "详情含加密标记，暂无法确认手机号是否可显示"},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org", EncryptFlag: true, Phone: "opaque-value"}, nil, 403, "详情含加密标记，暂无法确认手机号是否可显示"},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org", Phone: "opaque-value"}, nil, 403, "返回的手机号格式无法识别"},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org", EncryptFlag: true, Phone: "13800000011"}, contacts.ErrDetailForbidden, 403, "服务端拒绝了手机号查询请求"},
+		{&contacts.UserDetail{UserID: "new", Phone: "13800000011"}, nil, 403, "联系人详情不完整，无法核对身份"},
+		{&contacts.UserDetail{OrgID: "org", Phone: "13800000011"}, nil, 403, "联系人详情不完整，无法核对身份"},
+		{&contacts.UserDetail{UserID: "new", OrgID: "other", Phone: "13800000011"}, nil, 403, "联系人详情与当前通讯录不匹配"},
+		{&contacts.UserDetail{UserID: "other", OrgID: "org", Phone: "13800000011"}, nil, 403, "联系人详情与当前通讯录不匹配"},
 	} {
 		s.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
 			return func(string) (*contacts.UserDetail, error) { return tc.detail, tc.err }, nil
 		}
-		phoneAction(t, s, key, "new", "fetch", tc.status)
+		checkPhoneError(t, phoneAction(t, s, key, "new", "fetch", tc.status), tc.want)
 		phoneAction(t, s, key, "new", "reveal", 403)
 	}
 	s.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
