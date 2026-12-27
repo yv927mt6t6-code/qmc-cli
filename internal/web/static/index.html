@@ -67,12 +67,6 @@ main{min-height:calc(100vh - var(--topbar-h));padding:22px 24px 64px}
 .page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:24px;flex-wrap:wrap}
 .status-body>.section{margin-top:24px}
 .status-body .pill{margin-left:8px}
-.login-layout{display:grid;grid-template-columns:minmax(260px,39%) minmax(0,1fr);gap:24px;align-items:start}
-.login-banner{position:relative;overflow:hidden;min-height:440px;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-card);background:var(--surface)}
-.login-banner svg{position:absolute;inset:0;width:100%;height:100%}
-.login-banner-body{position:relative;z-index:1;min-height:440px;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;padding:26px;background:linear-gradient(180deg,rgba(22,43,72,0) 34%,rgba(22,43,72,.68));color:#fff}
-.login-banner-body h2{margin:0;font-size:25px;line-height:1.2;letter-spacing:-.02em}
-.login-banner-body p{margin:0;max-width:34em;color:rgba(255,255,255,.9);font-size:14px}
 .page-title{margin:0;font-size:var(--fs-2xl);font-weight:650;letter-spacing:-.02em}
 .page-sub{margin:5px 0 0;color:var(--muted);font-size:var(--fs-sm)}
 .actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
@@ -223,7 +217,7 @@ tbody tr.selected-row td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
 .modal-body>*+*{margin-top:24px}
 .modal-foot{padding:12px 18px;background:var(--surface-2);border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:10px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-@media (max-width: 1080px){.grid.two,.grid.form,.login-layout{grid-template-columns:minmax(0,1fr)}.login-banner{min-height:180px}.login-banner-body{min-height:180px}.strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.metrics{grid-template-columns:minmax(0,1fr)}.metric:nth-last-child(2){border-bottom:1px solid var(--line)}}
+@media (max-width: 1080px){.grid.two,.grid.form{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.metrics{grid-template-columns:minmax(0,1fr)}.metric:nth-last-child(2){border-bottom:1px solid var(--line)}}
 @media (max-width: 900px){
  .shell{margin-left:0}
  .sidebar{transform:translateX(-100%);transition:transform var(--motion) ease;width:min(85vw,var(--sidebar-w))}
@@ -253,6 +247,7 @@ tbody tr.selected-row td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
  <nav class="nav" aria-label="页面导航">
   <button type="button" data-page="status" aria-current="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-6 4 3 5-7 4 4"/><path d="M3 21h18"/></svg><span>状态总览</span></button>
   <button type="button" data-page="checkin"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg><span>手动签到</span></button>
+ <button type="button" data-page="reapply"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h12v14H6z"/><path d="M9 9h6M9 13h6"/></svg><span>补卡申请</span></button>
   <button type="button" data-page="contacts"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="6" rx="1"/><path d="M12 9v4M5 16v-3h14v3"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/></svg><span>组织架构</span></button>
   <button type="button" data-page="configs"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a7.9 7.9 0 000-6l2-1.2-2-3.4-2.2 1.2a8 8 0 00-2.6-1.5L14.2 1h-4l-.4 2.1a8 8 0 00-2.6 1.5L5 3.4l-2 3.4L5 9a7.9 7.9 0 000 6l-2 1.2 2 3.4 2.2-1.2a8 8 0 002.6 1.5l.4 2.1h4l.4-2.1a8 8 0 002.6-1.5l2.2 1.2 2-3.4-2-1.2z"/></svg><span>配置</span></button>
   <button type="button" data-page="schedule"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14v13H5z"/><path d="M9 3v4M15 3v4M8 12h4M8 16h8"/></svg><span>定时任务</span></button>
@@ -277,6 +272,17 @@ tbody tr.selected-row td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
  <div class="workbench-hero"><svg viewBox="0 0 640 320" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false"><use href="#qmc-sunrise"/></svg><div class="workbench-hero-body"><h2>今日考勤工作台</h2><p>同一页面查看会话、记录与考勤点，全部数据在本机读取。</p></div></div>
  <div class="strip" id="status-kpis"></div>
  <div id="status-body"></div>
+</section>
+
+<section class="page" id="page-reapply" aria-labelledby="reapply-h1">
+ <div class="page-head"><div><h1 class="page-title" id="reapply-h1">补卡申请</h1><p class="page-sub">月度预检只查询和预览，不会提交补卡申请</p></div><div class="actions"><button class="btn" id="reapply-refresh" type="button">重置</button></div></div>
+ <div class="strip" id="reapply-kpis"></div>
+ <div class="grid form">
+  <div class="section"><div class="section-head"><div><h2 class="section-title">预检参数</h2><p class="section-desc">月份默认当前考勤月，理由可选</p></div></div><div class="section-body"><div class="form"><div class="field"><label for="reapply-month">考勤月份</label><input id="reapply-month" type="month" autocomplete="off"><p class="field-help">不能晚于本月；跨月规则由业务层校验</p></div><div class="field"><label for="reapply-reason">补卡理由</label><input id="reapply-reason" maxlength="1000" autocomplete="off"><p class="field-help">留空使用「忘打卡」；预检会发送该理由</p></div></div></div><div class="section-foot"><button class="btn primary" id="reapply-preview" type="button"><span class="spinner hidden" id="reapply-spinner"></span>预检</button></div></div>
+  <div class="section"><div class="section-head"><div><h2 class="section-title">安全边界</h2><p class="section-desc">网页预检是只读流程预览</p></div><span class="pill neutral" id="reapply-pill">未预检</span></div><div class="section-body"><div class="notice warning"><div><strong>点击预检才发起查询</strong><p>月度查询和逐条预览会把补卡时间与理由发送给 OA；不会提交，也不写入本机防重记录。</p></div></div></div></div>
+ </div>
+ <div class="section hidden" id="reapply-result"><div class="section-head"><div><h2 class="section-title">预检结果</h2><p class="section-desc">审批人、抄送人、本机记录与未核实信息如实展示</p></div><span class="pill neutral" id="reapply-count">0 条</span></div><div class="section-table" id="reapply-table" role="region" aria-labelledby="reapply-h1" tabindex="0"></div></div>
+ <div id="reapply-message" role="status"></div>
 </section>
 
 <section class="page" id="page-checkin" aria-labelledby="checkin-h1">
@@ -326,15 +332,9 @@ tbody tr.selected-row td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
 
 <section class="page" id="page-login" aria-labelledby="login-h1">
  <div class="page-head"><div><h1 class="page-title" id="login-h1">登录</h1><p class="page-sub">使用同一账号刷新考勤 token</p></div></div>
- <div class="login-layout">
-  <aside class="login-banner">
-   <svg viewBox="0 0 640 320" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false"><use href="#qmc-sunrise"/></svg>
-   <div class="login-banner-body">
-    <h2>从山湖清晨开始</h2>
-    <p>本机工作台只保存考勤 token，不保存或回显密码。</p>
-   </div>
-  </aside>
-  <div class="grid form"><div class="section"><div class="section-head"><div><h2 class="section-title">账号凭据</h2><p class="section-desc">重新登录会刷新考勤 token</p></div><span class="pill ok"><i aria-hidden="true"></i>已登录</span></div><div class="section-body"><div class="form"><div class="field"><label for="login-user">账号</label><input id="login-user" autocomplete="username"></div><div class="field"><label for="login-password">密码</label><input id="login-password" type="password" autocomplete="current-password" aria-describedby="login-help"><p class="field-help" id="login-help">密码只用于本次登录，界面不会展示或复制</p></div></div></div><div class="section-foot"><button class="btn primary" id="login-button" type="button"><span class="spinner hidden" id="login-spinner"></span>重新登录</button></div></div><div class="section"><div class="section-head"><div><h2 class="section-title">登录状态</h2><p class="section-desc">当前 token 可用于考勤接口</p></div><span class="pill ok"><i aria-hidden="true"></i>可用</span></div><div class="section-body" id="login-detail"><div class="notice success"><div><strong>已登录</strong><p>当前 token 可用；如 token 过期或账号切换，再使用上方重新登录。</p></div></div></div></div></div>
+ <div class="workbench-hero"><svg viewBox="0 0 640 320" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false"><use href="#qmc-sunrise"/></svg><div class="workbench-hero-body"><h2>从山湖清晨开始</h2><p>本机工作台只保存考勤 token，不保存或回显密码。</p></div></div>
+ <div class="grid form">
+  <div class="section"><div class="section-head"><div><h2 class="section-title">账号凭据</h2><p class="section-desc">重新登录会刷新考勤 token</p></div><span class="pill ok"><i aria-hidden="true"></i>已登录</span></div><div class="section-body"><div class="form"><div class="field"><label for="login-user">账号</label><input id="login-user" autocomplete="username"></div><div class="field"><label for="login-password">密码</label><input id="login-password" type="password" autocomplete="current-password" aria-describedby="login-help"><p class="field-help" id="login-help">密码只用于本次登录，界面不会展示或复制</p></div></div></div><div class="section-foot"><button class="btn primary" id="login-button" type="button"><span class="spinner hidden" id="login-spinner"></span>重新登录</button></div></div><div class="section"><div class="section-head"><div><h2 class="section-title">登录状态</h2><p class="section-desc">当前 token 可用于考勤接口</p></div><span class="pill ok"><i aria-hidden="true"></i>可用</span></div><div class="section-body" id="login-detail"><div class="notice success"><div><strong>已登录</strong><p>当前 token 可用；如 token 过期或账号切换，再使用上方重新登录。</p></div></div></div></div>
  </div>
 </section>
 
@@ -367,8 +367,8 @@ tbody tr.selected-row td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
 
 <script>
 const $=id=>document.getElementById(id);let state={places:[],preview:null,configs:[]};
-const pages=['status','checkin','contacts','configs','schedule','login'];
-const titles={status:'状态总览',checkin:'手动签到',contacts:'组织架构',configs:'配置',schedule:'定时任务',login:'登录'};
+const pages=['status','checkin','reapply','contacts','configs','schedule','login'];
+const titles={status:'状态总览',checkin:'手动签到',reapply:'补卡申请',contacts:'组织架构',configs:'配置',schedule:'定时任务',login:'登录'};
 let sidebarOpen=false;
 function text(value,fallback='—'){return value===0||value?String(value):fallback}
 function escapeHTML(value){return String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
@@ -392,6 +392,35 @@ function renderPreview(){const r=state.preview||{};const detailValue=text(r.deta
 function renderCheckinKPIS(){const r=state.preview||{};return [{label:'目标场次',value:text(r.slotLabel,'未预检'),foot:text(r.placeName,'未预检'),small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg>'},{label:'选中考勤点',value:$('place').value||'未选择',foot:$('place-detail').textContent,small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6 7-11a7 7 0 10-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>'},{label:'预检状态',value:state.preview?'通过':'未预检',foot:state.preview?'可确认提交':'先执行预检',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>'},{label:'确认状态',value:'未确认',foot:'需输入「确认」',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 9v4M12 17h.01"/></svg>'}].map(item=>`<div class="kpi"><div class="kpi-top"><span class="kpi-label">${escapeHTML(item.label)}</span><span class="kpi-icon">${item.icon}</span></div><div class="kpi-value ${item.small?'small':''}">${escapeHTML(item.value)}</div><div class="kpi-foot">${escapeHTML(item.foot)}</div></div>`).join('')}
 async function doPreview(){message('checkin-message','','','');$('checkin-spinner').classList.remove('hidden');try{const data=await jsonFetch('/api/checkin',{method:'POST',body:JSON.stringify({place:$('place').value,confirm:false})});state.preview=data.result;renderPreview()}catch(error){message('checkin-message','danger','签到预检失败',error.message)}finally{$('checkin-spinner').classList.add('hidden')}}
 async function submitCheckin(){if($('confirm-text').value.trim()!=='确认')return;try{const data=await jsonFetch('/api/checkin',{method:'POST',body:JSON.stringify({place:$('place').value,confirm:true})});const review=data.review;message('checkin-message','success','已提交',review?`复查：${text(review.shift)} ${text(review.clockTime)} ${text(review.state)}`:'复查暂无记录');closeModal();$('confirm-text').value='';$('checkin-confirm-button').disabled=true;state.preview=null;$('confirm-open').disabled=true;loadCheckin()}catch(error){message('checkin-message','danger','提交失败',error.message);closeModal()}}
+function currentAttendanceMonth(now){const value=new Date(now.getTime()-now.getTimezoneOffset()*60000);return `${value.getUTCFullYear()}-${String(value.getUTCMonth()+1).padStart(2,'0')}`}
+function reapplyPeople(people,label){const operators=(people?.operators||[]).map(item=>escapeHTML(text(item))).join('、');return operators?`${label}：${operators}`:escapeHTML(text(people?.status,'未核实'))}
+function renderReapply(report){
+ const rows=(report.rows||[]).map(row=>{
+  const status=row.status||'跳过';const pill=status==='可申请'?'ok':status==='失败'?'bad':status==='未确认'?'warn':'neutral';
+  return `<tr><td><div class="cell-main">${escapeHTML(text(row.date))}</div><div class="cell-sub">${escapeHTML(text(row.shift))}</div></td><td class="mono">${escapeHTML(text(row.time))}</td><td>${escapeHTML(text(row.reason))}</td><td><div>${reapplyPeople(row.approval,'审批人')}</div><div class="cell-sub">${reapplyPeople(row.cc,'抄送人')}</div></td><td>${escapeHTML(text(row.local_status))}</td><td><span class="pill ${pill}"><i aria-hidden="true"></i>${escapeHTML(status)}</span><div class="cell-sub">${escapeHTML(text(row.detail))}</div></td></tr>`;
+ });
+ setStrip('reapply-kpis',[{label:'可申请',value:report.ready||0,foot:'预检通过，未提交',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>'},{label:'跳过',value:report.skipped||0,foot:'不符合条件或已有记录',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v10H4z"/></svg>'},{label:'失败',value:report.failed||0,foot:'查询或预检未通过',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5M12 16h.01"/><circle cx="12" cy="12" r="9"/></svg>'},{label:'未确认',value:report.unconfirmed||0,foot:'需人工核实',small:true,icon:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 9v4M12 17h.01"/></svg>'}]);
+ $('reapply-count').textContent=`${rows.length} 条`;
+ $('reapply-pill').textContent='仅预检，未提交';$('reapply-pill').className='pill neutral';
+ $('reapply-table').innerHTML=`<table><thead><tr><th scope="col">日期 / 班次</th><th scope="col">正常时间</th><th scope="col">理由</th><th scope="col">审批 / 抄送</th><th scope="col">本机记录</th><th scope="col">预检状态</th></tr></thead><tbody>${rows.join('')||'<tr><td colspan="6">'+empty('','没有符合条件的缺卡记录')+'</td></tr>'}</tbody></table>`;
+ $('reapply-result').classList.remove('hidden');
+}
+async function doReapplyPreview(){
+ const button=$('reapply-preview');if(button.disabled)return;button.disabled=true;
+ $('reapply-kpis').innerHTML='';$('reapply-result').classList.add('hidden');$('reapply-table').innerHTML=skeleton();$('reapply-result').classList.remove('hidden');
+ try{
+  const data=await jsonFetch('/api/reapply-preview',{method:'POST',body:JSON.stringify({month:$('reapply-month').value,reason:$('reapply-reason').value})});
+  renderReapply(data.report||{});
+ }catch(error){
+  $('reapply-result').classList.add('hidden');$('reapply-kpis').innerHTML='';$('reapply-pill').textContent='失败';$('reapply-pill').className='pill bad';
+  message('reapply-message','danger',error.message.includes('未登录')?'未登录':'月度补卡预检失败',error.message);
+ }finally{button.disabled=false;loading('reapply',false)}
+}
+function resetReapply(){
+ $('reapply-month').value=currentAttendanceMonth(new Date());
+ $('reapply-reason').value='';$('reapply-kpis').innerHTML='';$('reapply-result').classList.add('hidden');
+ $('reapply-pill').textContent='未预检';$('reapply-pill').className='pill neutral';message('reapply-message','','','');
+}
 async function loadConfigs(){loading('configs',true);try{const data=await jsonFetch('/api/configs');state.configs=data.items||[];$('env-file').textContent=data.env_file||'~/.config/qmc/.env';const groups=[];state.configs.forEach(item=>{let group=groups.find(entry=>entry.name===item.group);if(!group){group={name:item.group,items:[]};groups.push(group)}group.items.push(item)});$('config-groups').innerHTML=groups.map(group=>{const rows=group.items.map(item=>`<tr><td class="mono">${escapeHTML(item.key)}</td><td>${escapeHTML(text(item.value,item.set?'（空）':'未设置'))}</td><td>${escapeHTML(text(item.description,''))}</td><td><span class="pill ${item.set?'ok':'neutral'}"><i aria-hidden="true"></i>${item.set?'已设置':'未设置'}</span></td><td><div class="cell-actions"><button class="btn small" type="button" data-edit-key="${escapeHTML(item.key)}">编辑</button></div></td></tr>`).join('');return `<div class="section config-table"><div class="section-head"><div><h2 class="section-title">${escapeHTML(group.name)}</h2><p class="section-desc">${group.items.length} 项</p></div></div><div class="section-table"><table><thead><tr><th>键</th><th>当前值</th><th>说明</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div></div>`}).join('');message('config-message','','','')}catch(error){$('config-groups').innerHTML='';message('config-message','danger','读取配置失败',error.message)}finally{loading('configs',false)}}
 function openConfigModal(key){const item=state.configs.find(i=>i.key===key);if(!item)return;$('config-edit-key').textContent=item.key;$('config-edit-value').value=item.set?item.value:'';$('config-overlay').classList.add('open');$('config-edit-value').focus()}
 function closeConfigModal(){$('config-overlay').classList.remove('open')}
@@ -492,12 +521,14 @@ async function loadContacts(){
   loading('contacts',false);
  }
 }
-function page(name,replace=false){showPage(name);const url=`${location.pathname}#${name}`;if(replace)history.replaceState(null,'',url);else history.pushState(null,'',url);if(name==='status')loadStatus();if(name==='login')loadLoginStatus();if(name==='checkin')loadCheckin();if(name==='contacts')loadContacts();if(name==='configs')loadConfigs();if(name==='schedule')loadSchedule()}
+function page(name,replace=false){showPage(name);const url=`${location.pathname}#${name}`;if(replace)history.replaceState(null,'',url);else history.pushState(null,'',url);if(name==='status')loadStatus();if(name==='login')loadLoginStatus();if(name==='checkin')loadCheckin();if(name==='reapply')resetReapply();if(name==='contacts')loadContacts();if(name==='configs')loadConfigs();if(name==='schedule')loadSchedule()}
 document.querySelectorAll('.nav button').forEach(item=>item.addEventListener('click',()=>page(item.dataset.page)));
 window.addEventListener('popstate',()=>{const name=location.hash.replace('#','');page(pages.includes(name)?name:'status',true)});
 $('status-refresh').addEventListener('click',loadStatus);
 $('contacts-refresh').addEventListener('click',loadContacts);
 $('place').addEventListener('change',renderCheckin);
+$('reapply-preview').addEventListener('click',doReapplyPreview);
+$('reapply-refresh').addEventListener('click',resetReapply);
 $('checkin-preview').addEventListener('click',doPreview);
 $('checkin-refresh').addEventListener('click',loadCheckin);
 $('confirm-open').addEventListener('click',openModal);

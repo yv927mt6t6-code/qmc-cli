@@ -97,9 +97,6 @@ func printCheckinRecords(state map[string]any, cfg *config.Config, ownDepartment
 	fmt.Printf("用户 %s（单位：%s<%s>，部门：%s<%s>）今日签到记录：\n",
 		profile.DisplayName(), api.OrDash(profile.Company), api.OrDash(profile.OrgID),
 		api.OrDash(profile.Depart), api.OrDash(profile.DepartID))
-	if profile.OrgID != "" {
-		fmt.Printf("  组织 id： %s\n", profile.OrgID)
-	}
 	if len(records) == 0 {
 		fmt.Println("  （今天还没有签到记录）")
 		return

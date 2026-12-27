@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ func TestLoginKeepsTokenWhenContactSyncFails(t *testing.T) {
 	server.loginForToken = func(*config.Config) (string, error) {
 		return "test-token", contacts.LoginError{Err: syncErr}
 	}
-	response := &responseRecorder{}
+	response := httptest.NewRecorder()
 	body := strings.NewReader(`{"user":"13800000000","password":"占位密码"}`)
 	request, err := http.NewRequest(http.MethodPost, "/api/login", body)
 	if err != nil {
@@ -25,19 +26,19 @@ func TestLoginKeepsTokenWhenContactSyncFails(t *testing.T) {
 	}
 	request.Header.Set("Content-Type", "application/json")
 	server.Handler().ServeHTTP(response, request)
-	if response.code != http.StatusOK {
-		t.Fatalf("同步失败时登录该返回 200，实际 %d：%s", response.code, response.body)
+	if response.Code != http.StatusOK {
+		t.Fatalf("同步失败时登录该返回 200，实际 %d：%s", response.Code, response.Body.String())
 	}
 	var payload struct {
 		LoggedIn         bool   `json:"loggedIn"`
 		ContactSynced    bool   `json:"contactSynced"`
 		ContactSyncError string `json:"contactSyncError"`
 	}
-	if err := json.Unmarshal([]byte(response.body), &payload); err != nil {
+	if err := json.Unmarshal([]byte(response.Body.String()), &payload); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := config.LoadFrom(server.cfg.EnvFile)
-	if err != nil || saved.Token != "test-token" || server.cfg.Token != saved.Token || strings.Contains(response.body, "示例同步失败") || strings.Contains(response.body, "test-token") {
+	if err != nil || saved.Token != "test-token" || server.cfg.Token != saved.Token || strings.Contains(response.Body.String(), "示例同步失败") || strings.Contains(response.Body.String(), "test-token") {
 		t.Fatal("应保存新 token，不回显底层错误或 token")
 	}
 	if !payload.LoggedIn {
@@ -56,7 +57,7 @@ func TestLoginReportsWrongPassword(t *testing.T) {
 	server.loginForToken = func(*config.Config) (string, error) {
 		return "", errors.New("密码不对")
 	}
-	response := &responseRecorder{}
+	response := httptest.NewRecorder()
 	body := strings.NewReader(`{"user":"13800000000","password":"错误密码"}`)
 	request, err := http.NewRequest(http.MethodPost, "/api/login", body)
 	if err != nil {
@@ -64,8 +65,8 @@ func TestLoginReportsWrongPassword(t *testing.T) {
 	}
 	request.Header.Set("Content-Type", "application/json")
 	server.Handler().ServeHTTP(response, request)
-	if response.code != http.StatusUnauthorized {
-		t.Fatalf("密码错该返回 401，实际 %d：%s", response.code, response.body)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("密码错该返回 401，实际 %d：%s", response.Code, response.Body.String())
 	}
 }
 
@@ -87,7 +88,7 @@ func TestConcurrentConfigAccess(test *testing.T) {
 		defer close(done)
 		for range 10 {
 			request, _ := http.NewRequest(http.MethodGet, "/api/configs", nil)
-			handler.ServeHTTP(&responseRecorder{}, request)
+			handler.ServeHTTP(httptest.NewRecorder(), request)
 		}
 	}()
 	for range 10 {

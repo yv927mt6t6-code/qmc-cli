@@ -263,7 +263,7 @@ func TestToolStatusIncludesProfileAndTodaySummary(t *testing.T) {
 		t.Fatalf("toolStatus 不该失败: %s", result)
 	}
 	for _, want := range []string{
-		"用户：张三（单位：示例科技<org-0001>",
+		"用户：张三（单位：示例科技，部门：接口技术部<->",
 		"接口技术部",
 		"今日还需要签到（下班未签）。",
 	} {
