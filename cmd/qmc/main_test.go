@@ -25,6 +25,65 @@ func TestParseFlagsReportsHelpRequest(t *testing.T) {
 	}
 }
 
+func TestReapplyReasonPresence(t *testing.T) {
+	for _, item := range []struct {
+		args   []string
+		set    bool
+		reason string
+	}{
+		{[]string{"--dry-run"}, false, ""},
+		{[]string{"--submit"}, false, ""},
+		{[]string{"--reason="}, true, ""},
+		{[]string{"--reason", ""}, true, ""},
+		{[]string{"--reason", "示例理由"}, true, "示例理由"},
+	} {
+		input := append([]string{"--date", "2026-01"}, item.args...)
+		flags, set := newFlagSet("reapply")
+		rest, err := parseFlags(flags, input)
+		options := set.options()
+		if err != nil || len(rest) != 0 || !validReapplyArgs(input, flags, options) ||
+			options.ReasonSet != item.set || options.Reason != item.reason {
+			t.Fatal("需要区分省略、显式空值和指定理由")
+		}
+	}
+}
+
+func TestReapplyMonthlyArguments(t *testing.T) {
+	valid := []string{"--date", "2026-01", "--reason", "示例理由"}
+	for _, extra := range [][]string{nil, {"--dry-run"}, {"--submit"}, {"--submit", "--dry-run", "--json"}} {
+		input := append(slices.Clone(valid), extra...)
+		flags, set := newFlagSet("reapply")
+		rest, err := parseFlags(flags, input)
+		options := set.options()
+		if err != nil || len(rest) != 0 || !validReapplyArgs(input, flags, options) ||
+			options.Submit != slices.Contains(extra, "--submit") || options.DryRun != slices.Contains(extra, "--dry-run") {
+			t.Fatal("合法月度参数未通过解析")
+		}
+	}
+	for _, extra := range [][]string{
+		{"--submit", "unexpected"}, {"--submit", "--subimt"}, {"--submit", "--submit"},
+		{"--submit", "--date=2026-02"}, {"--submit", "--time="}, {"--submit", "--preview=false"},
+		{"--submit", "--shift", "上班"}, {"--submit", "--confirm"}, {"-submit"}, {"--submit=true"},
+		{"--submit", "--dry-run=false"},
+	} {
+		input := append(slices.Clone(valid), extra...)
+		flags, set := newFlagSet("reapply")
+		rest, err := parseFlags(flags, input)
+		if err == nil && len(rest) == 0 && validReapplyArgs(input, flags, set.options()) {
+			t.Fatal("误写、重复或混用单日参数不能触发提交")
+		}
+	}
+	for _, input := range [][]string{
+		{"--date", "2026-01", "--reason", "--dry-run", "--submit"},
+		{"--date", "2026-01-01", "--reason", "示例", "--submit"},
+	} {
+		flags, set := newFlagSet("reapply")
+		if _, err := parseFlags(flags, input); err == nil && validReapplyArgs(input, flags, set.options()) {
+			t.Fatal("单日或缺少理由时不能启用提交")
+		}
+	}
+}
+
 func TestParseFlagsStillRejectsUnknownFlag(t *testing.T) {
 	flags, _ := newFlagSet("auto")
 	_, err := parseFlags(flags, []string{"--not-a-flag"})
@@ -169,6 +228,7 @@ var documentedCommands = map[string][]string{
 	"checkin":     {"at", "dry-run", "verbose"},
 	"list":        {"json", "no-probe", "use", "verbose"},
 	"contacts":    {"dept", "search", "lookup-phone", "recursive", "refresh", "json", "show-phone", "sync-phones", "verbose"},
+	"reapply":     {"date", "shift", "time", "reason", "form-model", "fetch-form", "preview", "process-code", "node-dtos", "confirm", "submit", "dry-run", "json", "verbose"},
 	"configs":     {"json", "set", "show-secrets", "verbose"},
 	"mcp-serve":   {"read-only", "verbose"},
 	"schedule":    {"at", "force", "verbose"},

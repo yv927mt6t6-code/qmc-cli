@@ -18,6 +18,14 @@ import (
 )
 
 const (
+	ReapplyFormModelPath = "/iwork-oa-platform/formModel/v2/getForm"
+	ReapplyPreviewPath   = "/iwork-oa-platform/formData/preview"
+	ReapplySubmitPath    = "/iwork-oa-platform/formData/submit"
+	ReapplyFormPage      = "https://imzyy.zdxlz.com/oa-web-app/ApplymobileForm"
+	ReapplyFormCode      = "bukashenqing"
+)
+
+const (
 	OAAPIBase           = "https://imzyy.zdxlz.com/oa-api"
 	OAuthTokenPath      = "/iwork-client-server/oauth/oauth/token"
 	ClockSubmitPath     = "/iwork-attendance/att/app/clock/submit"

@@ -28,4 +28,16 @@ type Options struct {
 	ReadOnly      bool
 	Month         string
 	SkipDetails   bool
+	Date          string
+	Shift         string
+	ShiftTime     string
+	Reason        string
+	ReasonSet     bool
+	FormModel     string
+	FetchForm     bool
+	Preview       bool
+	ProcessCode   string
+	NodeDtos      string
+	Confirm       bool
+	Submit        bool
 }

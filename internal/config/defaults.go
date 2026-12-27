@@ -29,3 +29,12 @@ const (
 
 // DefaultNotifyChannel 是默认的通知渠道：.env 里没写 NOTIFY_CHANNEL 时用它。
 const DefaultNotifyChannel = ChannelTelegram
+
+const DefaultMonthlyReapplyReason = "忘打卡"
+
+// DefaultOnDutyTime / DefaultOffDutyTime 是补卡时用的缺省正常时间，格式「时:分」。
+// 服务端记录里的真实正常时间以考勤记录为准；没指定 --time 时才用这里的兜底值。
+const (
+	DefaultOnDutyTime  = "08:30"
+	DefaultOffDutyTime = "17:30"
+)
