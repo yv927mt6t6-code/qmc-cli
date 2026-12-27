@@ -94,50 +94,29 @@ func censusCount(value any) *int {
 	return &count
 }
 
-func ParseCensusDetails(groups []any, month string, now time.Time) ([]CensusDetail, *CensusMonthStats) {
-	start, err := time.ParseInLocation("2006-01", month, now.Location())
-	if err != nil {
-		return nil, nil
-	}
-	end := start.AddDate(0, 1, 0)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	if today.Before(end) {
-		end = today
-	}
-	if !start.Before(end) {
-		return nil, nil
-	}
+type censusEntry struct {
+	state int
+	id    string
+	slot  MissingSlot
+}
 
-	first, limit := start.Format(time.DateOnly), end.Format(time.DateOnly)
-	days := make(map[string][]int)
-	for _, group := range groups {
-		items, grouped := group.([]any)
-		if !grouped {
-			items = []any{group}
-		}
-		for _, item := range items {
-			day, _ := item.(map[string]any)
-			date, _ := day["dayOfMonth"].(string)
-			if date < first || date >= limit || censusCode(day["preOrNext"]) != 2 || isTrue(day["today"]) {
-				continue
-			}
-			states, ok := censusStates(day)
-			if !ok {
-				return nil, nil
-			}
-			if previous, exists := days[date]; exists && !slices.Equal(previous, states) {
-				return nil, nil
-			}
-			days[date] = states
-		}
+type censusCalendarDay struct {
+	date    string
+	entries []censusEntry
+}
+
+func ParseCensusDetails(groups []any, month string, now time.Time) ([]CensusDetail, *CensusMonthStats) {
+	calendar, complete := censusCalendar(groups, month, now, false)
+	if !complete || len(calendar) == 0 {
+		return nil, nil
 	}
-	stats := &CensusMonthStats{Through: end.AddDate(0, 0, -1).Format(time.DateOnly)}
+	stats := &CensusMonthStats{Through: calendar[len(calendar)-1].date}
 	var details []CensusDetail
-	for current := start; current.Before(end); current = current.AddDate(0, 0, 1) {
-		date := current.Format(time.DateOnly)
-		states, ok := days[date]
-		if !ok {
-			return nil, nil
+	for _, day := range calendar {
+		date := day.date
+		states := make([]int, 0, len(day.entries))
+		for _, entry := range day.entries {
+			states = append(states, entry.state)
 		}
 		if len(states) == 0 {
 			continue
@@ -165,13 +144,62 @@ func ParseCensusDetails(groups []any, month string, now time.Time) ([]CensusDeta
 	return details, stats
 }
 
-func censusStates(day map[string]any) ([]int, bool) {
+func censusCalendar(groups []any, month string, now time.Time, monthly bool) ([]censusCalendarDay, bool) {
+	start, err := time.ParseInLocation("2006-01", month, now.Location())
+	if err != nil {
+		return nil, false
+	}
+	end := start.AddDate(0, 1, 0)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	if today.Before(end) {
+		end = today
+	}
+	if !start.Before(end) {
+		return nil, false
+	}
+
+	first, limit := start.Format(time.DateOnly), end.Format(time.DateOnly)
+	days := make(map[string][]censusEntry)
+	for _, group := range groups {
+		items, grouped := group.([]any)
+		if !grouped {
+			items = []any{group}
+		}
+		for _, item := range items {
+			day, _ := item.(map[string]any)
+			date, _ := day["dayOfMonth"].(string)
+			if date < first || date >= limit || censusCode(day["preOrNext"]) != 2 || isTrue(day["today"]) {
+				continue
+			}
+			states, ok := censusEntries(day, monthly)
+			if !ok {
+				return nil, false
+			}
+			if previous, exists := days[date]; exists && !slices.Equal(previous, states) {
+				return nil, false
+			}
+			days[date] = states
+		}
+	}
+	var calendar []censusCalendarDay
+	for current := start; current.Before(end); current = current.AddDate(0, 0, 1) {
+		date := current.Format(time.DateOnly)
+		entries, ok := days[date]
+		if !ok {
+			return nil, false
+		}
+		calendar = append(calendar, censusCalendarDay{date: date, entries: entries})
+	}
+	return calendar, true
+}
+
+func censusEntries(day map[string]any, monthly bool) ([]censusEntry, bool) {
 	shifts, ok := day["attShiftInfoList"].([]any)
 	if !ok {
 		return nil, false
 	}
-	var states []int
-	seen := make(map[string]int)
+	var states []censusEntry
+	seen := make(map[string]censusEntry)
 	for _, item := range shifts {
 		shift, _ := item.(map[string]any)
 		times, _ := shift["times"].([]any)
@@ -184,8 +212,8 @@ func censusStates(day map[string]any) ([]int, bool) {
 			if len(nodes) == 0 {
 				return nil, false
 			}
-			for _, entry := range nodes {
-				node, _ := entry.(map[string]any)
+			for _, raw := range nodes {
+				node, _ := raw.(map[string]any)
 				required := censusCode(node["isNeedclock"])
 				if required == 0 {
 					continue
@@ -197,20 +225,28 @@ func censusStates(day map[string]any) ([]int, bool) {
 				switch state {
 				case ClockSuccess, ClockLate, ClockLeaveEarly, ClockMissingCard, ClockCorrection,
 					ClockAskForLeave, ClockGoOut, ClockBusinessTrip, ClockField:
+				case ClockNotClockedIn, ClockToBeEffective, ClockInvalid:
+					if !monthly {
+						return nil, false
+					}
 				default:
 					return nil, false
 				}
 				id, _ := node["id"].(string)
+				entry := censusEntry{state: state}
+				if monthly {
+					entry = monthlyEntry(node, id, state)
+				}
 				if id != "" {
 					if previous, exists := seen[id]; exists {
-						if previous != state {
+						if previous != entry {
 							return nil, false
 						}
 						continue
 					}
-					seen[id] = state
+					seen[id] = entry
 				}
-				states = append(states, state)
+				states = append(states, entry)
 			}
 		}
 	}
@@ -219,12 +255,12 @@ func censusStates(day map[string]any) ([]int, bool) {
 
 func censusCode(value any) int {
 	if number, ok := value.(float64); ok && number != float64(int(number)) {
-		return -1
+		return -2
 	}
 	if code := optionalInt(value); code != nil {
 		return *code
 	}
-	return -1
+	return -2
 }
 
 // optionalInt 缺字段返回 nil；数字认整型与浮点。

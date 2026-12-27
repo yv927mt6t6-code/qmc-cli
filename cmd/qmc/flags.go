@@ -3,8 +3,10 @@ package main
 import (
 	"flag"
 	"io"
+	"strings"
 
 	"qmc-attendance/internal/cli"
+	"qmc-attendance/internal/config"
 )
 
 // knownCommands 是全部子命令，顺序按用途分组。
@@ -13,6 +15,7 @@ var knownCommands = []string{
 	"auto", "checkin",
 	"doctor", "status", "list", "contacts",
 	"attendance",
+	"reapply",
 	"configs",
 	"login",
 	"notify-test", "schedule", "version",
@@ -36,6 +39,7 @@ var removedCommands = map[string]string{
 
 // commandNotes 是某些子命令需要额外补一句的话。
 var commandNotes = map[string]string{
+	"reapply": "月度预检会联网发送时间和理由，本地结果含理由与人员显示名。仅月度 --submit 可进入正式模式，--dry-run 优先。月报尚不能确认未申请，当前逐条阻止提交。本机无记录不代表尚未申请，已提交不代表审批通过。单日模式不能提交。",
 	"schedule": "定时任务的后端按操作系统自动选：macOS 用 launchd，Linux 用 systemd timer" +
 		"（机器上没有 systemd 就退回 crontab），Windows 用「任务计划程序」，其它 POSIX 用 crontab。",
 }
@@ -81,6 +85,17 @@ type flagSet struct {
 	readOnly      *bool
 	month         *string
 	noDetails     *bool
+	date          *string
+	shift         *string
+	shiftTime     *string
+	reason        *string
+	formModel     *string
+	fetchForm     *bool
+	preview       *bool
+	processCode   *string
+	nodeDtos      *string
+	confirm       *bool
+	submit        *bool
 }
 
 // newFlagSet 按子命令注册 flag。
@@ -143,6 +158,25 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.noDetails = flags.Bool("no-details", false, "只看统计汇总，不查每日明细")
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "reapply":
+		set.date = flags.String("date", "", "YYYY-MM 按月联网查询和预检；YYYY-MM-DD 单日演练")
+		set.shift = flags.String("shift", "", "补哪个场次：上班 / 下班")
+		set.shiftTime = flags.String("time", "", "补卡时间（HH:MM，即当天这个场次的正常时间；省略用缺省值）")
+		flags.Func("reason", "补卡理由（月度可选，默认「"+config.DefaultMonthlyReapplyReason+"」；显式指定须为非空单行，最多 1000 字；联网预检会发送理由）", func(reason string) error {
+			set.reason = &reason
+			return nil
+		})
+		set.formModel = flags.String("form-model", "", "本地导出的补卡表单定义 JSON（离线；与 --fetch-form 互斥）")
+		set.fetchForm = flags.Bool("fetch-form", false, "用现有登录态只读拉一次表单定义 getForm（只读，不是申请；与 --form-model 互斥）")
+		set.preview = flags.Bool("preview", false, "显式发一次 formData/preview：提交前的校验与审批流程预览（不产生补卡申请记录）")
+		set.processCode = flags.String("process-code", "", "单日离线演练用的流程编码（未核实）")
+		set.nodeDtos = flags.String("node-dtos", "", "单日离线演练用的审批流节点 JSON 文件（未核实）")
+		set.confirm = flags.Bool("confirm", false, "组装并打印加密后的请求体（只打印密文，不回显表单与凭据；本阶段绝不提交）")
+		set.submit = flags.Bool("submit", false, "仅 YYYY-MM：真实提交逐条预检通过的申请（默认不提交）")
+		set.dryRun = flags.Bool("dry-run", false, "优先于 --submit 和 --confirm；月度仍联网预检，绝不提交")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "configs":
@@ -249,10 +283,78 @@ func (s *flagSet) options() cli.Options {
 	if s.noDetails != nil {
 		options.SkipDetails = *s.noDetails
 	}
+	if s.date != nil {
+		options.Date = *s.date
+	}
+	if s.shift != nil {
+		options.Shift = *s.shift
+	}
+	if s.shiftTime != nil {
+		options.ShiftTime = *s.shiftTime
+	}
+	if s.reason != nil {
+		options.Reason = *s.reason
+		options.ReasonSet = true
+	}
+	if s.formModel != nil {
+		options.FormModel = *s.formModel
+	}
+	if s.fetchForm != nil {
+		options.FetchForm = *s.fetchForm
+	}
+	if s.preview != nil {
+		options.Preview = *s.preview
+	}
+	if s.processCode != nil {
+		options.ProcessCode = *s.processCode
+	}
+	if s.nodeDtos != nil {
+		options.NodeDtos = *s.nodeDtos
+	}
+	if s.confirm != nil {
+		options.Confirm = *s.confirm
+	}
+	if s.submit != nil {
+		options.Submit = *s.submit
+	}
 	return options
 }
 
 // verboseEnabled 报告是否要输出更多过程信息。
 func (s *flagSet) verboseEnabled() bool {
 	return s.verbose != nil && *s.verbose
+}
+
+func validReapplyArgs(args []string, flags *flag.FlagSet, options cli.Options) bool {
+	monthly := len(options.Date) == len("2006-01")
+	seen := make(map[string]bool)
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		name, _, inline := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
+		item := flags.Lookup(name)
+		if item == nil || seen[name] || !strings.HasPrefix(arg, "-") {
+			return false
+		}
+		seen[name] = true
+		if monthly {
+			if name == "dry-run" && inline {
+				return false
+			}
+			switch name {
+			case "date", "reason", "json", "verbose", "dry-run", "submit":
+			default:
+				return false
+			}
+		}
+		if name == "submit" && (!monthly || arg != "--submit") {
+			return false
+		}
+		if _, boolean := item.Value.(interface{ IsBoolFlag() bool }); !boolean && !inline {
+			index++
+			if index >= len(args) || strings.HasPrefix(args[index], "-") {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -35,7 +35,9 @@ var newAESKey = generateAESKey
 
 // encryptedRequest 组装一次「AES 加密 + X-Sign 签名」的请求，
 // 返回会话密钥、请求体和请求头。
-func (c *AttendanceClient) encryptedRequest(payload map[string]any, referer string) (string, string, map[string]string, error) {
+// payload 用 any：考勤接口传 map[string]any，补卡表单那边传结构体，
+// 结构体的字段顺序就是提交给服务端的 JSON 顺序。
+func (c *AttendanceClient) encryptedRequest(payload any, referer string) (string, string, map[string]string, error) {
 	aesKey, err := newAESKey()
 	if err != nil {
 		return "", "", nil, fmt.Errorf("生成会话密钥失败: %w", err)
@@ -89,7 +91,11 @@ func (c *AttendanceClient) post(path string, payload map[string]any) (map[string
 		base = OAAPIBase
 	}
 	endpoint := base + path
-	status, _, data, err := c.http.DoJSON(http.MethodPost, endpoint, headers, nil, rawBody)
+	send := c.http.DoJSON
+	if path == CensusMonthEvPath {
+		send = c.http.DoNoRedirect
+	}
+	status, _, data, err := send(http.MethodPost, endpoint, headers, nil, rawBody)
 	if err != nil {
 		return nil, newAPIError(fmt.Sprintf("请求 %s 失败: %v", endpoint, err))
 	}

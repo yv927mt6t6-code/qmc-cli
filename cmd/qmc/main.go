@@ -78,11 +78,19 @@ func run(args []string) int {
 	}
 
 	flags, set := newFlagSet(command)
-	positional, err := parseFlags(flags, normalizeSetArgs(args[1:]))
+	input := args[1:]
+	if command != "reapply" {
+		input = normalizeSetArgs(input)
+	}
+	positional, err := parseFlags(flags, input)
 	if err != nil {
 		if errors.Is(err, errHelp) {
 			commandUsageTo(os.Stdout, command, flags)
 			return 0
+		}
+		if command == "reapply" {
+			fmt.Fprintln(os.Stderr, "补卡参数错误，未提交")
+			return 2
 		}
 		fmt.Fprintf(os.Stderr, "参数错误：%v\n", err)
 		commandUsageTo(os.Stderr, command, flags)
@@ -92,6 +100,10 @@ func run(args []string) int {
 
 	options := set.options()
 	remaining := positional
+	if command == "reapply" && (len(remaining) != 0 || !validReapplyArgs(input, flags, options)) {
+		fmt.Fprintln(os.Stderr, "补卡参数错误：检查重复参数、日期及月度与单日选项，未提交")
+		return 2
+	}
 	if (command == "auto" || command == "checkin" || command == "notify-test" || command == "mcp-serve") && len(remaining) > 0 {
 		fmt.Fprintln(os.Stderr, "参数错误：该命令不接受位置参数")
 		return 2
@@ -129,6 +141,9 @@ func run(args []string) int {
 
 	case "attendance":
 		return cli.RunAttendance(cfg, options)
+
+	case "reapply":
+		return cli.RunReapply(cfg, options)
 
 	case "contacts":
 		return cli.RunContacts(cfg, options)
@@ -202,6 +217,14 @@ func usageTo(writer io.Writer) {
   qmc attendance       看个人月度考勤统计（--month 2026-12 指定月份，省略为当前月）
   qmc contacts         看联系人部门树（--dept 看某个部门，--search 搜人，--lookup-phone 按手机号精确反查）
   qmc contacts --sync-phones  批量补齐缺失手机号（每次请求间隔 2 秒）
+
+补卡申请：
+  qmc reapply --date 2026-01 --dry-run                   联网查缺卡和逐条预检，默认不提交
+  月度可省略 --reason，默认使用「`+config.DefaultMonthlyReapplyReason+`」
+  qmc reapply --date 2026-01 --reason 示例理由 --submit    真实提交符合条件的申请，--dry-run 优先
+  本机无记录不代表未申请；月报尚不能确认未申请，当前逐条阻止提交
+  qmc reapply --date 2026-01-15 --shift 上班 --reason 示例理由 --form-model <表单定义.json>
+  单日模式只演练：--fetch-form 只读获取表单，--preview 联网预检，--confirm 只在本地组装密文
 
 配置：
   qmc configs          看 .env 里的配置项
