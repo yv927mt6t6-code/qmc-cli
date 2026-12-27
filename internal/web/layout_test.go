@@ -22,6 +22,12 @@ func TestStaticPageMaintainsUniformVerticalSpacing(t *testing.T) {
 	if strings.Contains(source, ".page>.section+.section") {
 		t.Fatal("旧的顶层相邻选择器只覆盖部分卡片，会让配置清单与分组卡片相邻挤压")
 	}
+	if strings.Contains(source, ".status-body") {
+		t.Fatal("状态容器只有 id，旧 class 选择器不会生效，会让考勤点卡片与上方卡片挤在一起")
+	}
+	if !strings.Contains(source, "#status-body>.section{margin-top:24px}") {
+		t.Fatal("状态页相邻卡片未统一使用 24px 垂直间距")
+	}
 	for _, expected := range []string{`id="page-configs"`, `id="config-groups"`, `id="config-message"`} {
 		if !strings.Contains(source, expected) {
 			t.Fatalf("配置页缺关键布局节点：%s", expected)
