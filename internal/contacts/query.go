@@ -82,6 +82,7 @@ type Person struct {
 	UserName    string
 	ContactName string
 	PhoneNumber string
+	EncryptFlag bool
 	Departments []Membership
 }
 
@@ -272,7 +273,7 @@ func (r snapshotReader) tableExists(name string) (bool, error) {
 
 func (r snapshotReader) loadPeople() ([]Person, error) {
 	rows, err := r.db.Query(`SELECT COALESCE(contact_id, ''), COALESCE(user_name, ''),
-		COALESCE(contact_name, ''), COALESCE(phone_number, '') FROM contacts`)
+		COALESCE(contact_name, ''), COALESCE(phone_number, ''), COALESCE(encrypt_flag, false) FROM contacts`)
 	if err != nil {
 		return nil, fmt.Errorf("读取联系人失败: %w", err)
 	}
@@ -280,7 +281,7 @@ func (r snapshotReader) loadPeople() ([]Person, error) {
 	result := []Person{}
 	for rows.Next() {
 		var item Person
-		if err := rows.Scan(&item.ContactID, &item.UserName, &item.ContactName, &item.PhoneNumber); err != nil {
+		if err := rows.Scan(&item.ContactID, &item.UserName, &item.ContactName, &item.PhoneNumber, &item.EncryptFlag); err != nil {
 			return nil, fmt.Errorf("读取联系人失败: %w", err)
 		}
 		if item.ContactID == "" {

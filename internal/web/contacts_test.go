@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -116,54 +117,156 @@ func TestContactsMissingAndInvalidDatabase(test *testing.T) {
 	}
 }
 
-func TestWebPhoneOnDemand(test *testing.T) {
-	cfg := testConfig(test, "")
-	store, err := contacts.OpenStore(cfg.EnvFile)
+func phoneServer(t *testing.T) *Server {
+	t.Helper()
+	cfg := testConfig(t, "QMC_PHONE=13800000000\nQMC_OWN_CONTACT_ID=self\nQMC_ORG_ID=org\n")
+	store, err := contacts.OpenStore(cfg.ContactPath())
 	if err != nil {
-		test.Fatal(err)
+		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.ReplaceAll([]contacts.Contact{{ContactID: "new", UserName: "示例甲"}, {ContactID: "known", PhoneNumber: "13800000012"}}, nil, nil); err != nil {
-		test.Fatal(err)
+	people := []contacts.Contact{
+		{ContactID: "self", UserName: "张三", PhoneNumber: cfg.Phone},
+		{ContactID: "known", UserName: "李四", PhoneNumber: "13800000012"},
+		{ContactID: "new", UserName: "王五"},
+		{ContactID: "hidden", UserName: "示例甲"},
+		{ContactID: "empty", UserName: "示例乙"},
+		{ContactID: "retry", UserName: "示例丙"},
+		{ContactID: "outside"},
 	}
-	server := NewServer(cfg, "test")
-	prepared, calls := 0, 0
-	server.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
-		prepared++
+	departments := []contacts.Department{{DepartmentID: "org", DepartmentName: "示例公司"}, {DepartmentID: "team", ParentID: "org", DepartmentName: "示例小组"}}
+	members := map[string][]contacts.Membership{}
+	for _, person := range people {
+		if person.ContactID != "outside" {
+			members[person.ContactID] = []contacts.Membership{{DepartmentID: "team"}}
+		}
+	}
+	members["self"] = []contacts.Membership{{DepartmentID: "org"}}
+	if err := store.ReplaceAll(people, departments, members); err != nil {
+		t.Fatal(err)
+	}
+	return NewServer(cfg, "test")
+}
+
+func directoryKey(t *testing.T, s *Server) string {
+	t.Helper()
+	response := getContacts(t, s)
+	var result struct{ Scope string }
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Scope == "" || strings.Contains(response.Body.String(), "138000000") {
+		t.Fatal("列表必须绑定账号并始终脱敏")
+	}
+	return result.Scope
+}
+
+func phoneAction(t *testing.T, s *Server, key, id, action string, status int) string {
+	t.Helper()
+	body, _ := json.Marshal(phoneRequest{Scope: key, ID: id, Action: action})
+	req := httptest.NewRequest(http.MethodPost, "/api/contacts/phone", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, req)
+	if res.Code != status || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%s %s 状态码 %d，期望 %d 或响应允许缓存", id, action, res.Code, status)
+	}
+	if (status != 200 || action != "reveal") && strings.Contains(res.Body.String(), "138000000") {
+		t.Fatal("未授权操作泄露号码")
+	}
+	return res.Body.String()
+}
+
+func TestWebPhoneOnDemand(t *testing.T) {
+	s := phoneServer(t)
+	calls := 0
+	s.prepareDetails = func(cfg *config.Config) (contacts.FetchUserDetailFunc, error) {
+		calls++
 		return func(id string) (*contacts.UserDetail, error) {
-			calls++
 			if id != "new" {
-				test.Fatal("不应查已有号码")
+				t.Fatal("只允许获取选中联系人")
 			}
-			return &contacts.UserDetail{UserID: id, Phone: "13800000011"}, nil
+			return &contacts.UserDetail{UserID: id, OrgID: "org", PhoneNumber: "13800000011"}, nil
 		}, nil
 	}
-	getDirectory := func(query string) string {
-		request, err := http.NewRequest(http.MethodGet, "/api/contacts"+query, nil)
-		if err != nil {
-			test.Fatal(err)
-		}
-		response := httptest.NewRecorder()
-		server.Handler().ServeHTTP(response, request)
-		if response.Code != http.StatusOK {
-			test.Fatal("目录查询失败")
-		}
-		return response.Body.String()
-	}
-	if !strings.Contains(getDirectory("?show_phone=true"), "138****0012") {
-		test.Fatal("缺本人 ID 时仍须打码")
-	}
-	cfg.OwnContactID = "self"
-	if !strings.Contains(getDirectory(""), "138****0012") || prepared != 0 {
-		test.Fatal("默认查目录不登录")
+	key := directoryKey(t, s)
+	phoneAction(t, s, key, "outside", "fetch", 403)
+	phoneAction(t, s, key, "unknown", "fetch", 403)
+	phoneAction(t, s, key, "new", "reveal", 403)
+	phoneAction(t, s, key, "known", "fetch", 200)
+	if calls != 0 {
+		t.Fatal("不应自动获取")
 	}
 	for range 2 {
-		body := getDirectory("?show_phone=true")
-		if !strings.Contains(body, "13800000011") || !strings.Contains(body, "13800000012") || calls != 1 || prepared != 1 {
-			test.Fatal("显式显示时仅补缺失号码并缓存")
+		if !strings.Contains(phoneAction(t, s, key, "new", "fetch", 200), "138****0011") || calls != 1 {
+			t.Fatal("单人获取应脱敏并复用缓存")
 		}
 	}
-	if !strings.Contains(getDirectory(""), "138****0011") {
-		test.Fatal("缓存号码默认仍打码")
+	if !strings.Contains(getContacts(t, s).Body.String(), "138****0011") {
+		t.Fatal("缓存未生效")
+	}
+	body := phoneAction(t, s, key, "new", "reveal", 200)
+	if !strings.Contains(body, "13800000011") || strings.Contains(body, "13800000012") {
+		t.Fatal("只能显示选中号码")
+	}
+	for _, body := range []string{`{}`, `{"action":"fetch","id":"new","org":"org"}`, `{"action":"all","id":"new"}`} {
+		if code, _ := postJSONToMux(t, s.Handler(), "/api/contacts/phone", body); code != 400 {
+			t.Fatal("应拒绝无效请求")
+		}
+	}
+	s.cfg.OwnContactID = "known"
+	phoneAction(t, s, directoryKey(t, s), "known", "reveal", 403)
+	s.cfg.OwnContactID = ""
+	phoneAction(t, s, key, "known", "reveal", 409)
+	phoneAction(t, s, directoryKey(t, s), "known", "reveal", 403)
+	s.cfg.OwnContactID = "self"
+	s.cfg.OrgID = "other"
+	phoneAction(t, s, directoryKey(t, s), "known", "reveal", 403)
+}
+
+func TestWebPhonePrivacy(t *testing.T) {
+	s := phoneServer(t)
+	key := directoryKey(t, s)
+	for _, tc := range []struct {
+		detail *contacts.UserDetail
+		err    error
+		status int
+	}{
+		{nil, errors.New("13800000011"), 502},
+		{nil, contacts.ErrDetailForbidden, 403},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org"}, nil, 404},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org", HidePhone: "138****0011", Phone: "13800000011"}, nil, 403},
+		{&contacts.UserDetail{UserID: "new", OrgID: "org", EncryptFlag: true, Phone: "13800000011"}, nil, 403},
+		{&contacts.UserDetail{UserID: "new", OrgID: "other", Phone: "13800000011"}, nil, 403},
+		{&contacts.UserDetail{UserID: "other", OrgID: "org", Phone: "13800000011"}, nil, 403},
+	} {
+		s.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
+			return func(string) (*contacts.UserDetail, error) { return tc.detail, tc.err }, nil
+		}
+		phoneAction(t, s, key, "new", "fetch", tc.status)
+		phoneAction(t, s, key, "new", "reveal", 403)
+	}
+	s.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
+		return func(string) (*contacts.UserDetail, error) {
+			if err := s.cfg.Apply(map[string]string{"QMC_PHONE": "13800000002"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			return &contacts.UserDetail{UserID: "new", OrgID: "org", Phone: "13800000011"}, nil
+		}, nil
+	}
+	phoneAction(t, s, key, "new", "fetch", 409)
+	phoneAction(t, s, key, "known", "reveal", 409)
+	if _, err := os.Stat(contacts.DataPath(s.cfg.ContactPath())); !os.IsNotExist(err) {
+		t.Fatal("不应写入新账号")
+	}
+}
+
+func TestWebPhoneRejectsCrossOrigin(t *testing.T) {
+	s := phoneServer(t)
+	body, _ := json.Marshal(phoneRequest{Scope: directoryKey(t, s), ID: "known", Action: "reveal"})
+	req := httptest.NewRequest(http.MethodPost, "/api/contacts/phone", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	res := httptest.NewRecorder()
+	s.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("应拒绝跨站显示号码并禁止缓存")
 	}
 }

@@ -1,0 +1,185 @@
+package web
+
+import (
+	"crypto/rand"
+	"errors"
+	"mime"
+	"net/http"
+	"strings"
+
+	"qmc-attendance/internal/api"
+	"qmc-attendance/internal/contacts"
+)
+
+func (server *Server) readDirectory(writer http.ResponseWriter) *contacts.Snapshot {
+	reader, err := contacts.OpenReader(server.cfg.ContactPath())
+	if errors.Is(err, contacts.ErrNoData) {
+		writeError(writer, http.StatusNotFound, "暂无通讯录数据，请先运行 qmc login 或 qmc contacts --refresh")
+		return nil
+	}
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, "打开本地通讯录失败")
+		return nil
+	}
+	defer reader.Close()
+	snapshot, err := reader.Load()
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, "读取本地通讯录失败")
+		return nil
+	}
+	return snapshot
+}
+
+// 列表与后续单人操作绑定同一身份。只向浏览器发送随机标识。
+type directoryScope struct {
+	path, org, self, key string
+}
+
+func (s *Server) directoryKey() string {
+	cfg := s.cfg
+	path := cfg.ContactPath()
+	if s.directory.path != path || s.directory.org != cfg.OrgID || s.directory.self != cfg.OwnContactID || s.directory.key == "" {
+		s.directory = directoryScope{path, cfg.OrgID, cfg.OwnContactID, rand.Text()}
+	}
+	return s.directory.key
+}
+
+func (s *Server) handleContacts(w http.ResponseWriter, r *http.Request) {
+	snapshot := s.readDirectory(w)
+	if snapshot == nil {
+		return
+	}
+	payload := snapshot.DirectoryPayload(false)
+	payload["scope"] = s.directoryKey()
+	writeJSON(w, http.StatusOK, payload)
+}
+
+type phoneRequest struct {
+	Scope  string `json:"scope"`
+	ID     string `json:"id"`
+	Action string `json:"action"`
+}
+
+const phoneDenied = "无权查看该联系人的手机号"
+const directoryChanged = "账号或通讯录已变化，请刷新组织架构"
+
+// 同步时主组织就是部门树的根，未分配部门的联系人也会挂到根上。
+func (s *Server) phoneMember(snapshot *contacts.Snapshot, id string) (contacts.Person, bool) {
+	roots := snapshot.Tree()
+	if len(roots) != 1 || roots[0].DepartmentID != s.cfg.OrgID {
+		return contacts.Person{}, false
+	}
+	var target contacts.Person
+	var selfFound bool
+	for _, person := range snapshot.MembersOf(s.cfg.OrgID, true) {
+		if person.ContactID == s.cfg.OwnContactID {
+			selfPhone := strings.TrimSpace(person.PhoneNumber)
+			selfFound = selfPhone == "" || selfPhone == strings.TrimSpace(s.cfg.Phone) || selfPhone == contacts.MaskPhone(s.cfg.Phone)
+		}
+		if person.ContactID == id {
+			target = person
+		}
+	}
+	return target, selfFound && target.ContactID != "" && !target.EncryptFlag
+}
+
+func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
+	var req phoneRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if r.URL.RawQuery != "" || err != nil || mediaType != "application/json" ||
+		decodeJSON(r, &req) != nil || strings.TrimSpace(req.ID) == "" || (req.Action != "fetch" && req.Action != "reveal") {
+		writeError(w, http.StatusBadRequest, "请指定单个联系人和有效操作")
+		return
+	}
+	if req.Scope != s.directoryKey() {
+		writeError(w, http.StatusConflict, directoryChanged)
+		return
+	}
+	if strings.TrimSpace(s.cfg.Phone) == "" || strings.TrimSpace(s.cfg.OrgID) == "" || strings.TrimSpace(s.cfg.OwnContactID) == "" {
+		writeError(w, http.StatusForbidden, "请先登录并配置组织和本人联系人 ID")
+		return
+	}
+	snapshot := s.readDirectory(w)
+	if snapshot == nil {
+		return
+	}
+	person, ok := s.phoneMember(snapshot, req.ID)
+	if !ok {
+		writeError(w, http.StatusForbidden, phoneDenied)
+		return
+	}
+	phone := strings.TrimSpace(person.PhoneNumber)
+	if req.Action == "reveal" {
+		if phone == "" || strings.Contains(phone, "*") {
+			writeError(w, http.StatusForbidden, phoneDenied)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"phone": phone})
+		return
+	}
+	if phone == "" {
+		phone = s.fetchPhone(w, r, req)
+		if phone == "" {
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"phone": contacts.MaskPhone(phone)})
+}
+
+func (s *Server) fetchPhone(w http.ResponseWriter, r *http.Request, req phoneRequest) string {
+	cfg := *s.cfg
+	fetch, err := s.prepareDetails(&cfg)
+	if err != nil || fetch == nil {
+		writeError(w, http.StatusUnauthorized, "无法获取手机号，请检查登录账号和密码")
+		return ""
+	}
+	detail, err := fetch(req.ID)
+	// 详情请求期间，另一个进程可能切换账号或刷新通讯录。
+	if r.Context().Err() != nil {
+		return ""
+	}
+	if s.cfg.Refresh() != nil || req.Scope != s.directoryKey() {
+		writeError(w, http.StatusConflict, directoryChanged)
+		return ""
+	}
+	if errors.Is(err, contacts.ErrDetailForbidden) || errors.Is(err, api.ErrSealForbidden) {
+		writeError(w, http.StatusForbidden, phoneDenied)
+		return ""
+	}
+	if err != nil || detail == nil {
+		writeError(w, http.StatusBadGateway, "获取手机号失败，请稍后重试")
+		return ""
+	}
+	if detail.UserID != req.ID || detail.OrgID != s.cfg.OrgID || detail.EncryptFlag {
+		writeError(w, http.StatusForbidden, phoneDenied)
+		return ""
+	}
+	phone := strings.TrimSpace(detail.Phone)
+	if phone == "" {
+		phone = strings.TrimSpace(detail.PhoneNumber)
+	}
+	hidden := strings.TrimSpace(detail.HidePhone)
+	if (hidden != "" && hidden != "0" && hidden != "false") || strings.Contains(phone, "*") {
+		writeError(w, http.StatusForbidden, phoneDenied)
+		return ""
+	}
+	if phone == "" {
+		writeError(w, http.StatusNotFound, "该联系人未提供手机号")
+		return ""
+	}
+	snapshot := s.readDirectory(w)
+	if snapshot == nil {
+		return ""
+	}
+	if person, ok := s.phoneMember(snapshot, req.ID); !ok || strings.TrimSpace(person.PhoneNumber) != "" {
+		writeError(w, http.StatusConflict, directoryChanged)
+		return ""
+	}
+	detail.Phone = phone
+	if _, err := contacts.ResolvePhoneNumber(detail, req.ID, s.cfg.ContactPath()); err != nil {
+		writeError(w, http.StatusInternalServerError, "手机号缓存失败，请重试")
+		return ""
+	}
+	return phone
+}
