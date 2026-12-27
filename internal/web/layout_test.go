@@ -35,6 +35,20 @@ func TestStaticPageMaintainsUniformVerticalSpacing(t *testing.T) {
 	}
 }
 
+func TestStaticPageKeepsBrandHeadingAtViewportTop(t *testing.T) {
+	page, err := layoutStatic.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	if !strings.Contains(source, "svg#art-defs{display:block}") {
+		t.Fatal("隐藏的 SVG 定义不应占据标题上方的行盒空白")
+	}
+	if !strings.Contains(source, ".brand{min-height:var(--topbar-h)") || !strings.Contains(source, ".topbar{position:sticky;top:0;height:var(--topbar-h)") {
+		t.Fatal("品牌标题与顶栏应继续共用统一高度")
+	}
+}
+
 func TestStaticPageUsesLightProductivityTheme(t *testing.T) {
 	page, err := layoutStatic.ReadFile("static/index.html")
 	if err != nil {
