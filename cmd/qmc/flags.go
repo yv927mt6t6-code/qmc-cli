@@ -321,6 +321,9 @@ func (s *flagSet) options() cli.Options {
 	if s.month != nil {
 		options.Month = *s.month
 	}
+	if s.days != nil {
+		options.Days = *s.days
+	}
 	if s.noDetails != nil {
 		options.SkipDetails = *s.noDetails
 	}

@@ -9,15 +9,15 @@ import (
 	"qmc-attendance/internal/config"
 )
 
-// attendanceHistoryOf 是历史明细接口注入点；测试里换成假实现。
-var attendanceHistoryOf = func(client *api.AttendanceClient, month string) ([]any, error) {
+// AttendanceHistoryOf 是历史明细接口注入点；测试里换成假实现。
+var AttendanceHistoryOf = func(client *api.AttendanceClient, month string) ([]any, error) {
 	return client.CensusMonthEv(month)
 }
 
 // RunHistory 查最近 N 天考勤记录，只展示服务端实打卡时间。
 // 没有实打卡的场次显示短横线，状态缺失时标记待核实。
 func RunHistory(cfg *config.Config, options Options) int {
-	now := censusMonthOf()
+	now := CensusMonthOf()
 	if options.Days <= 0 || options.Days > 31 {
 		message := "--days 应为 1-31"
 		if options.JSONOut {
@@ -27,7 +27,7 @@ func RunHistory(cfg *config.Config, options Options) int {
 		}
 		return 2
 	}
-	token, err := authEnsureToken(cfg, !options.NoProbe)
+	token, err := AuthEnsureToken(cfg, !options.NoProbe)
 	if err != nil {
 		return historyProblem(options, err.Error())
 	}
@@ -35,7 +35,7 @@ func RunHistory(cfg *config.Config, options Options) int {
 	var groups []any
 	months := api.RequiredHistoryMonths(options.Days, now)
 	for _, month := range months {
-		monthGroups, err := attendanceHistoryOf(client, month)
+		monthGroups, err := AttendanceHistoryOf(client, month)
 		if err != nil {
 			return historyProblem(options, "考勤历史查询失败")
 		}

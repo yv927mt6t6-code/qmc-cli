@@ -12,8 +12,8 @@ import (
 	"qmc-attendance/internal/log"
 )
 
-// censusMonthOf 是个变量：测试里换成假时钟，避免测试依赖真实时间。
-var censusMonthOf = time.Now
+// CensusMonthOf 是个变量：测试里换成假时钟，避免测试依赖真实时间。
+var CensusMonthOf = time.Now
 
 // attendanceSummaryOf / attendanceDetailsOf 是接口调用变量，测试里换成假实现。
 var attendanceSummaryOf = func(client *api.AttendanceClient, month string) (map[string]any, error) {
@@ -24,20 +24,20 @@ var attendanceDetailsOf = func(client *api.AttendanceClient, month string) ([]an
 	return client.CensusMonthEv(month)
 }
 
-// authEnsureToken 是凭据续期入口变量，测试里换成假的。
-var authEnsureToken = auth.EnsureToken
+// AuthEnsureToken 是凭据续期入口变量，测试里换成假的。
+var AuthEnsureToken = auth.EnsureToken
 
 // RunAttendance 查个人月度考勤统计：统计主源是服务端 /census/month/user；
 // /census/month/ev 的每日明细按可证实状态补一组缺卡/迟到/早退天数。
 // 月份省略时取当前月；字段缺失或未结算不当 0。
 func RunAttendance(cfg *config.Config, options Options) int {
-	now := censusMonthOf()
+	now := CensusMonthOf()
 	month, err := attendanceMonth(options.Month, now)
 	if err != nil {
 		reportAttendanceProblem(options, err.Error())
 		return 2
 	}
-	token, err := authEnsureToken(cfg, !options.NoProbe)
+	token, err := AuthEnsureToken(cfg, !options.NoProbe)
 	if err != nil {
 		reportAttendanceProblem(options, err.Error())
 		return 1

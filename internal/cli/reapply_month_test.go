@@ -60,9 +60,9 @@ func (mock *monthlyFixture) SubmitMonthlyReapply(string, api.MonthlyApplication)
 
 func TestRunReapplyMonthly(t *testing.T) {
 	requests := reapplyNoNetwork(t)
-	previousClient, previousNow := monthlyClientFor, censusMonthOf
-	t.Cleanup(func() { monthlyClientFor, censusMonthOf = previousClient, previousNow })
-	censusMonthOf = func() time.Time { return time.Date(2026, 2, 1, 0, 0, 0, 0, time.Local) }
+	previousClient, previousNow := monthlyClientFor, CensusMonthOf
+	t.Cleanup(func() { monthlyClientFor, CensusMonthOf = previousClient, previousNow })
+	CensusMonthOf = func() time.Time { return time.Date(2026, 2, 1, 0, 0, 0, 0, time.Local) }
 	cfg := reapplyConfig()
 	cfg.EnvFile, cfg.Phone, cfg.OrgID = t.TempDir()+"/.env", "SENTINEL-PHONE", "SENTINEL-ORG"
 	cfg.Token = reapplyFakeToken(4102444800)

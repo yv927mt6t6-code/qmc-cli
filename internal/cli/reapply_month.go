@@ -27,7 +27,7 @@ func runMonthlyReapply(cfg *config.Config, options Options) int {
 	}
 	batch := flow.MonthlyOptions{
 		History: flow.NewMonthlyHistory(cfg),
-		Month:   options.Date, Reason: options.Reason, Submit: options.Submit, DryRun: options.DryRun, Now: censusMonthOf(),
+		Month:   options.Date, Reason: options.Reason, Submit: options.Submit, DryRun: options.DryRun, Now: CensusMonthOf(),
 	}
 	if err := batch.Validate(); err != nil {
 		reportReapplyProblem(options, err.Error())
