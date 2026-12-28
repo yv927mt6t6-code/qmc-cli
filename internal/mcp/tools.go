@@ -77,7 +77,7 @@ func toolDefinitions(readOnly bool) []map[string]any {
 		},
 		{
 			Name:        "qmc_configs",
-			Description: "不带参数时查看 .env 里的配置项与当前值（密码、token 这类敏感项会打码）；同时给出 key 与 value 时改为修改 .env 里的一个配置项，只认清单里的名字，值会先按类型校验。",
+			Description: "不带参数时查看 .env 里的配置项与当前值（密码、token 这类敏感项会打码）；同时给出 key 与 value 时改为修改 .env 里的一个配置项，只认清单里的名字，值会先按类型校验；空字符串不会删键，只有 key 加 clear=true 才显式清除。",
 			Properties: map[string]any{
 				"key": map[string]any{
 					"type":        "string",
@@ -86,6 +86,10 @@ func toolDefinitions(readOnly bool) []map[string]any {
 				"value": map[string]any{
 					"type":        "string",
 					"description": "要写入的值。与 key 一起给出才会修改配置项",
+				},
+				"clear": map[string]any{
+					"type":        "boolean",
+					"description": "显式删除 key；与 value 互斥，默认 false",
 				},
 			},
 			ReadOnly: false,
@@ -168,9 +172,12 @@ var retiredTools = map[string]string{
 
 // callTool 执行一个工具，返回给模型的文本，以及是不是错误。
 func (s *Server) callTool(name string, arguments map[string]any) (string, bool) {
+	s.mu.Lock()
 	if err := s.cfg.Refresh(); err != nil {
+		s.mu.Unlock()
 		return "重新读取配置失败，请检查配置文件", true
 	}
+	s.mu.Unlock()
 	if s.readOnly {
 		if name == "qmc_contacts" {
 			refresh, _ := arguments["refresh"].(bool)
@@ -402,11 +409,22 @@ func (s *Server) toolConfigsList() (string, bool) {
 func (s *Server) toolConfigs(arguments map[string]any) (string, bool) {
 	key, hasKey := stringArg(arguments, "key")
 	value, hasValue := stringArg(arguments, "value")
+	clear := argBool(arguments, "clear")
+	if clear && hasValue {
+		return "clear 与 value 不能一起给：clear 是显式清除，value 是修改。", true
+	}
 	if !hasKey && !hasValue {
+		if clear {
+			return "clear 必须配合 key 使用。", true
+		}
 		return s.toolConfigsList()
 	}
-	if hasKey != hasValue {
-		return "key 与 value 要么都给，要么都不给：都不给是列出配置项，都给是修改一项。", true
+	if clear {
+		if !hasKey {
+			return "clear 必须配合 key 使用。", true
+		}
+	} else if hasKey != hasValue || value == "" {
+		return "key 与 value 要么都给，要么都不给；value 不能为空，空值不会隐式删键。", true
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -416,11 +434,27 @@ func (s *Server) toolConfigs(arguments map[string]any) (string, bool) {
 	if !ok {
 		return fmt.Sprintf("未知的配置项：%s。可用的配置项见 qmc_configs（不带参数时列出）。", key), true
 	}
-	if err := spec.ValidateValue(value); err != nil {
+	if clear {
+		value = ""
+	} else if err := spec.ValidateValue(value); err != nil {
 		return fmt.Sprintf("%s 的值不合法：%v", spec.Key, err), true
 	}
-	if err := config.SaveValue(s.cfg, spec.Key, value); err != nil {
-		return fmt.Sprintf("写入 .env 失败: %v", err), true
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if spec.Key == "QMC_PHONE" {
+		return "QMC_PHONE 会切换账号身份，请用 qmc_login 并让用户确认，而不是直接改配置。", true
+	}
+	var saveErr error
+	if clear {
+		saveErr = s.cfg.RemoveKey(spec.Key)
+	} else {
+		saveErr = config.SaveValue(s.cfg, spec.Key, value)
+	}
+	if saveErr != nil {
+		return fmt.Sprintf("写入 .env 失败: %v", saveErr), true
+	}
+	if clear {
+		return fmt.Sprintf("已清除 %s，已写进 %s。", spec.Key, s.cfg.EnvFile), false
 	}
 	return fmt.Sprintf("已更新 %s，已写进 %s。", spec.Key, s.cfg.EnvFile), false
 }

@@ -243,6 +243,7 @@ var documentedCommands = map[string][]string{
 	"login":       {"user", "phone", "pass", "pass-stdin", "verbose"},
 	"att checkin": {"at", "dry-run", "verbose"},
 	"att list":    {"json", "no-probe", "use", "verbose"},
+	"att history": {"days", "json", "no-probe", "verbose"},
 	"contacts":    {"dept", "search", "lookup-phone", "recursive", "refresh", "json", "show-phone", "sync-phones", "verbose"},
 	"att request": {"date", "shift", "time", "reason", "form-model", "fetch-form", "preview", "process-code", "node-dtos", "confirm", "submit", "dry-run", "json", "verbose"},
 	"configs":     {"json", "set", "show-secrets", "verbose"},
@@ -406,7 +407,7 @@ func TestUsageTextListsAllCommands(t *testing.T) {
 // 子命令给全，还要写清本机用的是哪个后端。
 func TestScheduleUsageLineMatchesPlatform(t *testing.T) {
 	line := scheduleUsageLine()
-	if !strings.Contains(line, "qmc schedule install|status|uninstall|print") {
+	if !strings.Contains(line, "qmc schedule install|status|uninstall|check|print") {
 		t.Errorf("用法该给出完整子命令：%q", line)
 	}
 	if !strings.Contains(line, schedule.BackendName()) {

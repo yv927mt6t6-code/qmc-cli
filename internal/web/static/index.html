@@ -595,12 +595,13 @@ function renderRecord(item){
 }
 function renderStatus(s){
  const profile=s.profile||{};
+ const scheduleNotice=s.schedule_healthy===false?notice('warning','定时任务需要检查',s.schedule_detail||'定时任务状态异常，请打开定时任务页查看。'):'';
  $('profile').textContent=[profile.name,profile.company,profile.group].filter(Boolean).join('　')||'已登录';
  const records=s.records||[];
  const places=s.places||[];
  const done=records.filter(item=>item.clocked).length;
  const next=records.find(item=>!item.clocked);
- const summary=next?text(next.shift,'本场')+'尚未签到':'今日签到已完成';
+ const summary=next?text(next.shift,'本场')+'尚未签到':'今日签到已完成'+text(s.work_duration,'');
  const selected=places.find(item=>item.name===s.selected);
  const rows=places.map(item=>`<tr>
   <td><div class="cell-main">${escapeHTML(item.name)}${item.name===s.selected?'<span class="pill ok">默认</span>':''}</div>
@@ -608,7 +609,7 @@ function renderStatus(s){
   <td data-label="圆心坐标"><span class="mono">${escapeHTML(item.lng)}, ${escapeHTML(item.lat)}</span></td>
   <td data-label="允许半径">${escapeHTML(text(item.range))} m</td>
  </tr>`).join('');
- $('status-body').innerHTML=`<div class="section">
+ $('status-body').innerHTML=`${scheduleNotice}<div class="section">
   <div class="section-head"><h2>今日考勤</h2><span class="muted">已签到 ${done} / ${records.length}</span></div>
   ${records.length?`<ul class="records">${records.map(renderRecord).join('')}</ul>
    <div class="summary">

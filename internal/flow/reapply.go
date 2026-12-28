@@ -219,7 +219,7 @@ func ReapplyMonth(ctx context.Context, client MonthlyClient, options MonthlyOpti
 		}
 		if err := options.History.finish(key, row.Local); err != nil {
 			report.Stopped, row.Local = true, localUnknown
-			row.Status, row.Detail = "未确认", "本机记录更新失败，请先人工核对，不要重发"
+			row.Status, row.Detail = "未确认", "本机记录更新失败：请先人工核对审批结果，不要重发"
 		}
 	}
 	for _, row := range report.Rows {

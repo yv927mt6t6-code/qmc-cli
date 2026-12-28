@@ -175,6 +175,9 @@ func run(args []string) int {
 	case "att list":
 		return cli.RunList(cfg, options)
 
+	case "att history":
+		return cli.RunHistory(cfg, options)
+
 	case "att":
 		return cli.RunAttendance(cfg, options)
 
@@ -276,6 +279,7 @@ func usageTo(writer io.Writer) {
 查询：
   qmc doctor          检查凭据还能不能用
   qmc att             看个人月度考勤统计（--month 2026-12 指定月份，省略为当前月）
+  qmc att history     按日看最近考勤记录（--days 7，--json 结构化输出）
   qmc att status      查今天的签到记录
   qmc att list        列出可签到的考勤点
   qmc contacts         看联系人部门树（--dept 看某个部门，--search 搜人，--lookup-phone 按手机号精确反查）
@@ -321,6 +325,7 @@ func attUsageTo(writer io.Writer) {
   qmc att status     查今天的签到记录
   qmc att list       列出可签到的考勤点
   qmc att checkin    在指定考勤点手动签到
+  qmc att history    按日看最近考勤记录（--days 7）
   qmc att request    补卡申请（月度联网预检与申请、单日离线演练）
 
 用法：
@@ -335,7 +340,7 @@ func attUsageTo(writer io.Writer) {
 func scheduleUsageLine() string {
 	return fmt.Sprintf(`
 定时任务：
-  qmc schedule install|status|uninstall|print
+	qmc schedule install|status|uninstall|check|print
                       定时任务（本机后端：%s）`, schedule.BackendName())
 }
 

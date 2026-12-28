@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"qmc-attendance/internal/clock"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/taskid"
 	"strconv"
 	"strings"
 )
@@ -13,9 +14,20 @@ import (
 // crontab 里本工具自用的块用注释包起来：
 // 装的时候整块替换，卸的时候整块删掉，不碰用户自己写的其它任务。
 const (
-	cronBlockStart = "# >>> " + cronTaskName + " >>>"
-	cronBlockEnd   = "# <<< " + cronTaskName + " <<<"
+	cronBlockStart       = "# >>> " + cronTaskName + " >>>"
+	cronBlockEnd         = "# <<< " + cronTaskName + " <<<"
+	cronFingerprintLabel = taskid.Label + ".binary.sha256"
 )
+
+// cronFingerprintLine 把二进制指纹作为块内注释保存，
+// 这样 crontab 后端不用另建状态文件。
+func cronFingerprintLine(projectDir string) string {
+	sum, err := BinaryFingerprint(fingerprintTarget(projectDir))
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("# %s %s", cronFingerprintLabel, sum)
+}
 
 // buildCronEntries 生成 crontab 里的任务行：每天固定两个时刻各跑一次。
 func buildCronEntries(triggers []clock.Clock, projectDir, logDir string) []string {
@@ -41,6 +53,21 @@ func buildCronBlock(triggers []clock.Clock, projectDir, logDir string) string {
 	}
 	builder.WriteString(cronBlockEnd + "\n")
 	return builder.String()
+}
+
+// parseCronFingerprint 从本工具块里读出安装时记录的指纹。
+func parseCronFingerprint(content string) string {
+	start, end, found := cronBlockBounds(content)
+	if !found {
+		return ""
+	}
+	prefix := "# " + cronFingerprintLabel + " "
+	for _, line := range strings.Split(content[start:end], "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		}
+	}
+	return ""
 }
 
 // cronBlockBoundsNamed 找出指定名字的块在文本里的起止位置；找不到返回 found=false。
@@ -187,6 +214,12 @@ func (b *cronBackend) Install() int {
 	current = removeLegacyCronBlocks(current)
 	triggers := triggerTimes(b.cfg, parseCronTriggers(current))
 	block := buildCronBlock(triggers, project, b.cfg.LogDir)
+	if sum := cronFingerprintLine(project); sum != "" {
+		block = strings.TrimSuffix(block, "\n") + "\n" + sum + "\n"
+	} else {
+		fmt.Printf("读取二进制指纹失败: %v\n", fingerprintTarget(project))
+		return 1
+	}
 	if err := b.store().Save(upsertCronBlock(current, block)); err != nil {
 		fmt.Printf("写入 crontab 失败: %v\n", err)
 		return 1
@@ -225,11 +258,21 @@ func (b *cronBackend) Status() int {
 		return 1
 	}
 	_, _, found := cronBlockBounds(current)
+	project := b.cfg.ProjectDir
 	fmt.Printf("运行目录: %s\n", b.cfg.ProjectDir)
 	fmt.Printf("定时任务配置: crontab（%s）\n", installedText(found))
 	// crontab 后端不做运行中检测：口径与其它后端一致，读不到就显示未运行。
 	printRunningStatus(0)
 	printTriggers(triggerTimes(b.cfg, parseCronTriggers(current)))
+	if found {
+		if record := parseCronFingerprint(current); record != "" && executableFile(fingerprintTarget(project)) {
+			currentSum, err := BinaryFingerprint(fingerprintTarget(project))
+			if err != nil || currentSum != record {
+				fmt.Println("二进制指纹不匹配：已升级，请重新安装：qmc schedule install")
+				return 1
+			}
+		}
+	}
 	return 0
 }
 

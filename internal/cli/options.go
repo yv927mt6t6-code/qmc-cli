@@ -27,6 +27,7 @@ type Options struct {
 	SyncPhones    bool
 	ReadOnly      bool
 	Month         string
+	Days          int
 	SkipDetails   bool
 	Date          string
 	Shift         string

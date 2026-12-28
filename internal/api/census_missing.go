@@ -70,7 +70,7 @@ func monthlyEntry(node map[string]any, id string, state int) censusEntry {
 }
 
 func ParseMissingSlots(groups []any, month string, now time.Time) ([]MissingSlot, bool) {
-	calendar, complete := censusCalendar(groups, month, now, true)
+	calendar, complete := censusCalendar(groups, month, now, true, false)
 	if !complete {
 		return nil, false
 	}

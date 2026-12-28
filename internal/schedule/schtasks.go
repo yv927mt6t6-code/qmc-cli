@@ -157,6 +157,10 @@ func (b *schtasksBackend) Install() int {
 	printTriggers(triggers)
 	fmt.Printf("  运行目录: %s\n", project)
 	b.removeLegacyTasks()
+	if err := SaveBinaryFingerprint(tempFingerprintPath(), fingerprintTarget(project)); err != nil {
+		fmt.Printf("%v\n", err)
+		return 1
+	}
 	return 0
 }
 
@@ -173,6 +177,7 @@ func (b *schtasksBackend) Uninstall() int {
 	}
 	b.removeLegacyTasks()
 	fmt.Printf("已移除 %s\n", taskLabel)
+	_ = RemoveBinaryFingerprint(tempFingerprintPath())
 	return 0
 }
 
@@ -210,6 +215,12 @@ func (b *schtasksBackend) Status() int {
 	// 任务计划程序后端不做运行中检测：口径与其它后端一致，读不到就显示未运行。
 	printRunningStatus(0)
 	printTriggers(triggerTimes(b.cfg, b.readTriggers()))
+	if code == 0 {
+		if hasRecord, matches := checkBinaryFingerprint(tempFingerprintPath(), fingerprintTarget(b.cfg.ProjectDir)); hasRecord && !matches {
+			fmt.Println("二进制指纹不匹配：已升级，请重新安装：qmc schedule install")
+			return 1
+		}
+	}
 	return 0
 }
 
@@ -245,6 +256,10 @@ func writeTaskXML(document string) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+func tempFingerprintPath() string {
+	return filepath.Join(os.TempDir(), fingerprintTaskLabel+"-"+windowsBinary("")+FingerprintSuffix)
 }
 
 // windowsUserID 返回任务计划程序要用的账号名。

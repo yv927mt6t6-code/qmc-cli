@@ -9,6 +9,7 @@ import (
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/flow"
+	"sync"
 )
 
 // 支持的协议版本，从新到旧。
@@ -28,6 +29,7 @@ type Server struct {
 	name           string
 	version        string
 	readOnly       bool
+	mu             sync.Mutex
 	negotiated     string
 	stateFor       func(token string) (map[string]any, error)
 	loginForToken  func(cfg *config.Config) (string, error)
