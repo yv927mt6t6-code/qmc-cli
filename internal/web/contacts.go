@@ -8,11 +8,12 @@ import (
 	"strings"
 
 	"qmc-attendance/internal/api"
+	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
 )
 
-func (server *Server) readDirectory(writer http.ResponseWriter) *contacts.Snapshot {
-	reader, err := contacts.OpenReader(server.cfg.ContactPath())
+func readDirectory(writer http.ResponseWriter, cfg *config.Config) *contacts.Snapshot {
+	reader, err := contacts.OpenReader(cfg.ContactPath())
 	if errors.Is(err, contacts.ErrNoData) {
 		writeError(writer, http.StatusNotFound, "暂无通讯录数据，请先运行 qmc login 或 qmc contacts --refresh")
 		return nil
@@ -35,22 +36,26 @@ type directoryScope struct {
 	path, org, self, key string
 }
 
-func (s *Server) directoryKey() string {
-	cfg := s.cfg
+// 在同一把锁内取出账号和标识，后续 SQLite 读写始终使用该账号的路径。
+func (s *Server) directoryConfig() (*config.Config, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg := s.cfg.Load()
 	path := cfg.ContactPath()
 	if s.directory.path != path || s.directory.org != cfg.OrgID || s.directory.self != cfg.OwnContactID || s.directory.key == "" {
 		s.directory = directoryScope{path, cfg.OrgID, cfg.OwnContactID, rand.Text()}
 	}
-	return s.directory.key
+	return cfg, s.directory.key
 }
 
 func (s *Server) handleContacts(w http.ResponseWriter, r *http.Request) {
-	snapshot := s.readDirectory(w)
+	cfg, scope := s.directoryConfig()
+	snapshot := readDirectory(w, cfg)
 	if snapshot == nil {
 		return
 	}
 	payload := snapshot.DirectoryPayload(false)
-	payload["scope"] = s.directoryKey()
+	payload["scope"] = scope
 	writeJSON(w, http.StatusOK, payload)
 }
 
@@ -63,17 +68,17 @@ type phoneRequest struct {
 const directoryChanged = "账号或通讯录已变化，请刷新组织架构"
 
 // 同步时主组织就是部门树的根，未分配部门的联系人也会挂到根上。
-func (s *Server) phoneMember(snapshot *contacts.Snapshot, id string) (contacts.Person, bool) {
+func phoneMember(cfg *config.Config, snapshot *contacts.Snapshot, id string) (contacts.Person, bool) {
 	roots := snapshot.Tree()
-	if len(roots) != 1 || roots[0].DepartmentID != s.cfg.OrgID {
+	if len(roots) != 1 || roots[0].DepartmentID != cfg.OrgID {
 		return contacts.Person{}, false
 	}
 	var target contacts.Person
 	var selfFound bool
-	for _, person := range snapshot.MembersOf(s.cfg.OrgID, true) {
-		if person.ContactID == s.cfg.OwnContactID {
+	for _, person := range snapshot.MembersOf(cfg.OrgID, true) {
+		if person.ContactID == cfg.OwnContactID {
 			selfPhone := strings.TrimSpace(person.PhoneNumber)
-			selfFound = selfPhone == "" || selfPhone == strings.TrimSpace(s.cfg.Phone) || selfPhone == contacts.MaskPhone(s.cfg.Phone)
+			selfFound = selfPhone == "" || selfPhone == strings.TrimSpace(cfg.Phone) || selfPhone == contacts.MaskPhone(cfg.Phone)
 		}
 		if person.ContactID == id {
 			target = person
@@ -91,19 +96,20 @@ func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请指定单个联系人和有效操作")
 		return
 	}
-	if req.Scope != s.directoryKey() {
+	cfg, scope := s.directoryConfig()
+	if req.Scope != scope {
 		writeError(w, http.StatusConflict, directoryChanged)
 		return
 	}
-	if strings.TrimSpace(s.cfg.Phone) == "" || strings.TrimSpace(s.cfg.OrgID) == "" || strings.TrimSpace(s.cfg.OwnContactID) == "" {
+	if strings.TrimSpace(cfg.Phone) == "" || strings.TrimSpace(cfg.OrgID) == "" || strings.TrimSpace(cfg.OwnContactID) == "" {
 		writeError(w, http.StatusForbidden, "请先登录并配置组织和本人联系人 ID")
 		return
 	}
-	snapshot := s.readDirectory(w)
+	snapshot := readDirectory(w, cfg)
 	if snapshot == nil {
 		return
 	}
-	person, ok := s.phoneMember(snapshot, req.ID)
+	person, ok := phoneMember(cfg, snapshot, req.ID)
 	if !ok {
 		// 本地校验失败统一提示，避免暴露联系人是否在册。
 		writeError(w, http.StatusForbidden, "本地身份或通讯录校验未通过")
@@ -119,7 +125,7 @@ func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if phone == "" {
-		phone = s.fetchPhone(w, r, req)
+		phone = s.fetchPhone(w, r, cfg, req)
 		if phone == "" {
 			return
 		}
@@ -127,9 +133,8 @@ func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"phone": contacts.MaskPhone(phone)})
 }
 
-func (s *Server) fetchPhone(w http.ResponseWriter, r *http.Request, req phoneRequest) string {
-	cfg := *s.cfg
-	fetch, err := s.prepareDetails(&cfg)
+func (s *Server) fetchPhone(w http.ResponseWriter, r *http.Request, cfg *config.Config, req phoneRequest) string {
+	fetch, err := s.prepareDetails(cfg.Clone())
 	if err != nil || fetch == nil {
 		writeError(w, http.StatusUnauthorized, "无法获取手机号，请检查登录账号和密码")
 		return ""
@@ -139,7 +144,9 @@ func (s *Server) fetchPhone(w http.ResponseWriter, r *http.Request, req phoneReq
 	if r.Context().Err() != nil {
 		return ""
 	}
-	if s.cfg.Refresh() != nil || req.Scope != s.directoryKey() {
+	refreshErr := s.refreshConfig()
+	_, scope := s.directoryConfig()
+	if refreshErr != nil || req.Scope != scope {
 		writeError(w, http.StatusConflict, directoryChanged)
 		return ""
 	}
@@ -155,7 +162,7 @@ func (s *Server) fetchPhone(w http.ResponseWriter, r *http.Request, req phoneReq
 		writeError(w, http.StatusForbidden, "联系人详情不完整，无法核对身份")
 		return ""
 	}
-	if detail.UserID != req.ID || detail.OrgID != s.cfg.OrgID {
+	if detail.UserID != req.ID || detail.OrgID != cfg.OrgID {
 		writeError(w, http.StatusForbidden, "联系人详情与当前通讯录不匹配")
 		return ""
 	}
@@ -180,16 +187,16 @@ func (s *Server) fetchPhone(w http.ResponseWriter, r *http.Request, req phoneReq
 		}
 		return ""
 	}
-	snapshot := s.readDirectory(w)
+	snapshot := readDirectory(w, cfg)
 	if snapshot == nil {
 		return ""
 	}
-	if person, ok := s.phoneMember(snapshot, req.ID); !ok || strings.TrimSpace(person.PhoneNumber) != "" {
+	if person, ok := phoneMember(cfg, snapshot, req.ID); !ok || strings.TrimSpace(person.PhoneNumber) != "" {
 		writeError(w, http.StatusConflict, directoryChanged)
 		return ""
 	}
 	detail.Phone = phone
-	if _, err := contacts.ResolvePhoneNumber(detail, req.ID, s.cfg.ContactPath()); err != nil {
+	if _, err := contacts.ResolvePhoneNumber(detail, req.ID, cfg.ContactPath()); err != nil {
 		writeError(w, http.StatusInternalServerError, "手机号缓存失败，请重试")
 		return ""
 	}

@@ -219,13 +219,19 @@ func TestWebPhoneOnDemand(t *testing.T) {
 			t.Fatal("应拒绝无效请求")
 		}
 	}
-	s.cfg.OwnContactID = "known"
+	cfg := s.cfg.Load().Clone()
+	cfg.OwnContactID = "known"
+	s.cfg.Store(cfg)
 	checkPhoneError(t, phoneAction(t, s, directoryKey(t, s), "known", "reveal", 403), "本地身份或通讯录校验未通过")
-	s.cfg.OwnContactID = ""
+	cfg = cfg.Clone()
+	cfg.OwnContactID = ""
+	s.cfg.Store(cfg)
 	phoneAction(t, s, key, "known", "reveal", 409)
 	phoneAction(t, s, directoryKey(t, s), "known", "reveal", 403)
-	s.cfg.OwnContactID = "self"
-	s.cfg.OrgID = "other"
+	cfg = cfg.Clone()
+	cfg.OwnContactID = "self"
+	cfg.OrgID = "other"
+	s.cfg.Store(cfg)
 	phoneAction(t, s, directoryKey(t, s), "known", "reveal", 403)
 }
 
@@ -311,7 +317,7 @@ func TestWebPhonePrivacy(t *testing.T) {
 	}
 	s.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
 		return func(string) (*contacts.UserDetail, error) {
-			if err := s.cfg.Apply(map[string]string{"QMC_PHONE": "13800000002"}, nil); err != nil {
+			if err := s.cfg.Load().Clone().Apply(map[string]string{"QMC_PHONE": "13800000002"}, nil); err != nil {
 				t.Fatal(err)
 			}
 			return &contacts.UserDetail{UserID: "new", OrgID: "org", Phone: "13800000011"}, nil
@@ -319,7 +325,7 @@ func TestWebPhonePrivacy(t *testing.T) {
 	}
 	phoneAction(t, s, key, "new", "fetch", 409)
 	phoneAction(t, s, key, "known", "reveal", 409)
-	if _, err := os.Stat(contacts.DataPath(s.cfg.ContactPath())); !os.IsNotExist(err) {
+	if _, err := os.Stat(contacts.DataPath(s.cfg.Load().ContactPath())); !os.IsNotExist(err) {
 		t.Fatal("不应写入新账号")
 	}
 }

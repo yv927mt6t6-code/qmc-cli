@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"qmc-attendance/internal/api"
@@ -43,13 +44,16 @@ type statusState struct {
 }
 
 type Server struct {
+	// mu 串行化配置更新和快照发布。每个请求用同一份只读快照访问外部服务。
 	mu             sync.Mutex
-	cfg            *config.Config
+	cfg            atomic.Pointer[config.Config]
+	checkinMu      sync.Mutex
+	renewMu        sync.Mutex
 	version        string
 	now            func() time.Time
 	mux            *http.ServeMux
-	client         func(token string) flow.CheckinClient
-	stateFor       func(token string) (map[string]any, error)
+	client         func(*config.Config) flow.CheckinClient
+	stateFor       func(*config.Config) (map[string]any, error)
 	sendResult     func(*config.Config, notify.Message) bool
 	loginForToken  func(cfg *config.Config) (string, error)
 	prepareDetails contacts.DetailFactory
@@ -59,15 +63,11 @@ type Server struct {
 
 func NewServer(cfg *config.Config, version string) *Server {
 	server := &Server{
-		cfg:     cfg,
 		version: version,
 		now:     time.Now,
 		mux:     http.NewServeMux(),
-		client: func(token string) flow.CheckinClient {
-			return api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
-		},
-		stateFor: func(token string) (map[string]any, error) {
-			return flow.QueryState(api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
+		client: func(cfg *config.Config) flow.CheckinClient {
+			return api.NewAttendanceClient(cfg.Referer, cfg.Token, flow.APITimeout)
 		},
 		sendResult:     notify.SendResult,
 		loginForToken:  auth.LoginForToken,
@@ -75,6 +75,10 @@ func NewServer(cfg *config.Config, version string) *Server {
 		monthlyClient: func(cfg *config.Config, token string) flow.MonthlyClient {
 			return api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
 		},
+	}
+	server.cfg.Store(cfg.Clone())
+	server.stateFor = func(cfg *config.Config) (map[string]any, error) {
+		return flow.QueryState(server.client(cfg))
 	}
 	server.mux.HandleFunc("GET /{$}", indexHandler(version))
 	server.mux.HandleFunc("GET /api/status", server.handleStatus)
@@ -100,20 +104,40 @@ func Serve(cfg *config.Config, version, addr string) int {
 	return 0
 }
 
+// refreshConfig 与 SaveLogin、Apply 共用写锁，防止旧快照覆盖后续更新。
+func (s *Server) refreshConfig() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.cfg.Load().Clone()
+	if err := next.Refresh(); err != nil {
+		return err
+	}
+	s.cfg.Store(next)
+	return nil
+}
+
+func (s *Server) saveLogin(candidate *config.Config, token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := candidate.SaveLogin(token, false); err != nil {
+		return err
+	}
+	s.cfg.Store(candidate)
+	return nil
+}
+
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/" {
 			writer.Header().Set("Cache-Control", "no-store")
 			if request.URL.Path == "/api/checkin" {
-				if !s.mu.TryLock() {
+				if !s.checkinMu.TryLock() {
 					writeError(writer, http.StatusConflict, "服务正在处理其他操作，本次未提交")
 					return
 				}
-			} else {
-				s.mu.Lock()
+				defer s.checkinMu.Unlock()
 			}
-			defer s.mu.Unlock()
-			if err := s.cfg.Refresh(); err != nil {
+			if err := s.refreshConfig(); err != nil {
 				writeError(writer, http.StatusInternalServerError, "重新读取配置失败")
 				return
 			}
@@ -260,31 +284,31 @@ func workDurationSuffix(records []api.CheckinRecord) string {
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	token, valid, detail := s.ensureToken()
+	cfg, valid, detail := s.ensureToken(s.cfg.Load())
 	result := statusState{LoggedIn: valid, Detail: detail}
-	result.ScheduleHealthy, result.ScheduleDetail = s.scheduleHealth()
+	result.ScheduleHealthy, result.ScheduleDetail = scheduleHealth(cfg)
 	if !valid {
 		writeJSON(w, http.StatusOK, map[string]any{"status": result})
 		return
 	}
-	state, err := s.stateFor(token)
+	state, err := s.stateFor(cfg)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "查询考勤状态失败: "+err.Error())
 		return
 	}
 	parsed := api.ParseAttendanceState(state)
-	enriched := flow.EnrichStatus(s.cfg, state, flow.LocalOwnDepartment(s.cfg.ContactPath()))
+	enriched := flow.EnrichStatus(cfg, state, flow.LocalOwnDepartment(cfg.ContactPath()))
 	result.Profile = enriched.Profile
 	result.Places = parsed.Locations
 	result.Records = api.ParseCheckinRecords(state)
 	result.Summary = enriched.Summary
-	result.Selected = s.cfg.PlaceName
+	result.Selected = cfg.PlaceName
 	result.WorkDuration = workDurationSuffix(result.Records)
 	writeJSON(w, http.StatusOK, map[string]any{"status": result})
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
-	_, state, err := s.todayState()
+	cfg, state, err := s.todayState(s.cfg.Load())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -293,12 +317,12 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"profile":   parsed.Profile,
 		"locations": parsed.Locations,
-		"selected":  s.cfg.PlaceName,
+		"selected":  cfg.PlaceName,
 	})
 }
 
-func (s *Server) scheduleHealth() (bool, string) {
-	inspection := schedule.Inspect(s.cfg)
+func scheduleHealth(cfg *config.Config) (bool, string) {
+	inspection := schedule.Inspect(cfg)
 	if inspection.Error != "" || inspection.BinaryChanged || inspection.Stale {
 		return false, inspection.Error
 	}
@@ -329,25 +353,25 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	current := s.cfg.Load()
 	user := strings.TrimSpace(request.User)
 	if user == "" {
-		user = strings.TrimSpace(s.cfg.Phone)
+		user = strings.TrimSpace(current.Phone)
 	}
 	if user == "" || strings.TrimSpace(request.Password) == "" {
 		writeError(w, http.StatusBadRequest, "请输入账号和密码")
 		return
 	}
-	candidate := s.cfg.ForLogin(user, request.Password)
+	candidate := current.Clone().ForLogin(user, request.Password)
 	loginToken, loginErr := s.loginForToken(&candidate)
 	if loginToken == "" || (loginErr != nil && !auth.ContactSyncFailed(loginToken, loginErr)) {
 		writeError(w, http.StatusUnauthorized, "登录失败：账号或密码不对，或服务不可用")
 		return
 	}
-	if err := candidate.SaveLogin(loginToken, false); err != nil {
+	if err := s.saveLogin(&candidate, loginToken); err != nil {
 		writeError(w, http.StatusInternalServerError, "登录成功，但保存 token 失败")
 		return
 	}
-	*s.cfg = candidate
 	response := map[string]any{"loggedIn": true, "contactSynced": loginErr == nil}
 	if loginErr != nil {
 		response["contactSyncError"] = "联系人同步失败，请运行 qmc contacts --refresh"
@@ -361,23 +385,24 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	release, err := flow.BeginCheckin(s.cfg, !request.Confirm)
+	cfg := s.cfg.Load()
+	release, err := flow.BeginCheckin(cfg, !request.Confirm)
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	defer release()
-	token, state, err := s.todayState()
+	cfg, state, err := s.todayState(cfg)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	result, checkErr := flow.Checkin(s.cfg, token, state, flow.CheckinOptions{
+	result, checkErr := flow.Checkin(cfg, cfg.Token, state, flow.CheckinOptions{
 		PlaceName:  strings.TrimSpace(request.Place),
 		DryRun:     !request.Confirm,
 		Now:        s.now(),
 		Clock:      s.now,
-		Client:     s.client(token),
+		Client:     s.client(cfg),
 		SendResult: s.sendResultFor(request.Confirm),
 	})
 	if checkErr != nil {
@@ -400,9 +425,10 @@ func (s *Server) sendResultFor(confirmed bool) func(*config.Config, notify.Messa
 }
 
 func (s *Server) handleConfigs(w http.ResponseWriter, r *http.Request) {
+	cfg := s.cfg.Load()
 	items := []map[string]any{}
 	for _, spec := range config.AllowedKeys {
-		value, exists := s.cfg.FileValue(spec.Key)
+		value, exists := cfg.FileValue(spec.Key)
 		items = append(items, map[string]any{
 			"key":         spec.Key,
 			"group":       spec.Group,
@@ -413,7 +439,7 @@ func (s *Server) handleConfigs(w http.ResponseWriter, r *http.Request) {
 			"default":     spec.DefaultText(),
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"env_file": s.cfg.EnvFile, "items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"env_file": cfg.EnvFile, "items": items})
 }
 
 type updateConfigsRequest struct {
@@ -462,7 +488,14 @@ func (s *Server) handleUpdateConfigs(w http.ResponseWriter, r *http.Request) {
 			delete(updates, key)
 		}
 	}
-	if err := s.cfg.Apply(updates, remove); err != nil {
+	s.mu.Lock()
+	staged := s.cfg.Load().Clone()
+	err := staged.Apply(updates, remove)
+	if err == nil {
+		s.cfg.Store(staged)
+	}
+	s.mu.Unlock()
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "写入 .env 失败")
 		return
 	}
@@ -484,7 +517,7 @@ type scheduleState struct {
 }
 
 func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
-	inspection := schedule.Inspect(s.cfg)
+	inspection := schedule.Inspect(s.cfg.Load())
 	result := scheduleState{
 		Backend:        inspection.Backend,
 		Installed:      inspection.Installed,
@@ -515,21 +548,22 @@ func (s *Server) handleReapplyPreview(w http.ResponseWriter, r *http.Request) {
 	if reason == "" {
 		reason = config.DefaultMonthlyReapplyReason
 	}
+	cfg := s.cfg.Load()
 	options := flow.MonthlyOptions{
-		History: flow.NewMonthlyHistory(s.cfg), Month: strings.TrimSpace(request.Month), Reason: reason,
+		History: flow.NewMonthlyHistory(cfg), Month: strings.TrimSpace(request.Month), Reason: reason,
 		DryRun: true, Now: s.now(),
 	}
 	if err := options.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	token := s.cfg.Token
-	valid, detail := auth.TokenIsValid(s.cfg, token, false)
+	token := cfg.Token
+	valid, detail := auth.TokenIsValid(cfg, token, false)
 	if !valid {
 		writeError(w, http.StatusUnauthorized, "未登录："+detail)
 		return
 	}
-	report, err := flow.ReapplyMonth(r.Context(), s.monthlyClient(s.cfg, token), options)
+	report, err := flow.ReapplyMonth(r.Context(), s.monthlyClient(cfg, token), options)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -537,35 +571,44 @@ func (s *Server) handleReapplyPreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"report": report})
 }
 
-func (s *Server) todayState() (string, map[string]any, error) {
-	token, valid, reason := s.ensureToken()
+func (s *Server) todayState(cfg *config.Config) (*config.Config, map[string]any, error) {
+	cfg, valid, reason := s.ensureToken(cfg)
 	if !valid {
-		return "", nil, fmt.Errorf("未登录：%s", reason)
+		return nil, nil, fmt.Errorf("未登录：%s", reason)
 	}
-	state, err := s.stateFor(token)
+	state, err := s.stateFor(cfg)
 	if err != nil {
-		return "", nil, fmt.Errorf("查询考勤状态失败: %w", err)
+		return nil, nil, fmt.Errorf("查询考勤状态失败: %w", err)
 	}
-	return token, state, nil
+	return cfg, state, nil
 }
 
-func (s *Server) ensureToken() (string, bool, string) {
-	token := s.cfg.Token
-	valid, reason := auth.TokenIsValid(s.cfg, token, false)
-	if valid {
-		return token, true, reason
+func (s *Server) ensureToken(cfg *config.Config) (*config.Config, bool, string) {
+	valid, reason := auth.TokenIsValid(cfg, cfg.Token, false)
+	if valid || !auth.HasCredential(cfg) {
+		return cfg, valid, reason
 	}
-	if !auth.HasCredential(s.cfg) {
-		return "", false, reason
+	// 仅过期凭据的续期相互等待，复用先完成的登录结果。
+	s.renewMu.Lock()
+	defer s.renewMu.Unlock()
+	current := s.cfg.Load()
+	if current.Phone != cfg.Phone || current.Password != cfg.Password {
+		return cfg, false, "登录信息已变化，请重新操作"
 	}
-	newToken, err := s.loginForToken(s.cfg)
+	if current.Token != cfg.Token {
+		valid, reason = auth.TokenIsValid(current, current.Token, false)
+		return current, valid, reason
+	}
+	// 登录会回填组织信息，成功落盘后才能发布到其他请求。
+	candidate := cfg.Clone()
+	newToken, err := s.loginForToken(candidate)
 	if newToken == "" || (err != nil && !auth.ContactSyncFailed(newToken, err)) {
-		return "", false, "续期失败，请重新登录"
+		return cfg, false, "续期失败，请重新登录"
 	}
-	if err := s.cfg.SaveLogin(newToken, false); err != nil {
-		return "", false, "保存 token 失败: " + err.Error()
+	if err := s.saveLogin(candidate, newToken); err != nil {
+		return cfg, false, "保存 token 失败: " + err.Error()
 	}
-	return newToken, true, "token 已续期"
+	return candidate, true, "token 已续期"
 }
 
 func indexHandler(version string) http.HandlerFunc {

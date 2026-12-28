@@ -69,6 +69,22 @@ func TestInitializeHandshake(t *testing.T) {
 	}
 }
 
+func TestConcurrentNegotiation(t *testing.T) {
+	server := newTestServer(t, "")
+	for _, version := range supportedVersions {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			item := &request{Meta: &metaField{ProtocolVersion: version}}
+			if got, ok := server.negotiate(item); !ok || got != version {
+				t.Fatalf("请求指定版本 %s，实际协商为 %s", version, got)
+			}
+			if got, ok := server.negotiate(&request{}); !ok || !isSupported(got) {
+				t.Fatalf("未指定版本时应沿用已协商的版本，实际为 %s", got)
+			}
+		})
+	}
+}
+
 // 新客户端走 server/discover：要列出支持的协议版本。
 func TestServerDiscover(t *testing.T) {
 	server := newTestServer(t, "")
