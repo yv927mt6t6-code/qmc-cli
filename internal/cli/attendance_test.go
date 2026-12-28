@@ -34,12 +34,12 @@ func censusFixture() (map[string]any, []any) {
 // fakeCensus 注入假接口实现，并记录收到的 month 参数。
 func fakeCensus(t *testing.T, wantMonth string, summary map[string]any, weeks []any) func() {
 	t.Helper()
-	originalClock := censusMonthOf
-	censusMonthOf = func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) }
-	t.Cleanup(func() { censusMonthOf = originalClock })
+	originalClock := CensusMonthOf
+	CensusMonthOf = func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { CensusMonthOf = originalClock })
 	originalSummary := attendanceSummaryOf
 	originalDetails := attendanceDetailsOf
-	originalToken := authEnsureToken
+	originalToken := AuthEnsureToken
 	attendanceSummaryOf = func(client *api.AttendanceClient, month string) (map[string]any, error) {
 		if month != wantMonth {
 			t.Errorf("month 参数 = %q，应为 %q", month, wantMonth)
@@ -52,13 +52,13 @@ func fakeCensus(t *testing.T, wantMonth string, summary map[string]any, weeks []
 		}
 		return weeks, nil
 	}
-	authEnsureToken = func(cfg *config.Config, probe bool) (string, error) {
+	AuthEnsureToken = func(cfg *config.Config, probe bool) (string, error) {
 		return "token", nil
 	}
 	return func() {
 		attendanceSummaryOf = originalSummary
 		attendanceDetailsOf = originalDetails
-		authEnsureToken = originalToken
+		AuthEnsureToken = originalToken
 	}
 }
 

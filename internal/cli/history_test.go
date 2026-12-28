@@ -40,22 +40,22 @@ func historyMonthFixture(month string, start, end int, now time.Time) []any {
 
 func TestRunHistoryJSONShowsActualTimesOnly(t *testing.T) {
 	now := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
-	originalClock := censusMonthOf
-	censusMonthOf = func() time.Time { return now }
-	t.Cleanup(func() { censusMonthOf = originalClock })
-	originalHistory := attendanceHistoryOf
+	originalClock := CensusMonthOf
+	CensusMonthOf = func() time.Time { return now }
+	t.Cleanup(func() { CensusMonthOf = originalClock })
+	originalHistory := AttendanceHistoryOf
 	var requested []string
-	attendanceHistoryOf = func(_ *api.AttendanceClient, month string) ([]any, error) {
+	AttendanceHistoryOf = func(_ *api.AttendanceClient, month string) ([]any, error) {
 		requested = append(requested, month)
 		if month == "2026-01" {
 			return historyMonthFixture("2026-01", 1, 31, now), nil
 		}
 		return historyMonthFixture("2026-02", 1, 1, now), nil
 	}
-	t.Cleanup(func() { attendanceHistoryOf = originalHistory })
-	originalToken := authEnsureToken
-	authEnsureToken = func(_ *config.Config, _ bool) (string, error) { return "token", nil }
-	t.Cleanup(func() { authEnsureToken = originalToken })
+	t.Cleanup(func() { AttendanceHistoryOf = originalHistory })
+	originalToken := AuthEnsureToken
+	AuthEnsureToken = func(_ *config.Config, _ bool) (string, error) { return "token", nil }
+	t.Cleanup(func() { AuthEnsureToken = originalToken })
 
 	var output string
 	stdout := captureStdout(t, func() {
@@ -88,12 +88,12 @@ func TestRunHistoryJSONShowsActualTimesOnly(t *testing.T) {
 }
 
 func TestRunHistoryValidatesDays(t *testing.T) {
-	originalToken := authEnsureToken
-	authEnsureToken = func(_ *config.Config, _ bool) (string, error) {
+	originalToken := AuthEnsureToken
+	AuthEnsureToken = func(_ *config.Config, _ bool) (string, error) {
 		t.Fatal("参数无效时不应请求 token")
 		return "", nil
 	}
-	t.Cleanup(func() { authEnsureToken = originalToken })
+	t.Cleanup(func() { AuthEnsureToken = originalToken })
 	for _, days := range []int{0, 32, -1} {
 		output := captureStdout(t, func() {
 			if code := RunHistory(&config.Config{}, Options{Days: days}); code != 2 {
