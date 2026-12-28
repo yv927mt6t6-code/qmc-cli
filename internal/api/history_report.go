@@ -1,8 +1,32 @@
 package api
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
-// HistoryReport 是最近考勤的只读报告；ActualTime 为空表示没有实打卡。
+// historyStatesSeparator 分隔同一天多条考勤状态。
+const historyStatesSeparator = " / "
+
+// HistoryStatusText 返回可展示的考勤状态；缺失时用待核实占位。
+func HistoryStatusText(value string) string {
+	if value == "" || value == "-" {
+		return "待核实"
+	}
+	return value
+}
+
+// JoinHistoryStates 合并同一天各场次状态。
+func JoinHistoryStates(values []string) string {
+	states := make([]string, 0, len(values))
+	for _, value := range values {
+		states = append(states, HistoryStatusText(value))
+	}
+	return strings.Join(states, historyStatesSeparator)
+}
+
+// HistoryReport 是最近考勤的只读报告；ActualTime 为空表示没有实打卡，
+// JSON 结果不含节点标识。
 type HistoryReport struct {
 	AsOf  string       `json:"as_of"`
 	Days  int          `json:"days"`
@@ -24,7 +48,7 @@ func FormatHistoryText(report HistoryReport) string {
 			}
 			state := record.State
 			if state == "" || state == "-" {
-				state = "待核实"
+				state = HistoryStatusText(state)
 			}
 			lines = append(lines, fmt.Sprintf("%s  %s  实际 %s  %s", day.Date, record.Shift, actual, state))
 		}

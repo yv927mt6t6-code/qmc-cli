@@ -124,6 +124,7 @@ func TestToolsList(t *testing.T) {
 	for _, want := range []string{
 		"qmc_login", "qmc_att_status", "qmc_att_checkin",
 		"qmc_att_list", "qmc_configs", "qmc_contacts",
+		"qmc_att_history",
 	} {
 		if !names[want] {
 			t.Errorf("工具清单里少了 %s", want)
@@ -148,6 +149,7 @@ func TestToolNamesContract(t *testing.T) {
 		"qmc_att_status",
 		"qmc_att_checkin",
 		"qmc_att_list",
+		"qmc_att_history",
 		"qmc_configs",
 		"qmc_contacts",
 	}
@@ -170,6 +172,7 @@ func TestToolDefinitionsReadOnlyMode(t *testing.T) {
 	want := []string{
 		"qmc_att_status",
 		"qmc_att_list",
+		"qmc_att_history",
 		"qmc_contacts",
 	}
 	items := toolDefinitions(true)
@@ -194,6 +197,7 @@ func TestToolDefinitionsIncludeReadOnlyAnnotations(t *testing.T) {
 		"qmc_att_status":  true,
 		"qmc_att_checkin": false,
 		"qmc_att_list":    true,
+		"qmc_att_history": true,
 		"qmc_configs":     false,
 		"qmc_contacts":    true,
 	}

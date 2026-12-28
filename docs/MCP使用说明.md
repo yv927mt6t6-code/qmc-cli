@@ -28,9 +28,9 @@ Teleagent、WorkBuddy 这类支持 MCP 的客户端）的人，以及想搞清�
 
 `qmc mcp-serve` 把这个命令行工具的能力包成一个 **MCP 服务**（Model Context
 Protocol），跑在标准输入输出（stdio）上。客户端启动一个 `qmc mcp-serve`
-子进程，通过 JSON-RPC 跟它说话；模型看到的是 6 个「工具」，每个工具对应
+子进程，通过 JSON-RPC 跟它说话；模型看到的是 7 个「工具」，每个工具对应
 命令行里的一个动作：登录、看今天的签到状态、签到、列考勤点、读写配置、
-查通讯录。
+查通讯录、查考勤历史。
 
 服务读的是**同一份 `.env`**（固定在 `~/.config/qmc/.env`，Windows 是
 `C:\Users\<用户>\.config\qmc\.env`），所以不管客户端在哪个目录把进程拉起来，
@@ -74,7 +74,7 @@ qmc mcp-serve
 - 输入关闭（EOF）时服务正常退出。
 - 想看更细的过程日志加 `--verbose`。
 - 想给模型只读能力就加 `--read-only`。该模式只用现有考勤 token，不自动登录或续期；失效时需在外部运行 `qmc login`。这时只注册 `qmc_att_status`、
-  `qmc_att_list` 和 `qmc_contacts`；`qmc_login`、`qmc_att_checkin` 和
+  `qmc_att_list`、`qmc_att_history` 和 `qmc_contacts`；`qmc_login`、`qmc_att_checkin` 和
   `qmc_configs` 不在工具清单里。客户端就算直接发写工具的 `tools/call`，
   服务也会返回 `isError: true`，例如：
 
@@ -173,7 +173,7 @@ qmc mcp-serve
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 ```
 
-**⑤ 服务 → 客户端：工具清单（6 个工具，这里列出 2 个，结构都一样）**
+**⑤ 服务 → 客户端：工具清单（7 个工具，这里列出 2 个，结构都一样）**
 
 ```json
 {
@@ -228,8 +228,8 @@ qmc mcp-serve
 ```
 
 完整清单是 `qmc_login`、`qmc_att_status`、`qmc_att_checkin`、
-`qmc_att_list`、`qmc_configs`、`qmc_contacts`，每个的 `inputSchema`
-见[第 4 节](#4-工具详解)。**6 个工具的参数都可省略**，没有一个是 `required`。
+`qmc_att_list`、`qmc_att_history`、`qmc_configs`、`qmc_contacts`，每个的 `inputSchema`
+见[第 4 节](#4-工具详解)。**7 个工具的参数都可省略**，没有一个是 `required`。
 
 **⑥ 客户端 → 服务：`tools/call`**
 
@@ -281,13 +281,14 @@ qmc mcp-serve
 | `qmc_att_status` | 今天的签到记录、当前该打哪个场次、凭据是否可用 | 无 | ✅ 只读（会查询考勤；仅普通模式可能自动续期） |
 | `qmc_att_checkin` | 在考勤点签到 | `place`、`dry_run` | ❌ 会真的提交考勤记录，除非 `dry_run: true` |
 | `qmc_att_list` | 列出可签到的考勤点（名称、中心经纬度、允许半径） | 无 | ✅ 只读 |
+| `qmc_att_history` | 按日查最近考勤，含实际打卡、状态和工时 | `days` | ✅ 只读 |
 | `qmc_configs` | 看 `.env` 里的配置项；给了 `key` + `value` 就改一项；`key` + `clear: true` 显式删除 | `key`、`value`、`clear` | ⚠️ 不带参数只读；**带 `value` 或 `clear: true` 时会写 `.env`** |
 | `qmc_contacts` | 查通讯录：部门树、某部门的人、搜人、按手机号精确反查 | `department`、`search`、`lookup_phone`、`recursive`、`refresh`、`show_phone` | ⚠️ 默认只查本地；**`refresh: true` 会重新登录并整表重建联系人**，普通模式下 `show_phone: true` 可按需查询并保存缺失号码 |
 
 「是否只读」与工具定义里 `annotations.readOnlyHint` 的口径一致：
-`qmc_att_status`、`qmc_att_list` 和 `qmc_contacts` 为 `true`，
+`qmc_att_status`、`qmc_att_list`、`qmc_att_history` 和 `qmc_contacts` 为 `true`，
 其余为 `false`。`qmc_configs` 虽然不带参数时只读，但工具级提示按写工具算；
-`qmc_contacts` 的 `refresh` 不单独标。`--read-only` 模式只注册前述三个
+`qmc_contacts` 的 `refresh` 不单独标。`--read-only` 模式只注册前述四个
 `readOnlyHint: true` 的工具。
 
 「会改东西」的四类要记住：
@@ -1428,6 +1429,78 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
   `qmc contacts --refresh`」。
 - CLI 的 `qmc contacts --json` 比 MCP 的结果多两个键 `keyword` 与 `recursive`，
   脚本两边都吃的话要注意；MCP 这边没有这两个键。
+
+### 4.7 `qmc_att_history`
+
+**用途**：按日查最近考勤历史，返回日期、实际上下班时间、考勤状态和工作时长。
+**只读**，只发查询请求，不提交签到、不提交补卡。查询与解析跟
+`qmc att history --json` 走同一份实现（同一批月份请求 + 同一个按日解析）。
+
+**参数**
+
+| 参数名 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `days` | integer | `7` | 回看天数，含今天，可跨月；只接受 1–31。0、负数、32、小数和其他类型在鉴权与发请求之前就被拒绝。 |
+
+**范例 1：默认 7 天**（tools/call，`arguments` 给 `{}` 或直接省略）
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 60,
+  "method": "tools/call",
+  "params": {"name": "qmc_att_history", "arguments": {}}
+}
+```
+
+**范例 2：指定天数**（`days: 3`，跨月）
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 61,
+  "method": "tools/call",
+  "params": {"name": "qmc_att_history", "arguments": {"days": 3}}
+}
+```
+
+**返回**（模拟，数据全部虚构；`content[0].text` 展开后是一段 JSON）：
+
+```json
+{
+  "as_of": "2026-05-02",
+  "days": 3,
+  "items": [
+    {"date": "2026-04-30", "check_in": "-", "check_out": "-", "status": "无需打卡"},
+    {"date": "2026-05-01", "check_in": "-", "check_out": "18:02:00", "status": "缺卡 / 正常"},
+    {"date": "2026-05-02", "check_in": "08:18:00", "check_out": "18:02:00", "status": "正常 / 正常", "work_minutes": 584}
+  ]
+}
+```
+
+**模型回复**：最近三天：4 月 30 日不用打卡；5 月 1 日上班缺卡、18:02 打了下班卡；
+5 月 2 日 08:18 到 18:02，正常，工时 584 分钟。
+
+**字段怎么读**
+
+- `date`：当天日期；`items` 按日期升序，最后一条是今天（`as_of`）。
+- `check_in` / `check_out`：上班场次与下班场次的**实际**打卡时间（服务端
+  `clockTime` 原样）。该场次缺卡、无需打卡或时间无效时是 `-`，不虚构。
+- `status`：当天各场次状态按场次顺序用 ` / ` 合并；当天没有需要打卡的场次时是
+  「无需打卡」，状态缺失时是「待核实」。
+- `work_minutes`：只在同一对（上班 + 下班）实打卡都有效时才给；算法是
+  **两个时间相减后截到整分钟**，不扣午休（与 Web 一致）。缺一侧、无需打卡、
+  时间无效或下班早于上班时不给这个键。
+- 结果只有上面这几个键，**不含节点 ID、地址、经纬度、token 等敏感字段**。
+
+**注意事项与坑**
+
+- `days` 含今天，可跨月：需要时会自动多查上一个月（最多两个月）。
+- 非法 `days`（`0`、`32`、负数、小数、字符串、布尔）在**鉴权与发请求之前**拒绝，
+  返回 `isError: true`，例如「`days 必须为 1-31 的整数`」或「`days 必须为整数`」。
+- 只读，但**会发查询请求**；普通模式下 token 不可用时程序会自己续期，
+  `--read-only` 模式下只用现有 token，没有就报「只读模式需要现有考勤 token，请先运行 qmc login」。
+- 月度明细不完整或同一天数据冲突时报「考勤历史明细不完整或存在冲突」，不会拿半份数据充数。
 
 ---
 
@@ -2848,6 +2921,10 @@ token 过期时程序会先用 `.env` 里的账号密码自动续期；续不上
 | `未知的配置项：<key>。可用的配置项见 qmc_configs（不带参数时列出）。` | 配置项名字写错了 |
 | `还没有联系人数据，先让用户跑 qmc login 或 qmc contacts --refresh` | 从没同步过通讯录 |
 | `刷新联系人失败: ……` | `refresh` 那次重建失败了，数据保持旧版，别拿旧数据当新数据 |
+| `days 必须为 1-31 的整数` | `qmc_att_history` 的 `days` 给了 0、负数、32 或小数；改成就近的 1–31 |
+| `days 必须为整数` / `days 必须为整数，不能是字符串` | `qmc_att_history` 的 `days` 给了字符串、布尔这类非整数类型 |
+| `考勤历史查询失败` | 月度考勤查询这次没成功；稍后重试，持续出现先跑 `qmc doctor` |
+| `考勤历史明细不完整或存在冲突` | 月度明细缺天或同一天数据对不上；不拿半份数据充数 |
 
 ---
 
@@ -2857,6 +2934,7 @@ token 过期时程序会先用 `.env` 里的账号密码自动续期；续不上
 |---|---|---|
 | 「今天打了没 / 现在该不该打」 | `qmc_att_status` | 无 |
 | 「我能在哪打卡 / 有哪些考勤点」 | `qmc_att_list` | 无 |
+| 「最近几天考勤怎么样 / 上周打了多少工时」 | `qmc_att_history` | `days`（1–31，默认 7，含今天） |
 | 「先演练一下在 X 打卡」 | `qmc_att_checkin` | `place: "X"`, `dry_run: true` |
 | 「真签 / 打上班卡 / 打下班卡」 | `qmc_att_checkin` | `place`（可省略用默认点） |
 | 「登录一下」 | `qmc_login` | `phone`、`password`（都可省略） |

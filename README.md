@@ -611,15 +611,18 @@ Claude Desktop、Cursor 这类客户端可以直接调用：
 }
 ```
 
-工具：`qmc_login`、`qmc_att_status`、`qmc_att_checkin`、`qmc_att_list`、`qmc_configs`、`qmc_contacts`。
+工具：`qmc_login`、`qmc_att_status`、`qmc_att_checkin`、`qmc_att_list`、`qmc_att_history`、`qmc_configs`、`qmc_contacts`。
 `qmc_configs` 不带参数时列出配置项；给了 `key` 与 `value` 就改一项，空值不删键；
 只有 `key` 加 `clear: true` 才显式清除。为保护账号，`QMC_PHONE` 不允许直接修改，
 切账号要走 `qmc_login`。
+`qmc_att_history` 只读：按日返回最近考勤（日期、实际上下班时间、考勤状态、工作时长），
+`days` 可选，默认 7，只接受 1–31，含今天、可跨月；缺卡、无需打卡或无效打卡不虚构时间或工时，
+结果不含节点 ID 等敏感字段。用法与虚构范例见 [`docs/MCP使用说明.md`](docs/MCP使用说明.md) 第 4.7 节。
 服务读的是同一份 `.env`，token 过期时程序自己续期。
 `qmc_att_checkin` 会真的提交考勤记录，除非把 `dry_run` 设成 true。
 
 想给模型只读能力时，把启动参数改成 `["mcp-serve", "--read-only"]`；
-该模式只注册 `qmc_att_status`、`qmc_att_list` 和 `qmc_contacts`，
+该模式只注册 `qmc_att_status`、`qmc_att_list`、`qmc_att_history` 和 `qmc_contacts`，
 写工具在 server 侧不注册。只读模式不自动登录或续期，考勤查询需要现有 token；通讯录只查本地数据。
 
 细节见 [`docs/使用说明.md`](docs/使用说明.md) 第 4.10 节。

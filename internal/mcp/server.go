@@ -158,7 +158,7 @@ func isModern(version string) bool {
 
 func (s *Server) instructions() string {
 	if s.readOnly {
-		return "只读模式：仅用现有 token 查询签到状态和考勤点，不自动续期。通讯录仅查本地数据，不能刷新。"
+		return "只读模式：仅用现有 token 查询签到状态、考勤点、考勤历史，不自动续期。通讯录仅查本地数据，不能刷新。"
 	}
 	return instructions
 }

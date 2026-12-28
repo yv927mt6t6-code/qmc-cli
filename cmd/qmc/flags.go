@@ -228,7 +228,7 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "mcp-serve":
-		set.readOnly = flags.Bool("read-only", false, "只注册只读工具（查状态/考勤点/通讯录）；写工具不注册")
+		set.readOnly = flags.Bool("read-only", false, "只注册只读工具（查状态/考勤点/考勤历史/通讯录）；写工具不注册")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "web-serve":
