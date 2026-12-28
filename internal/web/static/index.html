@@ -132,6 +132,7 @@ label:has(input){display:flex;gap:8px;align-items:center;font-size:14px;min-heig
 .workbench-hero-body{position:relative;width:55%;padding:22px var(--pad)}
 .workbench-hero-body h2{font-size:26px;line-height:1.35;color:#10433f}
 .workbench-hero-body p{margin-top:8px;color:#345d5a}
+#today{word-break:keep-all}
 .records{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 0;padding:26px 0}
 .record{display:grid;align-content:start;gap:10px;padding:0 var(--pad)}
 .record:nth-child(even){border-left:1px solid var(--line)}
@@ -148,6 +149,7 @@ label:has(input){display:flex;gap:8px;align-items:center;font-size:14px;min-heig
 .summary p{font-weight:550}
 .summary .muted{font-weight:400;margin-left:12px}
 .trigger{padding:20px var(--pad);flex-wrap:wrap;gap:16px}
+.trigger-times{display:flex;gap:inherit;flex-wrap:wrap;white-space:nowrap}
 .trigger strong{font-size:26px}
 .details>div,.detail-list li{display:grid;grid-template-columns:80px minmax(0,1fr);gap:12px;padding:13px 0}
 .details>div+div,.detail-list li+li{border-top:1px solid var(--line)}
@@ -168,13 +170,21 @@ tbody tr:hover{background:#fafcfc}
 .toolbar input[type=search]{width:min(100%,330px)}
 .config-table table{table-layout:fixed}
 .config-table th:first-child{width:46%}
-.config-table th:nth-child(3){width:126px}
-.config-table th:last-child{width:100px}
+.config-table th:nth-child(3){width:min(17vw,126px)}
+.config-table th:last-child{width:min(14vw,100px)}
 .config-table td,.config-table th,#reapply-table td,#reapply-table th{padding:12px}
 .config-table :is(td,th):first-child{padding-left:var(--pad)}
 #reapply-kpis{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}
 #reapply-table table{table-layout:fixed}
 .directory :is(.department-tree,.section-table){max-height:max(300px,calc(100dvh - 240px));overflow:auto}
+#department-panel[hidden]+.section{grid-column:1/-1}
+#department-panel summary{cursor:pointer;flex-wrap:nowrap}
+#department-panel summary::-webkit-details-marker{display:none}
+#department-panel .section-desc{display:block;font-weight:400}
+#department-panel[open] .icon{transform:rotate(90deg)}
+#department-panel[open] #current-department,#department-panel:not([open]) :is(h2,.department-tree){display:none}
+#department-panel:not([open]) summary{min-height:44px;padding-block:10px;border:0;color:var(--primary)}
+#current-department{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .department-tree{padding:8px}
 .dept-row{display:grid;grid-template-columns:44px minmax(0,1fr);padding-left:min(calc(var(--depth)*14px),28%);align-items:center;border-radius:9px}
 .dept-row button{text-align:left;outline-offset:-3px}
@@ -185,12 +195,17 @@ tbody tr:hover{background:#fafcfc}
 .dept-label{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
 .dept-count{color:var(--muted);font-size:13px;white-space:nowrap}
 .dept-id{user-select:all;cursor:text}
+.directory .contacts-head{display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:0;padding-block:10px}
+#department-path{grid-column:1/-1}
 #contacts-list table{table-layout:fixed}
 #contacts-list th:first-child{width:60%}
 .phone{display:flex;align-items:center;flex-wrap:wrap;color:var(--muted);gap:0 6px}
 .phone .btn{min-width:44px}
 .phone-number:empty{display:none}
 .phone-feedback{color:var(--warning);font-size:13px}
+@media(min-width:761px){
+ .checkin-grid .section-head h2{display:flex;align-items:center;min-height:44px}
+}
 @media(max-width:1000px){
  .shell{margin-left:0}
  .sidebar:not(.open){display:none}
@@ -205,6 +220,7 @@ tbody tr:hover{background:#fafcfc}
  :root{--pad:18px;--topbar-h:60px}
  .grid,.grid.directory{grid-template-columns:minmax(0,1fr)}
  .directory .department-tree{max-height:34dvh}
+ .directory .contacts-head{padding-block:4px 8px}
  .bar-inner,main{width:calc(100% - 28px)}
  .bar-inner{gap:4px}
  .menu-toggle{margin-left:-10px}
@@ -218,7 +234,8 @@ tbody tr:hover{background:#fafcfc}
  .section-head,.modal-head{padding-block:14px}
  .btn{padding-inline:12px}
  th,td{padding:12px}
- .toolbar input[type=search]{width:100%}
+ #contact-search{width:100%}
+ .config-table .section-head{padding-block:clamp(14px,2.4vw,18px)}
  .responsive :is(table,tbody,tr,td){display:block;width:100%!important}
  .responsive thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
  .responsive tr{padding:14px var(--pad);border-top:1px solid var(--line)}
@@ -226,10 +243,17 @@ tbody tr:hover{background:#fafcfc}
  .responsive tr td,.responsive tr td:first-child{padding:3px 0!important;border:none}
  .responsive td[data-label]{display:grid;grid-template-columns:76px minmax(0,1fr);gap:6px}
  .responsive td[data-label]::before{content:attr(data-label);color:var(--muted)}
- .config-table tbody tr{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:8px}
- .config-table td:nth-child(-n+2){grid-column:1/-1}
 }
 @media(max-width:580px){
+ #config-search{width:100%}
+ .config-table :is(table,tbody){display:block}
+ .config-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .config-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 10px;padding:10px var(--pad)}
+ .config-table tbody tr+tr{border-top:1px solid var(--line)}
+ .config-table td,.config-table td:first-child{padding:0;border:none}
+ .config-table td:last-child{grid-area:1/2;justify-self:center}
+ .config-table td[data-label]{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px}
+ .config-table td[data-label]::before{content:attr(data-label);color:var(--muted)}
  .records{display:block;padding:0 var(--pad)}
  .record{padding:18px 0;gap:6px}
  .record:nth-child(even){border-left:none}
@@ -375,14 +399,19 @@ tbody tr:hover{background:#fafcfc}
  </div>
  <div id="contacts-message" role="status"></div>
  <div class="grid directory hidden" id="contacts-browser">
-  <div class="section">
-   <div class="section-head"><div><h2 class="section-title" id="departments-title">部门树</h2><p class="section-desc">人数：直属 / 含子部门</p></div></div>
+  <details class="section" id="department-panel" open>
+   <summary class="section-head">
+    <h2 class="section-title"><span id="departments-title">部门树</span><span class="section-desc">人数：直属 / 含子部门</span></h2>
+    <span id="current-department"></span>
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+   </summary>
    <ul class="department-tree" id="department-tree" aria-labelledby="departments-title"></ul>
-  </div>
+  </details>
   <div class="section">
-   <div class="section-head">
-    <div aria-live="polite"><h2 class="section-title" id="contacts-title">联系人</h2><p class="section-desc" id="department-path"></p></div>
+   <div class="section-head contacts-head" aria-live="polite">
+    <h2 class="section-title" id="contacts-title">联系人</h2>
     <label><input type="checkbox" id="contacts-recursive" checked>包含子部门</label>
+    <p class="section-desc" id="department-path"></p>
    </div>
    <div class="section-table" id="contacts-list" role="region" aria-labelledby="contacts-title" tabindex="0"></div>
   </div>
@@ -820,7 +849,7 @@ function renderConfigs(){
   </tr>`).join('');
   return `<div class="section config-table">
    <div class="section-head"><h2>${escapeHTML(group)}</h2><span class="muted">${items.length} 项</span></div>
-   <div class="section-table responsive"><table>
+   <div class="section-table"><table>
     <thead><tr><th>配置项</th><th>当前值</th><th>状态</th><th>操作</th></tr></thead>
     <tbody>${rows}</tbody>
    </table></div>
@@ -886,7 +915,7 @@ async function loadSchedule(){
    ['调度后端',s.backend],['加载状态',stale?'已失效':s.loaded?'已加载':'未加载'],
    ['运行状态',s.running?(s.pid?'运行中　PID '+s.pid:'运行中'):'未运行']
   ];
-  $('schedule-body').innerHTML=`<div class="trigger">${symbol('clock')}唤醒时刻 ${triggers||'未读取'}</div>
+  $('schedule-body').innerHTML=`<div class="trigger">${symbol('clock')}唤醒时刻 <span class="trigger-times">${triggers||'未读取'}</span></div>
    <div class="section-body form">
     <p class="muted">唤醒后按配置计算签到时间，实际签到可能晚于唤醒时刻。</p>
     ${details(rows)}
@@ -982,6 +1011,7 @@ function renderMembers(people,department,scope){
  hidePhones();
  const query=$('contact-search').value.trim().toLowerCase();
  const recursive=$('contacts-recursive').checked;
+ $('department-panel').hidden=Boolean(query);
  $('contacts-recursive').disabled=Boolean(query);
  const members=query?people.filter(person=>
   [person.userName,person.contactName,person.id].some(value=>value?.toLowerCase().includes(query))
@@ -1018,13 +1048,17 @@ function renderDirectory({tree,people,counts,scope},previousID){
    </button></div>${children}</li>`;
  }
  $('departments-title').textContent=`部门树（${counts.departments}）`;
+ const panel=$('department-panel');
  const root=$('department-tree');
  root.innerHTML=tree.map(node=>branch(node,0)).join('');
  const buttons=root.querySelectorAll('.dept-select');
- let selected=departments.get(previousID)||tree[0];
+ const previous=departments.get(previousID);
+ let selected=previous||tree[0];
+ if(!previous)panel.open=true;
  function select(department){
   $('contact-search').value='';
   selected=department;
+  $('current-department').textContent='当前部门：'+(selected.name||selected.id);
   buttons.forEach(button=>{
    const active=button.dataset.dept===selected.id;
    button.setAttribute('aria-current',String(active));
@@ -1039,7 +1073,13 @@ function renderDirectory({tree,people,counts,scope},previousID){
    button.setAttribute('aria-expanded',String(!children.hidden));
   };
  });
- buttons.forEach(button=>{button.onclick=()=>select(departments.get(button.dataset.dept))});
+ buttons.forEach(button=>{
+  button.onclick=()=>{
+   select(departments.get(button.dataset.dept));
+   panel.open=false;
+   panel.querySelector('summary').focus({preventScroll:true});
+  };
+ });
  $('contacts-recursive').onchange=()=>renderMembers(people,selected,scope);
  $('contact-search').oninput=()=>renderMembers(people,selected,scope);
  $('contact-search').disabled=false;
@@ -1058,6 +1098,7 @@ async function loadContacts(){
  $('contacts-browser').classList.add('hidden');
  $('contacts-recursive').onchange=null;
  $('department-tree').replaceChildren();
+ $('current-department').textContent='';
  $('department-path').textContent='';
  $('contacts-list').replaceChildren();
  $('contacts-message').innerHTML=skeleton();
