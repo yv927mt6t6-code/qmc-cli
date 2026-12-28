@@ -24,7 +24,7 @@ var knownCommands = []string{
 // attCommands 是 qmc att 下的子命令，顺序按用途排。
 // 这五条原来是顶层命令（auto / status / list / checkin / reapply），现在统一挂在 att 下面；
 // 不带子命令的裸 qmc att 仍然是个人月度考勤统计。
-var attCommands = []string{"auto", "status", "list", "checkin", "request"}
+var attCommands = []string{"auto", "status", "list", "checkin", "history", "request"}
 
 // movedCommands 记着搬进 qmc att 的老命令：老入口不再执行业务，
 // 只告诉用户该敲哪条新命令（参数原样照抄）。
@@ -118,6 +118,7 @@ type flagSet struct {
 	syncPhones    *bool
 	readOnly      *bool
 	month         *string
+	days          *int
 	noDetails     *bool
 	date          *string
 	shift         *string
@@ -190,6 +191,12 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 	case "att":
 		set.month = flags.String("month", "", "统计哪个月（YYYY-MM，省略为当前考勤月）")
 		set.noDetails = flags.Bool("no-details", false, "只看统计汇总，不查每日明细")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "att history":
+		set.days = flags.Int("days", 7, "回看最近几天，1-31")
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")

@@ -19,9 +19,14 @@ type Inspection struct {
 	// Running 表示任务此刻有进程在跑。
 	Running bool
 	// PID 是正在运行的进程号；没在跑或读不到时是 0。
-	PID      int
-	Triggers []clock.Clock
-	Error    string
+	// BinaryChanged 表示安装时记录的指纹与当前二进制不一致。
+	// 没有指纹的旧任务不使用这个字段。
+	BinaryChanged bool
+	// HasFingerprint 表示当前安装有可比对的二进制指纹。
+	HasFingerprint bool
+	PID            int
+	Triggers       []clock.Clock
+	Error          string
 }
 
 // launchdListRunner 执行 launchctl list 查任务是否正在运行。
@@ -84,6 +89,15 @@ func Inspect(cfg *config.Config) Inspection {
 				result.Error = state.Problem
 			}
 			result.Triggers = triggerTimes(cfg, readLaunchdTriggers(cfg.ProjectDir, path))
+			if binary := state.Binary; binary != "" && executableFile(binary) {
+				if hasRecord, matches := checkBinaryFingerprint(path, binary); hasRecord {
+					result.HasFingerprint = true
+					result.BinaryChanged = !matches
+					if !matches {
+						result.Error = "任务指向的二进制已变化，请重新安装：qmc schedule install"
+					}
+				}
+			}
 		}
 	case "systemd timer":
 		timer := filepath.Join(systemdUnitDir(), systemdUnitName+".timer")
@@ -92,6 +106,17 @@ func Inspect(cfg *config.Config) Inspection {
 			result.Triggers = triggerTimes(cfg, readSystemdTriggers(timer))
 			if code, _ := newBackend(cfg).(*systemdBackend).runner()("is-active", systemdUnitName+".timer"); code == 0 {
 				result.Loaded = true
+			}
+			service := filepath.Join(systemdUnitDir(), systemdUnitName+".service")
+			target := fingerprintTarget(cfg.ProjectDir)
+			if fileExists(service) && executableFile(target) {
+				if hasRecord, matches := checkBinaryFingerprint(service, target); hasRecord {
+					result.HasFingerprint = true
+					result.BinaryChanged = !matches
+					if !matches {
+						result.Error = "任务指向的二进制已变化，请重新安装：qmc schedule install"
+					}
+				}
 			}
 		}
 	case "crontab":
@@ -103,6 +128,15 @@ func Inspect(cfg *config.Config) Inspection {
 			}
 			result.Installed = true
 			result.Triggers = triggerTimes(cfg, parseCronTriggers(content))
+			if record := parseCronFingerprint(content); record != "" {
+				target := fingerprintTarget(cfg.ProjectDir)
+				result.HasFingerprint = true
+				current, err := BinaryFingerprint(target)
+				result.BinaryChanged = err != nil || current != record
+				if result.BinaryChanged {
+					result.Error = "任务指向的二进制已变化，请重新安装：qmc schedule install"
+				}
+			}
 		}
 	case "任务计划程序":
 		if backend, ok := newBackend(cfg).(*schtasksBackend); ok {
@@ -110,6 +144,16 @@ func Inspect(cfg *config.Config) Inspection {
 			result.Installed = code == 0
 			result.Loaded = result.Installed
 			result.Triggers = triggerTimes(cfg, backend.readTriggers())
+			target := fingerprintTarget(cfg.ProjectDir)
+			if result.Installed && executableFile(target) {
+				if hasRecord, matches := checkBinaryFingerprint(tempFingerprintPath(), target); hasRecord {
+					result.HasFingerprint = true
+					result.BinaryChanged = !matches
+					if !matches {
+						result.Error = "任务指向的二进制已变化，请重新安装：qmc schedule install"
+					}
+				}
+			}
 		}
 	default:
 		result.Error = "未知定时任务后端"

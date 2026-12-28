@@ -100,6 +100,22 @@ func TestStaticPageKeepsProductivityLayoutAndStates(t *testing.T) {
 	}
 }
 
+func TestStatusCompletionSummaryUsesWorkDurationSuffix(t *testing.T) {
+	page, err := layoutStatic.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(page)
+	_, summary, found := strings.Cut(source, "const summary=")
+	if !found {
+		t.Fatal("状态总览缺今日考勤汇总")
+	}
+	summary = strings.Split(summary, "\n")[0]
+	if summary != `next?text(next.shift,'本场')+'尚未签到':'今日签到已完成'+text(s.work_duration,'');` {
+		t.Fatalf("已完成文案未用同一句追加工时后缀：%s", summary)
+	}
+}
+
 func TestLoginPageUsesWorkbenchHeroBanner(t *testing.T) {
 	page, err := layoutStatic.ReadFile("static/index.html")
 	if err != nil {

@@ -28,7 +28,7 @@ import (
 )
 
 // Usage 是 qmc schedule 的用法说明。
-const Usage = "用法：qmc schedule install|status|uninstall|print [--at 上班时刻,下班时刻] [--force]"
+const Usage = "用法：qmc schedule install|status|uninstall|check|print [--at 上班时刻,下班时刻] [--force]"
 
 // taskLabel 是定时任务的统一标识：launchd 的 plist 名、systemd 的 unit 前缀、
 // 任务计划程序的任务名都用它。名字都从 internal/taskid 来，别处再抄一份。
@@ -67,9 +67,15 @@ type Options struct {
 // Command 处理 qmc schedule 的各个子命令。
 func Command(cfg *config.Config, action string, options Options) int {
 	switch action {
-	case "install", "uninstall", "status", "print":
+	case "install", "uninstall", "status", "check", "print":
 	default:
 		fmt.Println(Usage)
+		return 2
+	}
+	// check 只读，不使用任何修改参数。
+	if action == "check" && (strings.TrimSpace(options.At) != "" || options.Force) {
+		fmt.Println("check 是只读体检，不支持 --at 或 --force")
+		fmt.Println(CheckUsage)
 		return 2
 	}
 	// install 之外的子命令不给 --at：改时刻要重新装卸才有意义。
@@ -100,6 +106,8 @@ func Command(cfg *config.Config, action string, options Options) int {
 		return be.Uninstall()
 	case "status":
 		return be.Status()
+	case "check":
+		return RunCheck(cfg)
 	case "print":
 		return be.Print()
 	}

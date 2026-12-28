@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +24,22 @@ const reapplyToken = "header.eyJleHAiOjE3OTk5OTk5OTl9.signature"
 const reapplyEnv = "QMC_PHONE=13800000000\n"
 
 func reapplyTokenConfig(t *testing.T) *config.Config {
-	return testConfig(t, "QMC_ATTENDANCE_TOKEN="+reapplyToken+"\nQMC_PHONE=13800000000\n")
+	return configAt(t, "QMC_ATTENDANCE_TOKEN="+reapplyToken+"\n"+reapplyEnv)
+}
+
+func configAt(t *testing.T, initial string) *config.Config {
+	path := filepath.Join(t.TempDir(), "accounts", reapplyEnv, ".env")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
 }
 
 func (mock *monthlyMock) MonthlyMissing(string, time.Time) ([]api.MissingSlot, error) {
@@ -76,6 +93,34 @@ func TestReapplyPreviewRequiresExistingValidToken(t *testing.T) {
 	}
 	if created {
 		t.Fatal("未登录时不应创建月度客户端")
+	}
+}
+
+func TestReapplyPreviewUsesLocalHistory(t *testing.T) {
+	cfg := reapplyTokenConfig(t)
+	cfg.OrgID = "example-org"
+	history := flow.NewMonthlyHistory(cfg)
+	database := history.HistoryPathForTest()
+	slot := api.MissingSlot{NodeID: "example-node", Target: api.ReapplyTarget{Date: "2026-11-05", Shift: api.ReapplyOnDuty}}
+	reserved, err := history.ReserveForTest(flow.HistoryKeyForTest(slot))
+	if err != nil || !reserved {
+		t.Fatalf("准备本机占位失败：%v reserved=%v", err, reserved)
+	}
+	if err := history.FinishForTest(flow.HistoryKeyForTest(slot), flow.LocalSubmittedForTest); err != nil {
+		t.Fatalf("准备本机已提交历史失败：%v", err)
+	}
+	server := NewServer(cfg, "test")
+	server.now = func() time.Time { return time.Date(2026, 11, 20, 8, 20, 0, 0, time.Local) }
+	server.monthlyClient = func(*config.Config, string) flow.MonthlyClient { return &monthlyMock{} }
+	code, body := postJSONToMux(t, server.Handler(), "/api/reapply-preview", `{"month":"2026-11","reason":"示例理由"}`)
+	if code != http.StatusOK {
+		t.Fatalf("预检应成功，实际 %d：%s", code, body)
+	}
+	if !strings.Contains(body, "本机已提交") || !strings.Contains(body, "本机已提交，不代表审批通过") {
+		t.Fatalf("预检应展示本机历史：%s", body)
+	}
+	if database != history.HistoryPathForTest() {
+		t.Fatal("预检不应切换或另建账号历史库")
 	}
 }
 

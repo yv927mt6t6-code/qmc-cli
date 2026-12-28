@@ -281,7 +281,7 @@ qmc mcp-serve
 | `qmc_att_status` | 今天的签到记录、当前该打哪个场次、凭据是否可用 | 无 | ✅ 只读（会查询考勤；仅普通模式可能自动续期） |
 | `qmc_att_checkin` | 在考勤点签到 | `place`、`dry_run` | ❌ 会真的提交考勤记录，除非 `dry_run: true` |
 | `qmc_att_list` | 列出可签到的考勤点（名称、中心经纬度、允许半径） | 无 | ✅ 只读 |
-| `qmc_configs` | 看 `.env` 里的配置项；给了 `key` + `value` 就改一项 | `key`、`value` | ⚠️ 不带参数只读；**带 `value` 时会写 `.env`** |
+| `qmc_configs` | 看 `.env` 里的配置项；给了 `key` + `value` 就改一项；`key` + `clear: true` 显式删除 | `key`、`value`、`clear` | ⚠️ 不带参数只读；**带 `value` 或 `clear: true` 时会写 `.env`** |
 | `qmc_contacts` | 查通讯录：部门树、某部门的人、搜人、按手机号精确反查 | `department`、`search`、`lookup_phone`、`recursive`、`refresh`、`show_phone` | ⚠️ 默认只查本地；**`refresh: true` 会重新登录并整表重建联系人**，普通模式下 `show_phone: true` 可按需查询并保存缺失号码 |
 
 「是否只读」与工具定义里 `annotations.readOnlyHint` 的口径一致：
@@ -294,7 +294,7 @@ qmc mcp-serve
 
 - `qmc_login` —— 写 `.env`（手机号、密码、token），并同步通讯录。
 - `qmc_att_checkin` —— 提交考勤记录（`dry_run: true` 时不提交）。
-- `qmc_configs` —— **同时**给了 `key` 与 `value` 时写 `.env`。
+- `qmc_configs` —— 同时给了 `key` 与 `value` 时写 `.env`；`clear: true` 显式删键。
 - `qmc_contacts` 的 `refresh: true` —— 重新登录 + 整表重建联系人数据，发真实请求。
 
 ---
@@ -906,7 +906,8 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
 
 **用途**：不带参数时查看 `.env` 里的配置项与当前值（密码、token 这类敏感项
 打码）；**同时**给出 `key` 与 `value` 时改为修改 `.env` 里的一个配置项，
-只认清单里的名字，值会先按类型校验。
+只认清单里的名字，值会先按类型校验。空值不隐式删键；`key` 加 `clear: true`
+才显式删除。`QMC_PHONE` 是账号身份，不能直接改，切账号要走 `qmc_login`。
 
 **参数**
 
@@ -914,6 +915,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
 |---|---|---|---|
 | `key` | string | 不给 | 配置项名字，例如 `QMC_PLACE_NAME` |
 | `value` | string | 不给 | 要写入的值。与 `key` 一起给出才会修改配置项 |
+| `clear` | boolean | false | 与 `key` 一起使用时显式删除配置项；与 `value` 互斥 |
 
 **范例 1：不带参数，列全部**
 
@@ -988,7 +990,7 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
     "content": [
       {
         "type": "text",
-        "text": "key 与 value 要么都给，要么都不给：都不给是列出配置项，都给是修改一项。"
+        "text": "key 与 value 要么都给，要么都不给；value 不能为空，空值不会隐式删键。"
       }
     ],
     "isError": true
@@ -1124,8 +1126,8 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
 
 **注意事项与坑**
 
-- **`key` 与 `value` 必须同时给或同时不给**。只给一个（哪怕只想「看一项」）
-  会报「key 与 value 要么都给，要么都不给」。这是最容易踩的一个坑。
+- **空值不隐式删键**。只给一个（哪怕只想「看一项」）会报参数配对错误；
+  要改就给非空 `value`；要删就给 `key` 加 `clear: true`，两者不能同时给。
 - 只认配置清单里的名字（大小写不敏感），未知名字直接报错，不会写进 `.env`。
 - 值会先按类型校验：开关（`1/0`、`true/false`、`yes/no`、`on/off`）、整数、
   小数、「时:分」、逗号分隔的多个「时:分」、枚举（如 `NOTIFY_CHANNEL`
@@ -2614,7 +2616,7 @@ CLI 侧（`qmc contacts`）同样的约束写法不同：
 ## 7. 配置场景
 
 配置走 `qmc_configs`。记住口诀：**不带参数 = 看；key + value = 改；
-只给一个 = 报错**。
+key + clear = 删；空 value = 报错**。
 
 **范例 1：看一个配置项（实际只能看全部）**
 
@@ -2667,7 +2669,7 @@ CLI 侧（`qmc contacts`）同样的约束写法不同：
     "content": [
       {
         "type": "text",
-        "text": "key 与 value 要么都给，要么都不给：都不给是列出配置项，都给是修改一项。"
+        "text": "key 与 value 要么都给，要么都不给；value 不能为空，空值不会隐式删键。"
       }
     ],
     "isError": true
@@ -2841,7 +2843,8 @@ token 过期时程序会先用 `.env` 里的账号密码自动续期；续不上
 |---|---|
 | `还缺登录凭据：请给出手机号与密码，或让用户在 .env 里填好 QMC_PHONE 与 QMC_PASSWORD。` | 登录时两边都没凭据 |
 | `登录失败: 密码登录失败: 账号或密码错误（密码可能被粘贴时串进了多余字符，让用户核对一下再传）` | 密码不对，先核对再试 |
-| `key 与 value 要么都给，要么都不给：都不给是列出配置项，都给是修改一项。` | `qmc_configs` 参数没配对 |
+| `key 与 value 要么都给，要么都不给；value 不能为空，空值不会隐式删键。` | `qmc_configs` 参数没配对或想用空值删键 |
+| `clear 与 value 不能一起给：clear 是显式清除，value 是修改。` | `qmc_configs` 的删除与修改参数冲突 |
 | `未知的配置项：<key>。可用的配置项见 qmc_configs（不带参数时列出）。` | 配置项名字写错了 |
 | `还没有联系人数据，先让用户跑 qmc login 或 qmc contacts --refresh` | 从没同步过通讯录 |
 | `刷新联系人失败: ……` | `refresh` 那次重建失败了，数据保持旧版，别拿旧数据当新数据 |
@@ -2859,6 +2862,7 @@ token 过期时程序会先用 `.env` 里的账号密码自动续期；续不上
 | 「登录一下」 | `qmc_login` | `phone`、`password`（都可省略） |
 | 「看看配置」 | `qmc_configs` | 无 |
 | 「把默认考勤点改成 X」 | `qmc_configs` | `key: "QMC_PLACE_NAME"`, `value: "X"` |
+| 「删除某个可删配置」 | `qmc_configs` | `key: "<配置项>"`, `clear: true` |
 | 「改通知方式」 | `qmc_configs` | `key: "NOTIFY_CHANNEL"`, `value: "telegram"` 或 `"feishu"` / `"dingtalk"` |
 | 「通讯录有哪些部门」 | `qmc_contacts` | 无 |
 | 「X 部门都有谁」 | `qmc_contacts` | `department: "X"` |

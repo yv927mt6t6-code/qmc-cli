@@ -134,6 +134,10 @@ func (b *systemdBackend) Install() int {
 		fmt.Printf("启用 timer 失败: %s\n", output)
 		return 1
 	}
+	if err := SaveBinaryFingerprint(service, fingerprintTarget(project)); err != nil {
+		fmt.Printf("%v\n", err)
+		return 1
+	}
 	fmt.Printf("已安装定时任务 → %s\n", timer)
 	printTriggers(triggers)
 	fmt.Printf("  运行目录: %s\n", project)
@@ -156,6 +160,10 @@ func (b *systemdBackend) Uninstall() int {
 			fmt.Printf("移除 %s 失败: %v\n", path, err)
 			return 1
 		}
+	}
+	if err := RemoveBinaryFingerprint(service); err != nil {
+		fmt.Printf("%v\n", err)
+		return 1
 	}
 	b.runner()("daemon-reload")
 	b.removeLegacyUnits(dir)
@@ -207,6 +215,13 @@ func (b *systemdBackend) Status() int {
 	// systemd 后端不做运行中检测：口径与其它后端一致，读不到就显示未运行。
 	printRunningStatus(0)
 	printTriggers(triggerTimes(b.cfg, readSystemdTriggers(timer)))
+	service := filepath.Join(systemdUnitDir(), systemdUnitName+".service")
+	if fileExists(timer) && fileExists(service) && executableFile(fingerprintTarget(b.cfg.ProjectDir)) {
+		if hasRecord, matches := checkBinaryFingerprint(service, fingerprintTarget(b.cfg.ProjectDir)); hasRecord && !matches {
+			fmt.Println("二进制指纹不匹配：已升级，请重新安装：qmc schedule install")
+			return 1
+		}
+	}
 	return 0
 }
 

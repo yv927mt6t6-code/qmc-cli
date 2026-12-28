@@ -189,6 +189,10 @@ func (b *launchdBackend) Install() int {
 		fmt.Printf("加载失败: %s\n", output)
 		return 1
 	}
+	if err := SaveBinaryFingerprint(target, fingerprintTarget(project)); err != nil {
+		fmt.Printf("%v\n", err)
+		return 1
+	}
 	fmt.Printf("已安装定时任务 → %s\n", target)
 	printTriggers(triggers)
 	fmt.Printf("  运行目录: %s\n", project)
@@ -221,6 +225,10 @@ func (b *launchdBackend) Uninstall() int {
 	}
 	if err := os.Remove(target); err != nil {
 		fmt.Printf("移除失败: %v\n", err)
+		return 1
+	}
+	if err := RemoveBinaryFingerprint(target); err != nil {
+		fmt.Printf("%v\n", err)
 		return 1
 	}
 	fmt.Printf("已移除 %s\n", target)
@@ -311,8 +319,12 @@ func (b *launchdBackend) checkInstalledBinary(target string, installed bool) int
 		fmt.Println("请重新安装：qmc schedule install")
 		exitCode = 1
 	}
-	if isCellarVersionPath(binary) {
+	if executableFile(binary) && isCellarVersionPath(binary) {
 		fmt.Println("提示：定时任务指向 Homebrew 版本目录，升级后可能失效；重新安装一次即可换成稳定路径：qmc schedule install")
+		exitCode = 0
+	}
+	if executableFile(binary) && strings.HasPrefix(binary, "/opt/homebrew/bin/") && filepath.Base(binary) == "qmc" {
+		fmt.Println("提示：任务指向 Homebrew 稳定链接，升级后仍执行新版二进制")
 	}
 	return exitCode
 }

@@ -326,6 +326,7 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc att` | 看个人月度考勤统计（`--month 2026-12` 指定月份，省略为当前月） |
 | `qmc att status` | 查今天的签到记录 |
 | `qmc att list` | 列出可签到的考勤点 |
+| `qmc att history --days 7` | 按日查最近考勤记录；`--json` 输出实际打卡时间，不展示节点 ID |
 | `qmc att list --use <地点>` | 选一个考勤点设为默认（写进 `.env` 的 `QMC_PLACE_NAME`） |
 | `qmc att request --date 2026-01 --dry-run` | 按月联网预检补卡，默认不提交（`--submit` 才进入正式申请） |
 | `qmc contacts` | 看联系人部门树：每层部门名 + 直属人数 + 含子部门人数 |
@@ -343,6 +344,7 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc schedule install` | 安装定时任务（后端按平台自动选） |
 | `qmc schedule install --at 08:15,19:20` | 改触发时刻（上班、下班），写进 `.env` |
 | `qmc schedule status` | 看定时任务状态 |
+| `qmc schedule check` | 只读体检定时任务、二进制指纹和触发时刻，不改系统 |
 | `qmc schedule uninstall` | 卸载定时任务 |
 | `qmc schedule print` | 打印定时任务配置 |
 | `qmc notify-test` | 发一条测试通知（会真的发出去） |
@@ -451,7 +453,7 @@ qmc schedule install             # 装定时任务，到点自动签到
 
 ### 定时任务
 
-四个后端共用一套子命令（`install` / `uninstall` / `status` / `print`），
+四个后端共用一套子命令（`install` / `uninstall` / `status` / `check` / `print`），
 后端按平台自动选，`qmc --help` 里写明本机用的是哪个：
 
 | 平台 | 后端 | 装在哪 |
@@ -478,6 +480,10 @@ systemd 用 `systemctl --user daemon-reload` + `enable --now`，
 不用重装。旧版本装的任务仍钉在版本目录上，升级后会失效：
 `qmc schedule status` 会报「指向的二进制不存在」，重跑一次
 `qmc schedule install` 就换成稳定路径。
+
+安装时记录当前二进制的 SHA-256 指纹（crontab 记在任务块内，launchd /
+systemd / 任务计划程序记在配置旁边）。旧任务没有指纹时按原路径检查；
+`qmc schedule check` 只读比对指纹、安装、加载和触发时刻，发现变化会提示重装。
 
 macOS 上任务正在跑的时候（`status` 显示「运行中（PID n）」），
 `qmc schedule install` 与 `uninstall` 只写配置、不重载，免得打断正在等签到时刻
@@ -606,7 +612,9 @@ Claude Desktop、Cursor 这类客户端可以直接调用：
 ```
 
 工具：`qmc_login`、`qmc_att_status`、`qmc_att_checkin`、`qmc_att_list`、`qmc_configs`、`qmc_contacts`。
-`qmc_configs` 不带参数时列出配置项，给了 `key` 与 `value` 就改一项。
+`qmc_configs` 不带参数时列出配置项；给了 `key` 与 `value` 就改一项，空值不删键；
+只有 `key` 加 `clear: true` 才显式清除。为保护账号，`QMC_PHONE` 不允许直接修改，
+切账号要走 `qmc_login`。
 服务读的是同一份 `.env`，token 过期时程序自己续期。
 `qmc_att_checkin` 会真的提交考勤记录，除非把 `dry_run` 设成 true。
 

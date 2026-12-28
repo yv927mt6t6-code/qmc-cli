@@ -148,7 +148,30 @@ func (history MonthlyHistory) finish(key string, state LocalApplication) error {
 		return err
 	}
 	if count, err := result.RowsAffected(); err != nil || count != 1 {
-		return errors.New("未找到本机占位记录")
+		return errors.New("未找到本机申请占位记录")
 	}
 	return nil
+}
+
+// ReserveForTest 暴露给其他包的测试，避免在测试里重复防重逻辑。
+func (history MonthlyHistory) ReserveForTest(key string) (bool, error) {
+	return history.reserve(key)
+}
+
+// HistoryKeyForTest 暴露给其他包的测试，用假节点构造同样的本机记录键。
+func HistoryKeyForTest(slot api.MissingSlot) string {
+	return historyKey(slot)
+}
+
+// LocalSubmittedForTest 是测试可用的“本机已提交”业务结果。
+const LocalSubmittedForTest = localSubmitted
+
+// FinishForTest 暴露给其他包的测试，准备真实落库后的终态。
+func (history MonthlyHistory) FinishForTest(key string, state LocalApplication) error {
+	return history.finish(key, state)
+}
+
+// HistoryPathForTest 返回本机历史文件路径，供跨包测试确认隔离。
+func (history MonthlyHistory) HistoryPathForTest() string {
+	return history.path
 }

@@ -16,6 +16,7 @@ import (
 
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/auth"
+	"qmc-attendance/internal/clock"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/flow"
@@ -29,13 +30,16 @@ const defaultAddr = "127.0.0.1:8080"
 var static embed.FS
 
 type statusState struct {
-	LoggedIn bool                `json:"loggedIn"`
-	Detail   string              `json:"detail"`
-	Profile  api.UserProfile     `json:"profile"`
-	Places   []api.Location      `json:"places"`
-	Records  []api.CheckinRecord `json:"records"`
-	Summary  api.TodaySummary    `json:"today_summary"`
-	Selected string              `json:"selected"`
+	LoggedIn        bool                `json:"loggedIn"`
+	Detail          string              `json:"detail"`
+	Profile         api.UserProfile     `json:"profile"`
+	Places          []api.Location      `json:"places"`
+	Records         []api.CheckinRecord `json:"records"`
+	Summary         api.TodaySummary    `json:"today_summary"`
+	Selected        string              `json:"selected"`
+	ScheduleHealthy bool                `json:"schedule_healthy"`
+	ScheduleDetail  string              `json:"schedule_detail,omitempty"`
+	WorkDuration    string              `json:"work_duration,omitempty"`
 }
 
 type Server struct {
@@ -217,9 +221,48 @@ func hasExtraJSONField(data []byte, target any) bool {
 	return false
 }
 
+func workDurationSuffix(records []api.CheckinRecord) string {
+	var first, last *api.CheckinRecord
+	for index := range records {
+		record := &records[index]
+		if !record.Clocked || record.ClockTime == "" {
+			continue
+		}
+		if first == nil {
+			first = record
+		}
+		last = record
+	}
+	if first == nil || last == nil || first == last {
+		return ""
+	}
+	start, err := clock.ParseClockTime(first.ClockTime)
+	if err != nil {
+		return ""
+	}
+	end, err := clock.ParseClockTime(last.ClockTime)
+	if err != nil {
+		return ""
+	}
+	if end < start {
+		startDate, startErr := time.Parse(time.DateTime, first.ClockDate)
+		endDate, endErr := time.Parse(time.DateTime, last.ClockDate)
+		if startErr != nil || endErr != nil || !endDate.After(startDate) {
+			return ""
+		}
+		end += 24 * time.Hour
+	}
+	minutes := int((end - start) / time.Minute)
+	if minutes < 0 {
+		return ""
+	}
+	return fmt.Sprintf("，共计工作时长：%d小时%02d分", minutes/60, minutes%60)
+}
+
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	token, valid, detail := s.ensureToken()
 	result := statusState{LoggedIn: valid, Detail: detail}
+	result.ScheduleHealthy, result.ScheduleDetail = s.scheduleHealth()
 	if !valid {
 		writeJSON(w, http.StatusOK, map[string]any{"status": result})
 		return
@@ -236,6 +279,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	result.Records = api.ParseCheckinRecords(state)
 	result.Summary = enriched.Summary
 	result.Selected = s.cfg.PlaceName
+	result.WorkDuration = workDurationSuffix(result.Records)
 	writeJSON(w, http.StatusOK, map[string]any{"status": result})
 }
 
@@ -251,6 +295,17 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		"locations": parsed.Locations,
 		"selected":  s.cfg.PlaceName,
 	})
+}
+
+func (s *Server) scheduleHealth() (bool, string) {
+	inspection := schedule.Inspect(s.cfg)
+	if inspection.Error != "" || inspection.BinaryChanged || inspection.Stale {
+		return false, inspection.Error
+	}
+	if inspection.Installed && !inspection.Loaded && inspection.Backend != "crontab" {
+		return false, "定时任务未加载"
+	}
+	return true, ""
 }
 
 type checkinRequest struct {
@@ -415,29 +470,33 @@ func (s *Server) handleUpdateConfigs(w http.ResponseWriter, r *http.Request) {
 }
 
 type scheduleState struct {
-	Backend   string   `json:"backend"`
-	Installed bool     `json:"installed"`
-	Loaded    bool     `json:"loaded"`
-	Stale     bool     `json:"stale"`
-	Binary    string   `json:"binary"`
-	Running   bool     `json:"running"`
-	PID       int      `json:"pid"`
-	Triggers  []string `json:"triggers"`
-	Error     string   `json:"error"`
+	Backend        string   `json:"backend"`
+	Installed      bool     `json:"installed"`
+	Loaded         bool     `json:"loaded"`
+	Stale          bool     `json:"stale"`
+	BinaryChanged  bool     `json:"binary_changed"`
+	HasFingerprint bool     `json:"has_fingerprint"`
+	Binary         string   `json:"binary"`
+	Running        bool     `json:"running"`
+	PID            int      `json:"pid"`
+	Triggers       []string `json:"triggers"`
+	Error          string   `json:"error"`
 }
 
 func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 	inspection := schedule.Inspect(s.cfg)
 	result := scheduleState{
-		Backend:   inspection.Backend,
-		Installed: inspection.Installed,
-		Loaded:    inspection.Loaded,
-		Stale:     inspection.Stale,
-		Binary:    inspection.Binary,
-		Running:   inspection.Running,
-		PID:       inspection.PID,
-		Triggers:  schedule.InspectionTriggers(inspection),
-		Error:     inspection.Error,
+		Backend:        inspection.Backend,
+		Installed:      inspection.Installed,
+		Loaded:         inspection.Loaded,
+		Stale:          inspection.Stale,
+		BinaryChanged:  inspection.BinaryChanged,
+		HasFingerprint: inspection.HasFingerprint,
+		Binary:         inspection.Binary,
+		Running:        inspection.Running,
+		PID:            inspection.PID,
+		Triggers:       schedule.InspectionTriggers(inspection),
+		Error:          inspection.Error,
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"schedule": result})
 }
@@ -457,7 +516,7 @@ func (s *Server) handleReapplyPreview(w http.ResponseWriter, r *http.Request) {
 		reason = config.DefaultMonthlyReapplyReason
 	}
 	options := flow.MonthlyOptions{
-		History: flow.MonthlyHistory{}, Month: strings.TrimSpace(request.Month), Reason: reason,
+		History: flow.NewMonthlyHistory(s.cfg), Month: strings.TrimSpace(request.Month), Reason: reason,
 		DryRun: true, Now: s.now(),
 	}
 	if err := options.Validate(); err != nil {
