@@ -65,7 +65,7 @@ func ParseHistoryDays(groups []any, days int, now time.Time) ([]HistoryDay, bool
 	return deduped, true
 }
 
-// requiredHistoryMonths 从今天往回取覆盖 N 天的月份，最多两个月。
+// RequiredHistoryMonths 从今天往回取覆盖 N 天的月份，最多两个月。
 func RequiredHistoryMonths(days int, now time.Time) []string {
 	current := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	previous := current.AddDate(0, -1, 0)

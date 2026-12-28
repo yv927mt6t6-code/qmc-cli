@@ -30,6 +30,33 @@ type toolDefinition struct {
 	ReadOnly    bool
 }
 
+// contactsToolName 是通讯录工具名；只读模式靠它定位要摘掉 refresh 的那一条。
+const contactsToolName = "qmc_contacts"
+
+// readOnlyToolNames 是 --read-only 模式注册的工具，顺序就是 tools/list 的顺序。
+var readOnlyToolNames = []string{"qmc_att_status", "qmc_att_list", "qmc_att_history", "qmc_contacts"}
+
+// readOnlyDefinitions 按名字挑出只读工具，并摘掉会写本地状态的 refresh。
+// 按名字挑而不是按下标，工具清单增删时不会挑错人。
+func readOnlyDefinitions(definitions []toolDefinition) []toolDefinition {
+	byName := make(map[string]toolDefinition, len(definitions))
+	for _, item := range definitions {
+		byName[item.Name] = item
+	}
+	selected := make([]toolDefinition, 0, len(readOnlyToolNames))
+	for _, name := range readOnlyToolNames {
+		item, ok := byName[name]
+		if !ok {
+			continue
+		}
+		if name == contactsToolName {
+			delete(item.Properties, "refresh")
+		}
+		selected = append(selected, item)
+	}
+	return selected
+}
+
 // toolDefinitions 列出工具；只读模式只返回不会写本地状态的工具。
 func toolDefinitions(readOnly bool) []map[string]any {
 	definitions := []toolDefinition{
@@ -74,6 +101,17 @@ func toolDefinitions(readOnly bool) []map[string]any {
 			Description: "列出可签到的考勤点，含名称、中心经纬度与允许半径。只读。",
 			Properties:  map[string]any{},
 			ReadOnly:    true,
+		},
+		{
+			Name:        "qmc_att_history",
+			Description: "按日查最近考勤历史，返回日期、实际上下班时间、考勤状态和工作时长。只读，不发提交或补卡请求。",
+			Properties: map[string]any{
+				"days": map[string]any{
+					"type":        "integer",
+					"description": "回看天数，含今天；默认 7，只接受 1-31",
+				},
+			},
+			ReadOnly: true,
 		},
 		{
 			Name:        "qmc_configs",
@@ -127,15 +165,13 @@ func toolDefinitions(readOnly bool) []map[string]any {
 		},
 	}
 	if readOnly {
-		delete(definitions[5].Properties, "refresh")
-
-		definitions = []toolDefinition{
-			definitions[1],
-			definitions[3],
-			definitions[5],
-		}
+		definitions = readOnlyDefinitions(definitions)
 	} else {
-		definitions[5].Description += "refresh 为真时重新登录并刷新；配置本人联系人 id 时，show_phone 为真会按需查询并保存缺失号码。"
+		for index := range definitions {
+			if definitions[index].Name == contactsToolName {
+				definitions[index].Description += "refresh 为真时重新登录并刷新；配置本人联系人 id 时，show_phone 为真会按需查询并保存缺失号码。"
+			}
+		}
 	}
 	result := make([]map[string]any, 0, len(definitions))
 	for _, item := range definitions {
@@ -189,7 +225,7 @@ func (s *Server) callTool(name string, arguments map[string]any) (string, bool) 
 		switch name {
 		case "qmc_login", "qmc_att_checkin", "qmc_configs":
 			return fmt.Sprintf("只读模式下不支持工具 %s，服务以 --read-only 启动。", name), true
-		case "qmc_att_status", "qmc_att_list":
+		case "qmc_att_status", "qmc_att_list", "qmc_att_history":
 		default:
 			if fresh, ok := retiredTools[name]; ok {
 				return fmt.Sprintf("没有这个工具：%s，已改名为 %s，请改用 %s。", name, fresh, fresh), true
@@ -220,6 +256,8 @@ func (s *Server) callTool(name string, arguments map[string]any) (string, bool) 
 		return s.toolCheckin(arguments)
 	case "qmc_att_list":
 		return s.toolList()
+	case "qmc_att_history":
+		return s.toolHistory(arguments)
 	case "qmc_configs":
 		return s.toolConfigs(arguments)
 	case "qmc_contacts":
