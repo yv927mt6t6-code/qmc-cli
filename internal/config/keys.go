@@ -129,7 +129,7 @@ func (s KeySpec) ValidateValue(value string) error {
 	switch s.Kind {
 	case KindBool:
 		if !isBoolValue(value) {
-			return fmt.Errorf("只能是 1/0、true/false、yes/no")
+			return fmt.Errorf("只能是 1/0、true/false、yes/no、on/off")
 		}
 	case KindInt:
 		if _, err := strconv.Atoi(value); err != nil {
@@ -170,11 +170,8 @@ func containsChoice(choices []string, value string) bool {
 
 // isBoolValue 判断一个字符串能不能当开关用。
 func isBoolValue(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "1", "0", "true", "false", "yes", "no", "on", "off":
-		return true
-	}
-	return false
+	_, ok := parseBoolValue(value)
+	return ok
 }
 
 // isClockValue 判断一个字符串是不是「时:分」（可以带秒）。

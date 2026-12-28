@@ -15,7 +15,7 @@ func TestEmptyConfigValueClearsKey(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("空值清除该返回 200，实际 %d：%s", code, body)
 	}
-	if _, exists := server.cfg.FileValue("QMC_PLACE_NAME"); exists {
+	if _, exists := server.cfg.Load().FileValue("QMC_PLACE_NAME"); exists {
 		t.Fatal("空值没有从 .env 清除键")
 	}
 	if !strings.Contains(body, `"updated":1`) {

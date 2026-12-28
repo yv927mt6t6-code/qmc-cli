@@ -31,9 +31,9 @@ func writer() io.Writer {
 }
 
 var (
-	logFileOnce sync.Once
-	logFileMu   sync.Mutex
-	logFile     *os.File
+	logFileMu          sync.Mutex
+	logFile            *os.File
+	logFileInitialized bool
 )
 
 // timestampedLog 构造带时间戳的日志行。
@@ -59,9 +59,9 @@ func Verbose(message string) {
 
 // appendLog 追加一行到日志文件；日志写失败不影响主流程。
 func appendLog(line string) {
-	logFileOnce.Do(openLogFile)
 	logFileMu.Lock()
 	defer logFileMu.Unlock()
+	openLogFileLocked()
 	if logFile == nil {
 		return
 	}
@@ -69,7 +69,12 @@ func appendLog(line string) {
 	_, _ = logFile.WriteString("\n")
 }
 
-func openLogFile() {
+// openLogFileLocked 在首次写入时读取 QMC_LOG_DIR。调用方持有 logFileMu。
+func openLogFileLocked() {
+	if logFileInitialized {
+		return
+	}
+	logFileInitialized = true
 	dir := os.Getenv("QMC_LOG_DIR")
 	if dir == "" {
 		dir = defaultDir()

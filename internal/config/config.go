@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -155,6 +156,16 @@ func fromValues(envFile, logDir string, values, fileValues map[string]string) (*
 
 func (c *Config) Get(key string) string { return c.values[key] }
 
+// Clone 复制配置及其内部映射，供长驻服务在独立副本上更新配置。
+func (c *Config) Clone() *Config {
+	next := *c
+	next.pending = maps.Clone(c.pending)
+	next.base = maps.Clone(c.base)
+	next.values = maps.Clone(c.values)
+	next.fileValues = maps.Clone(c.fileValues)
+	return &next
+}
+
 func (c *Config) Set(key, value string) {
 	if c.values == nil {
 		c.values = map[string]string{}
@@ -237,6 +248,9 @@ func (c *Config) writeEnv(original string) error {
 	}
 	defer os.Remove(temp.Name())
 	_, writeErr := temp.WriteString(content)
+	if writeErr == nil {
+		writeErr = temp.Sync()
+	}
 	closeErr := temp.Close()
 	if writeErr != nil {
 		return writeErr
@@ -314,15 +328,26 @@ func envInt(values map[string]string, key string, fallback int) int {
 }
 
 func envBool(values map[string]string, key string, fallback bool) bool {
-	value := values[key]
+	value := strings.TrimSpace(values[key])
 	if value == "" {
 		return fallback
 	}
-	parsed, err := strconv.ParseBool(value)
-	if err != nil {
-		return value != "0"
+	if parsed, ok := parseBoolValue(value); ok {
+		return parsed
 	}
-	return parsed
+	fmt.Fprintf(os.Stderr, "警告：配置项 %s 的开关值无效，已使用默认值 %t\n", key, fallback)
+	return fallback
+}
+
+// parseBoolValue 供加载和校验开关配置时共同使用。
+func parseBoolValue(value string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "1", "true", "yes", "on":
+		return true, true
+	case "0", "false", "no", "off":
+		return false, true
+	}
+	return false, false
 }
 
 func envFloat(values map[string]string, key string, fallback float64) float64 {

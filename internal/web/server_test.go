@@ -63,8 +63,8 @@ func testServer(t *testing.T, initial string) (*httptest.Server, *fakeCheckinCli
 	t.Helper()
 	client := &fakeCheckinClient{}
 	server := NewServer(testConfig(t, initial), "test")
-	server.client = func(token string) flow.CheckinClient { return client }
-	server.stateFor = func(token string) (map[string]any, error) {
+	server.client = func(*config.Config) flow.CheckinClient { return client }
+	server.stateFor = func(*config.Config) (map[string]any, error) {
 		client.queries++
 		return map[string]any{
 			"effectiveTime": []any{"07:00-09:30"},
@@ -86,8 +86,8 @@ func testServerWithNotify(t *testing.T, initial string) (*httptest.Server, *fake
 	t.Helper()
 	client := &fakeCheckinClient{}
 	server := NewServer(testConfig(t, initial), "test")
-	server.client = func(token string) flow.CheckinClient { return client }
-	server.stateFor = func(token string) (map[string]any, error) {
+	server.client = func(*config.Config) flow.CheckinClient { return client }
+	server.stateFor = func(*config.Config) (map[string]any, error) {
 		client.queries++
 		return map[string]any{
 			"effectiveTime": []any{"07:00-09:30"},

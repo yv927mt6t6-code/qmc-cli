@@ -102,11 +102,23 @@ func (s *Server) handle(transport *transport, item *request) {
 // negotiate 定下这次请求用哪个协议版本。
 // 老客户端在 initialize 里给版本，新客户端在每个请求的 _meta 里给。
 // _meta 放在顶层或 params 里都认，两种客户端都遇到过。
+// 协商结果在 s.mu 下读写，响应写入放在锁外。
 func (s *Server) negotiate(item *request) (string, bool) {
-	if version := requestVersion(item); version != "" {
-		if !isSupported(version) {
-			return "", false
+	version := requestVersion(item)
+	if version != "" && !isSupported(version) {
+		return "", false
+	}
+	if item.Method == "initialize" && !item.isNotification() {
+		var params struct {
+			ProtocolVersion string `json:"protocolVersion"`
 		}
+		if json.Unmarshal(item.Params, &params) == nil && isSupported(params.ProtocolVersion) {
+			version = params.ProtocolVersion
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if version != "" {
 		s.negotiated = version
 		return version, true
 	}
@@ -165,19 +177,6 @@ func (s *Server) instructions() string {
 
 // writeInitialize 回老协议的握手响应。
 func (s *Server) writeInitialize(transport *transport, item *request, version string) {
-	requested := ""
-	var params struct {
-		ProtocolVersion string `json:"protocolVersion"`
-	}
-	if len(item.Params) > 0 {
-		_ = json.Unmarshal(item.Params, &params)
-		requested = params.ProtocolVersion
-	}
-	// 客户端要的是它支持的版本；不支持时回我们最新的，让客户端自己决定断不断。
-	if requested != "" && isSupported(requested) {
-		version = requested
-	}
-	s.negotiated = version
 	s.writeResult(transport, item, version, map[string]any{
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},

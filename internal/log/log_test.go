@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"qmc-attendance/internal/taskid"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -22,6 +21,7 @@ func TestMain(m *testing.M) {
 	logDir = dir
 	os.Setenv("QMC_LOG_DIR", dir)
 	code := m.Run()
+	resetLogFileState()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
@@ -56,11 +56,15 @@ func readLogFile(t *testing.T) string {
 	return string(data)
 }
 
-// resetLogDir 恢复 TestMain 准备的公共日志目录，并强制重新打开日志文件。
-func resetLogDir() {
-	os.Setenv("QMC_LOG_DIR", logDir)
-	logFileOnce = sync.Once{}
-	logFile = nil
+// resetLogFileState 关闭旧文件，下次写入时重新读取 QMC_LOG_DIR。
+func resetLogFileState() {
+	logFileMu.Lock()
+	defer logFileMu.Unlock()
+	if logFile != nil {
+		logFile.Close()
+		logFile = nil
+	}
+	logFileInitialized = false
 }
 
 // 没设 QMC_LOG_DIR 时，日志要落在 taskid 定义的默认目录里。
@@ -81,11 +85,12 @@ func TestDefaultDirFollowsTaskID(t *testing.T) {
 func TestInfoWritesToScreenAndFile(t *testing.T) {
 	missingDir := filepath.Join(t.TempDir(), "logs", "qmc")
 	t.Setenv("QMC_LOG_DIR", missingDir)
+	resetLogFileState()
+	t.Cleanup(resetLogFileState)
 	output := captureStdout(t, func() { Info("一条信息") })
 	if _, err := os.Stat(missingDir); err != nil {
 		t.Fatalf("首次写日志时该创建目录 %s: %v", missingDir, err)
 	}
-	resetLogDir()
 	if !strings.Contains(output, "一条信息") {
 		t.Errorf("屏幕上该有这行：%q", output)
 	}
@@ -121,7 +126,12 @@ func TestVerboseOnlyPrintsWhenEnabled(t *testing.T) {
 
 // 日志是追加的，不能被后一行盖掉。
 func TestLogAppends(t *testing.T) {
-	before := strings.Count(readLogFile(t), "\n")
+	// 单独运行本用例时，日志文件要等第一次写入才建出来，起点行数按 0 算。
+	data, err := os.ReadFile(filepath.Join(logDir, "sign.log"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("读日志文件失败: %v", err)
+	}
+	before := strings.Count(string(data), "\n")
 	captureStdout(t, func() {
 		Info("第一行")
 		Info("第二行")
