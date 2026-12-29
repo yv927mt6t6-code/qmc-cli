@@ -102,3 +102,26 @@ func DecideSlot(cfg *config.Config, state map[string]any, now time.Time) (slot i
 	}
 	return slot, "需要打下班卡", true
 }
+
+// 复查时已有记录消失也不能视为可提交。下班卡只允许覆盖本轮开始前的记录，
+// 以免首次查询较慢时，两次查询都读到另一进程刚提交的新下班卡。
+func autoRecordChanged(slot int, initial, current map[string]any, runStart, now time.Time) bool {
+	before, hadRecord := api.RecordForSlot(initial, slot)
+	after, hasRecord := api.RecordForSlot(current, slot)
+	if !hasRecord {
+		return hadRecord
+	}
+	if !hadRecord || before.ClockTime != after.ClockTime || before.RecordID != after.RecordID || before.DailyID != after.DailyID {
+		return true
+	}
+	elapsed, err := clock.ParseClockTime(after.ClockTime)
+	if err != nil {
+		return true
+	}
+	precision := time.Second
+	if strings.Count(after.ClockTime, ":") == 1 {
+		precision = time.Minute
+	}
+	stamp := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, int(elapsed/time.Second), 0, now.Location())
+	return !stamp.Before(runStart.Truncate(precision))
+}
