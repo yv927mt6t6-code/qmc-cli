@@ -180,12 +180,15 @@ func formatRecords(state map[string]any) []string {
 	return lines
 }
 
-func tokenExpiryText(token string) string {
+func tokenExpiryText(token string, now time.Time) string {
 	expiry, ok := auth.JWTExpiry(token)
 	if !ok {
 		return ""
 	}
-	left := expiry - time.Now().Unix()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	left := expiry - now.Unix()
 	if left <= 0 {
 		return fmt.Sprintf("已于 %s 过期", time.Unix(expiry, 0).Format("2006-01-02 15:04:05"))
 	}
@@ -196,6 +199,7 @@ func tokenExpiryText(token string) string {
 }
 
 type ResultOptions struct {
+	Now        time.Time
 	Title      string
 	Reason     string
 	State      map[string]any
@@ -288,7 +292,7 @@ func BuildResultMessage(options ResultOptions) Message {
 		addLine("ℹ️ 备注", options.Note)
 	}
 	// 拿不到 token 时（比如非工作日跳过）整行省略，不显示无意义的占位符。
-	if expiryText := tokenExpiryText(options.Token); expiryText != "" {
+	if expiryText := tokenExpiryText(options.Token, options.Now); expiryText != "" {
 		addLine("🔑 token", expiryText)
 	}
 	// 今日记录的表头要插在记录行前面；没有记录时整段省略。

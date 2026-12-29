@@ -9,8 +9,10 @@ import (
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
+	"qmc-attendance/internal/notify"
 	"strings"
 	"testing"
+	"time"
 )
 
 // captureStdout 抓一段标准输出；fn 执行完返回抓到的文本。
@@ -187,5 +189,22 @@ func TestPrintCheckinRecords(t *testing.T) {
 	})
 	if !strings.Contains(empty, "还没有签到记录") {
 		t.Errorf("没有记录时该说明白：%q", empty)
+	}
+}
+
+func TestNotifyPreviewUsesInjectedClock(t *testing.T) {
+	cfg := &config.Config{MorningSlotEndHour: 12, MorningDeadline: "08:30", MorningStart: "08:17", MorningEnd: "08:23", EveningStart: "18:15", EveningEnd: "18:35"}
+	now := time.Date(2026, 12, 21, 8, 20, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		at                time.Time
+		slot, day, window string
+	}{
+		{now, "需要打上班卡", "工作日", "上班卡窗口 08:17 - 08:23"},
+		{now.AddDate(0, 0, -2).Add(10 * time.Hour), "需要打下班卡", "周末", "下班卡窗口 18:15 - 18:35"},
+	} {
+		message := notify.RenderPlain(notifyPreview(cfg, "", nil, tc.at))
+		if !strings.Contains(message, tc.slot) || !strings.Contains(message, tc.day) || !strings.Contains(message, tc.window) {
+			t.Fatalf("场次与日期应使用注入时刻，实际 %q", message)
+		}
 	}
 }
