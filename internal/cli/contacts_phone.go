@@ -26,8 +26,9 @@ func (view contactsView) fillPhones(people []contacts.Person) bool {
 // phone number is still unknown. The shared contacts layer throttles each
 // detail request so a bulk run stays gentle on the API.
 func syncMissingPhones(cfg *config.Config) (int, int, error) {
-	backfill, err := contacts.PreparePhoneBackfill(cfg, 2*time.Second, func() (contacts.FetchUserDetailFunc, error) {
-		resolver, err := newPhoneResolver(cfg)
+	snapshot := cfg.Clone()
+	backfill, err := contacts.PreparePhoneBackfill(snapshot, 2*time.Second, func() (contacts.FetchUserDetailFunc, error) {
+		resolver, err := newPhoneResolver(snapshot)
 		if err != nil {
 			return nil, err
 		}
