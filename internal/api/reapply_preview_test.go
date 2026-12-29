@@ -149,7 +149,7 @@ func TestFetchReapplyPreviewSendsOnce(t *testing.T) {
 		ComponentType: "date", FieldID: "date_example", Label: "补卡时间",
 		Format: "YYYY-MM-DD HH:mm", FieldData: map[string]any{"value": int64(1)},
 	}}
-	summary, err := reapplyFetchClient(t, server.URL).FetchReapplyPreview("form_def_example:7", fields, ReapplyReadReferer())
+	summary, err := reapplyFetchClient(t, server.URL).FetchReapplyPreview(t.Context(), "form_def_example:7", fields, ReapplyReadReferer())
 	if err != nil {
 		t.Fatalf("预览失败: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestFetchReapplyPreviewFailures(t *testing.T) {
 				ComponentType: "date", FieldID: "date_example",
 				FieldData: map[string]any{"value": int64(1)},
 			}}
-			_, err := reapplyFetchClient(t, server.URL).FetchReapplyPreview("form_def_example:7", fields, ReapplyReadReferer())
+			_, err := reapplyFetchClient(t, server.URL).FetchReapplyPreview(t.Context(), "form_def_example:7", fields, ReapplyReadReferer())
 			if err == nil {
 				t.Fatal("这种情况应该报错，不能当成成功")
 			}

@@ -1,6 +1,7 @@
 package contacts
 
 import (
+	"context"
 	"fmt"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/log"
@@ -15,7 +16,7 @@ type Membership struct {
 
 // Fetcher abstracts the network dependency so login tests do not hit network.
 type Fetcher interface {
-	Contacts() ([]Contact, []Department, map[string][]Membership, error)
+	Contacts(context.Context) ([]Contact, []Department, map[string][]Membership, error)
 }
 
 // SyncResult summarizes one successful full replacement.
@@ -55,10 +56,13 @@ func NewTestingSyncer(fetcher Fetcher, open func() (StoreAPI, error), closeStore
 
 // Sync does one full download and one full replacement. On success it records
 // the sync metadata. It never partially preserves stale contact data.
-func (s *Syncer) Sync() (SyncResult, error) {
-	contacts, departments, memberships, err := s.fetcher.Contacts()
+func (s *Syncer) Sync(ctx context.Context) (SyncResult, error) {
+	contacts, departments, memberships, err := s.fetcher.Contacts(ctx)
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("下载联系人失败: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return SyncResult{}, err
 	}
 	store, err := s.openStore()
 	if err != nil {
@@ -97,12 +101,12 @@ func (e LoginError) Unwrap() error {
 // LoginSync runs the contact sync after login. A failure is returned as
 // LoginError so callers can finish login but report the sync clearly.
 // 成功时把这次全量重建的计数带回去，调用方好告诉用户刷了多少数据。
-func LoginSync(cfg *config.Config, ticket string, fetcherFactory func() (Fetcher, error)) (SyncResult, error) {
+func LoginSync(ctx context.Context, cfg *config.Config, ticket string, fetcherFactory func() (Fetcher, error)) (SyncResult, error) {
 	fetcher, err := fetcherFactory()
 	if err != nil {
 		return SyncResult{}, LoginError{Err: err}
 	}
-	result, err := NewSyncer(fetcher, cfg.ContactPath()).Sync()
+	result, err := NewSyncer(fetcher, cfg.ContactPath()).Sync(ctx)
 	if err != nil {
 		return SyncResult{}, LoginError{Err: err}
 	}

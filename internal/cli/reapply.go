@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +24,7 @@ var errReapplyFetchFailed = errors.New("读取表单定义失败")
 // 做成变量是为了让单元测试换掉它：测试不许联网。
 var reapplyFormFetcher = func(cfg *config.Config, token string) (api.ReapplyFormModel, error) {
 	client := api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
-	return client.FetchReapplyFormModel(api.ReapplyReadReferer())
+	return client.FetchReapplyFormModel(context.Background(), api.ReapplyReadReferer())
 }
 
 // reapplyPreviewFetcher 是发一次 preview 的唯一入口。
@@ -31,7 +32,7 @@ var reapplyFormFetcher = func(cfg *config.Config, token string) (api.ReapplyForm
 var reapplyPreviewFetcher = func(cfg *config.Config, token string, formDefID string,
 	fields []api.ReapplyField, referer string) (api.ReapplyPreviewSummary, error) {
 	client := api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
-	return client.FetchReapplyPreview(formDefID, fields, referer)
+	return client.FetchReapplyPreview(context.Background(), formDefID, fields, referer)
 }
 
 func RunReapply(cfg *config.Config, options Options) int {

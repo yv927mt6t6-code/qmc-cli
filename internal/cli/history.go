@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
@@ -11,7 +12,7 @@ import (
 
 // AttendanceHistoryOf 是历史明细接口注入点；测试里换成假实现。
 var AttendanceHistoryOf = func(client *api.AttendanceClient, month string) ([]any, error) {
-	return client.CensusMonthEv(month)
+	return client.CensusMonthEv(context.Background(), month)
 }
 
 // RunHistory 查最近 N 天考勤记录，只展示服务端实打卡时间。

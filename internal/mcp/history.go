@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -18,7 +19,7 @@ var historyNowOf = time.Now
 // historyQueryOf 是历史月份查询注入点；测试里换成假实现。
 var historyQueryOf = func(token, referer, month string) ([]any, error) {
 	client := api.NewAttendanceClient(referer, token, flow.APITimeout)
-	return client.CensusMonthEv(month)
+	return client.CensusMonthEv(context.Background(), month)
 }
 
 // validateHistoryArguments 在鉴权和请求前校验 days。

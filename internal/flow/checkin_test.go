@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"errors"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
@@ -22,7 +23,7 @@ type fakeCheckinClient struct {
 	queryState map[string]any
 }
 
-func (f *fakeCheckinClient) PickVerifiedLocation(state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error) {
+func (f *fakeCheckinClient) PickVerifiedLocation(ctx context.Context, state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error) {
 	f.picked++
 	if f.pickErr != nil {
 		return api.PickedLocation{}, f.pickErr
@@ -30,7 +31,7 @@ func (f *fakeCheckinClient) PickVerifiedLocation(state map[string]any, ratio flo
 	return api.PickedLocation{Lng: 121.4, Lat: 30.9, Detail: "假取点"}, nil
 }
 
-func (f *fakeCheckinClient) SubmitClock(lng, lat float64, clockWay, clockURL, clockAddressURL string) (map[string]any, error) {
+func (f *fakeCheckinClient) SubmitClock(ctx context.Context, lng, lat float64, clockWay, clockURL, clockAddressURL string) (map[string]any, error) {
 	f.submits++
 	if f.submitErr != nil {
 		return map[string]any{}, f.submitErr
@@ -38,7 +39,7 @@ func (f *fakeCheckinClient) SubmitClock(lng, lat float64, clockWay, clockURL, cl
 	return map[string]any{}, nil
 }
 
-func (f *fakeCheckinClient) QueryClock() (map[string]any, error) {
+func (f *fakeCheckinClient) QueryClock(context.Context) (map[string]any, error) {
 	f.queries++
 	if f.queryErr != nil {
 		return nil, f.queryErr
@@ -107,13 +108,13 @@ func TestCheckinErrorsAreDistinguishable(t *testing.T) {
 	noon := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
 
 	// 接口没返回考勤点。
-	_, err := Checkin(cfg, "", map[string]any{}, CheckinOptions{Now: noon, Client: client, SendResult: noopSender})
+	_, err := Checkin(t.Context(), cfg, "", map[string]any{}, CheckinOptions{Now: noon, Client: client, SendResult: noopSender})
 	if err == nil || !strings.Contains(err.Error(), ErrNoLocations.Error()) {
 		t.Errorf("该报没有考勤点，实际 %v", err)
 	}
 
 	// 有多个点但没指定，选不出来。
-	_, err = Checkin(cfg, "", map[string]any{
+	_, err = Checkin(t.Context(), cfg, "", map[string]any{
 		"userInfo": map[string]any{
 			"groupPlaceList": []any{
 				map[string]any{"placeName": "星海广场", "lng": "121.400000", "lat": "30.900000"},
@@ -126,7 +127,7 @@ func TestCheckinErrorsAreDistinguishable(t *testing.T) {
 	}
 
 	// 当前不在任何有效时段里（只有一个考勤点，地点那关能过）。
-	_, err = Checkin(cfg, "", map[string]any{
+	_, err = Checkin(t.Context(), cfg, "", map[string]any{
 		"effectiveTime": []any{"07:00-09:30"},
 		"userInfo": map[string]any{
 			"groupPlaceList": []any{
@@ -157,7 +158,7 @@ func TestCheckinSubmitsInsideSlot(t *testing.T) {
 	}
 	morning := time.Date(2026, 12, 21, 8, 30, 0, 0, time.Local)
 
-	result, err := Checkin(&config.Config{}, "token", state, CheckinOptions{Now: morning, Client: client, SendResult: noopSender})
+	result, err := Checkin(t.Context(), &config.Config{}, "token", state, CheckinOptions{Now: morning, Client: client, SendResult: noopSender})
 	if err != nil {
 		t.Fatalf("有效时段内不该报错：%v", err)
 	}
@@ -184,7 +185,7 @@ func TestCheckinDryRunDoesNotSubmit(t *testing.T) {
 	}
 	morning := time.Date(2026, 12, 21, 8, 30, 0, 0, time.Local)
 
-	result, err := Checkin(&config.Config{}, "token", state, CheckinOptions{Now: morning, DryRun: true, Client: client, SendResult: noopSender})
+	result, err := Checkin(t.Context(), &config.Config{}, "token", state, CheckinOptions{Now: morning, DryRun: true, Client: client, SendResult: noopSender})
 	if err != nil {
 		t.Fatalf("演练不该报错：%v", err)
 	}
@@ -209,7 +210,7 @@ func TestCheckinNotifyOnSuccessAndSuppressDryRun(t *testing.T) {
 	}
 
 	sent := []notify.Message{}
-	_, err := Checkin(&config.Config{}, "not-a-jwt", state, CheckinOptions{
+	_, err := Checkin(t.Context(), &config.Config{}, "not-a-jwt", state, CheckinOptions{
 		Now:    morning,
 		Client: &fakeCheckinClient{},
 		SendResult: func(cfg *config.Config, message notify.Message) bool {
@@ -224,7 +225,7 @@ func TestCheckinNotifyOnSuccessAndSuppressDryRun(t *testing.T) {
 		t.Fatalf("通知标题或缺上下文：%+v", sent[0])
 	}
 	sent = nil
-	_, err = Checkin(&config.Config{}, "", state, CheckinOptions{
+	_, err = Checkin(t.Context(), &config.Config{}, "", state, CheckinOptions{
 		Now:    morning,
 		DryRun: true,
 		Client: &fakeCheckinClient{},
@@ -287,7 +288,7 @@ func TestCheckinSelectsRecordForSlot(t *testing.T) {
 				},
 			}
 			client := &fakeCheckinClient{queryState: finalState}
-			result, err := Checkin(&config.Config{}, "", baseState, CheckinOptions{Now: item.now, Client: client})
+			result, err := Checkin(t.Context(), &config.Config{}, "", baseState, CheckinOptions{Now: item.now, Client: client})
 			if err != nil {
 				t.Fatalf("%s签到不该失败：%v", item.name, err)
 			}
@@ -337,7 +338,7 @@ func TestCheckinNotifyOnPrecheckAndSubmitFailure(t *testing.T) {
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
 			sent := []notify.Message{}
-			_, err := Checkin(&config.Config{}, "", item.state, CheckinOptions{
+			_, err := Checkin(t.Context(), &config.Config{}, "", item.state, CheckinOptions{
 				Now:    item.now,
 				Client: item.client,
 				SendResult: func(cfg *config.Config, message notify.Message) bool {

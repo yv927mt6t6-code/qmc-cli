@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -45,7 +46,7 @@ func NewServer(cfg *config.Config, name, version string, readOnly bool) *Server 
 		version:  version,
 		readOnly: readOnly,
 		stateFor: func(token string) (map[string]any, error) {
-			return flow.QueryState(api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
+			return flow.QueryState(context.Background(), api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
 		},
 		loginForToken:  auth.LoginForToken,
 		prepareDetails: auth.NewContactDetails,

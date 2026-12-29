@@ -85,7 +85,7 @@ func TestCensusMonthUserRoundTrip(t *testing.T) {
 	}))
 	defer server.Close()
 	client := NewAttendanceClientForBase(server.URL, "", "token", time.Second)
-	result, err := client.CensusMonthUser("2026-12")
+	result, err := client.CensusMonthUser(t.Context(), "2026-12")
 	if err != nil {
 		t.Fatalf("CensusMonthUser: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestCensusMonthEvRoundTrip(t *testing.T) {
 	}))
 	defer server.Close()
 	client := NewAttendanceClientForBase(server.URL, "", "token", time.Second)
-	groups, err := client.CensusMonthEv("2026-01")
+	groups, err := client.CensusMonthEv(t.Context(), "2026-01")
 	if err != nil {
 		t.Fatalf("CensusMonthEv: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestCensusBusinessError(t *testing.T) {
 	}))
 	defer server.Close()
 	client := NewAttendanceClientForBase(server.URL, "", "token", time.Second)
-	if _, err := client.CensusMonthUser("2026-12"); err == nil || !strings.Contains(err.Error(), "token 失效") {
+	if _, err := client.CensusMonthUser(t.Context(), "2026-12"); err == nil || !strings.Contains(err.Error(), "token 失效") {
 		t.Errorf("业务失败该透出 message，实际 %v", err)
 	}
 }

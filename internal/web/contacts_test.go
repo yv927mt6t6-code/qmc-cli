@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -180,7 +181,7 @@ func phoneAction(t *testing.T, s *Server, key, id, action string, status int) st
 func TestWebPhoneOnDemand(t *testing.T) {
 	s := phoneServer(t)
 	calls := 0
-	s.prepareDetails = func(cfg *config.Config) (contacts.FetchUserDetailFunc, error) {
+	s.prepareDetails = func(_ context.Context, cfg *config.Config) (contacts.FetchUserDetailFunc, error) {
 		calls++
 		return func(id string) (*contacts.UserDetail, error) {
 			if id != "new" {
@@ -252,7 +253,7 @@ func TestWebPhoneDetailPriority(t *testing.T) {
 			s := phoneServer(t)
 			key := directoryKey(t, s)
 			calls := 0
-			s.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
+			s.prepareDetails = func(context.Context, *config.Config) (contacts.FetchUserDetailFunc, error) {
 				return func(id string) (*contacts.UserDetail, error) {
 					calls++
 					detail := tc.detail
@@ -309,13 +310,13 @@ func TestWebPhonePrivacy(t *testing.T) {
 		{&contacts.UserDetail{UserID: "new", OrgID: "other", Phone: "13800000011"}, nil, 403, "联系人详情与当前通讯录不匹配"},
 		{&contacts.UserDetail{UserID: "other", OrgID: "org", Phone: "13800000011"}, nil, 403, "联系人详情与当前通讯录不匹配"},
 	} {
-		s.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
+		s.prepareDetails = func(context.Context, *config.Config) (contacts.FetchUserDetailFunc, error) {
 			return func(string) (*contacts.UserDetail, error) { return tc.detail, tc.err }, nil
 		}
 		checkPhoneError(t, phoneAction(t, s, key, "new", "fetch", tc.status), tc.want)
 		phoneAction(t, s, key, "new", "reveal", 403)
 	}
-	s.prepareDetails = func(*config.Config) (contacts.FetchUserDetailFunc, error) {
+	s.prepareDetails = func(context.Context, *config.Config) (contacts.FetchUserDetailFunc, error) {
 		return func(string) (*contacts.UserDetail, error) {
 			if err := s.cfg.Load().Clone().Apply(map[string]string{"QMC_PHONE": "13800000002"}, nil); err != nil {
 				t.Fatal(err)

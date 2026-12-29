@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -377,7 +378,7 @@ func (s *Server) toolCheckin(arguments map[string]any) (string, bool) {
 	if err != nil {
 		return err.Error(), true
 	}
-	result, err := flow.Checkin(s.cfg, token, state, flow.CheckinOptions{
+	result, err := flow.Checkin(context.Background(), s.cfg, token, state, flow.CheckinOptions{
 		PlaceName: strings.TrimSpace(argString(arguments, "place")),
 		DryRun:    argBool(arguments, "dry_run"),
 	})

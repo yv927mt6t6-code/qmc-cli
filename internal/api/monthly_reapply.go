@@ -1,13 +1,18 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"time"
 	"unicode"
 )
 
-func (client *AttendanceClient) MonthlyMissing(month string, now time.Time) ([]MissingSlot, error) {
-	groups, err := client.CensusMonthEv(month)
+func (client *AttendanceClient) MonthlyMissing(ctx context.Context, month string, now time.Time) ([]MissingSlot, error) {
+	groups, err := client.CensusMonthEv(ctx, month)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, newAPIError("月报查询失败")
 	}

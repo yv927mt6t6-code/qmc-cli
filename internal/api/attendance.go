@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -77,7 +78,7 @@ func (c *AttendanceClient) encryptedRequest(payload any, referer string) (string
 }
 
 // post 调一个考勤接口，失败时返回业务错误。
-func (c *AttendanceClient) post(path string, payload map[string]any) (map[string]any, error) {
+func (c *AttendanceClient) post(ctx context.Context, path string, payload map[string]any) (map[string]any, error) {
 	referer := c.referer
 	if referer == "" {
 		referer = webReferer("", "")
@@ -92,12 +93,12 @@ func (c *AttendanceClient) post(path string, payload map[string]any) (map[string
 	}
 	endpoint := base + path
 	send := c.http.DoJSON
-	if path == CensusMonthEvPath {
+	if path == CensusMonthEvPath || path == ClockSubmitPath {
 		send = c.http.DoNoRedirect
 	}
-	status, _, data, err := send(http.MethodPost, endpoint, headers, nil, rawBody)
+	status, _, data, err := send(ctx, http.MethodPost, endpoint, headers, nil, rawBody)
 	if err != nil {
-		return nil, newAPIError(fmt.Sprintf("请求 %s 失败: %v", endpoint, err))
+		return nil, fmt.Errorf("考勤请求失败: %w", err)
 	}
 	if status != http.StatusOK {
 		return nil, newAPIError(fmt.Sprintf("HTTP %d", status))
@@ -123,39 +124,39 @@ func (c *AttendanceClient) post(path string, payload map[string]any) (map[string
 // QueryClock 查今日签到状态。
 // 请求体里的 lng/lat 服务端只用来反查地址，查考勤组与记录并不校验它们，
 // 所以这里固定传 0：坐标由考勤点名称从 groupPlaceList 里取，不用用户填。
-func (c *AttendanceClient) QueryClock() (map[string]any, error) {
-	return c.post(ClockQueryPath, map[string]any{"lng": 0, "lat": 0})
+func (c *AttendanceClient) QueryClock(ctx context.Context) (map[string]any, error) {
+	return c.post(ctx, ClockQueryPath, map[string]any{"lng": 0, "lat": 0})
 }
 
-func (c *AttendanceClient) SubmitClock(lng, lat float64, clockWay, clockURL, clockAddressURL string) (map[string]any, error) {
-	return c.post(ClockSubmitPath, map[string]any{
+func (c *AttendanceClient) SubmitClock(ctx context.Context, lng, lat float64, clockWay, clockURL, clockAddressURL string) (map[string]any, error) {
+	return c.post(ctx, ClockSubmitPath, map[string]any{
 		"lat": lat, "lng": lng, "clockWay": clockWay, "clockUrl": clockURL, "clockAddressUrl": clockAddressURL,
 	})
 }
 
-func (c *AttendanceClient) getMatchNode(lng, lat float64) (map[string]any, error) {
-	return c.post(MatchNodePath, map[string]any{"lng": lng, "lat": lat})
+func (c *AttendanceClient) getMatchNode(ctx context.Context, lng, lat float64) (map[string]any, error) {
+	return c.post(ctx, MatchNodePath, map[string]any{"lng": lng, "lat": lat})
 }
 
 // GetUser 取考勤子应用的个人资料（姓名、部门等）。
-func (c *AttendanceClient) GetUser() (map[string]any, error) {
-	return c.post(GetUserPath, map[string]any{})
+func (c *AttendanceClient) GetUser(ctx context.Context) (map[string]any, error) {
+	return c.post(ctx, GetUserPath, map[string]any{})
 }
 
 // ExchangeCodeForToken 用授权码 + CAS 票据换考勤 token。
 //
 // 请求体里不带 orgId：实测服务端不校验这个字段（传错值、甚至传乱码，
 // 都只会拿到同一枚 token），组织 id 由 get/user 的 companyId 自动带回。
-func (c *AttendanceClient) ExchangeCodeForToken(code, state, ticket, phone, appID string) (map[string]any, error) {
+func (c *AttendanceClient) ExchangeCodeForToken(ctx context.Context, code, state, ticket, phone, appID string) (map[string]any, error) {
 	payload := oauthTokenPayload(code, state, ticket, phone, appID)
 	aesKey, rawBody, headers, err := c.encryptedRequest(payload, webReferer(code, state))
 	if err != nil {
 		return nil, err
 	}
 	endpoint := OAAPIBase + OAuthTokenPath
-	status, _, data, err := c.http.DoJSON(http.MethodPost, endpoint, headers, nil, rawBody)
+	status, _, data, err := c.http.DoJSON(ctx, http.MethodPost, endpoint, headers, nil, rawBody)
 	if err != nil {
-		return nil, newAPIError(fmt.Sprintf("请求 %s 失败: %v", endpoint, err))
+		return nil, fmt.Errorf("考勤请求失败: %w", err)
 	}
 	if status != http.StatusOK {
 		return nil, newAPIError(fmt.Sprintf("HTTP %d", status))

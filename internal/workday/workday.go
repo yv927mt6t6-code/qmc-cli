@@ -1,6 +1,7 @@
 package workday
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -34,7 +35,7 @@ func Check(cfg *config.Config) (bool, string) {
 	}
 	endpoint := "https://apis.tianapi.com/jiejiari/index?key=" + url.QueryEscape(cfg.TianAPIKey) + "&date=" + now.Format("2006-01-02")
 	client := api.NewHTTPClient(holidayTimeout)
-	status, _, data, err := client.DoJSON(http.MethodGet, endpoint, nil, nil, "")
+	status, _, data, err := client.DoJSON(context.Background(), http.MethodGet, endpoint, nil, nil, "")
 	if err != nil {
 		return localWorkdayFallback(now, fmt.Sprintf("节假日接口失败: %v", err))
 	}

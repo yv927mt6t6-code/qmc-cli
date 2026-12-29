@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -177,7 +178,7 @@ func RunCheckin(cfg *config.Config, options Options) int {
 		printFetchFailure(cfg, err)
 		return 1
 	}
-	result, err := flow.Checkin(cfg, token, state, flow.CheckinOptions{PlaceName: options.At, DryRun: options.DryRun})
+	result, err := flow.Checkin(context.Background(), cfg, token, state, flow.CheckinOptions{PlaceName: options.At, DryRun: options.DryRun})
 	if err != nil {
 		printCheckinFailure(err)
 		return 1
@@ -241,7 +242,7 @@ func fetchState(cfg *config.Config, options Options) (string, map[string]any, er
 	if err != nil {
 		return "", nil, err
 	}
-	state, err := flow.QueryState(clientFor(cfg, token))
+	state, err := flow.QueryState(context.Background(), clientFor(cfg, token))
 	if err != nil {
 		return "", nil, err
 	}
@@ -250,7 +251,7 @@ func fetchState(cfg *config.Config, options Options) (string, map[string]any, er
 
 // fetchProfile 取账号资料。是个变量，测试里可以换成假的，省得真去撞接口。
 var fetchProfile = func(cfg *config.Config, token string) (api.UserProfile, error) {
-	result, err := clientFor(cfg, token).GetUser()
+	result, err := clientFor(cfg, token).GetUser(context.Background())
 	if err != nil {
 		return api.UserProfile{}, err
 	}

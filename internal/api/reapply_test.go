@@ -614,7 +614,7 @@ func TestFetchReapplyFormModelReadsOnce(t *testing.T) {
 	}
 	server := mock.start(t)
 
-	model, err := reapplyFetchClient(t, server.URL).FetchReapplyFormModel(ReapplyReadReferer())
+	model, err := reapplyFetchClient(t, server.URL).FetchReapplyFormModel(t.Context(), ReapplyReadReferer())
 	if err != nil {
 		t.Fatalf("读取表单定义失败: %v", err)
 	}
@@ -681,7 +681,7 @@ func TestFetchReapplyFormModelFailures(t *testing.T) {
 		t.Run(item.name, func(t *testing.T) {
 			mock := &reapplyFetchServer{handler: item.handler}
 			server := mock.start(t)
-			if _, err := reapplyFetchClient(t, server.URL).FetchReapplyFormModel(ReapplyReadReferer()); err == nil {
+			if _, err := reapplyFetchClient(t, server.URL).FetchReapplyFormModel(t.Context(), ReapplyReadReferer()); err == nil {
 				t.Fatal("这种情况应该报错，不能当成成功")
 			}
 			if len(mock.paths) != 1 {

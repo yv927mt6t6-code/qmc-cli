@@ -12,10 +12,10 @@ import (
 )
 
 type MonthlyClient interface {
-	MonthlyMissing(month string, now time.Time) ([]api.MissingSlot, error)
-	FetchReapplyFormModel(referer string) (api.ReapplyFormModel, error)
-	FetchReapplyPreview(formDefID string, fields []api.ReapplyField, referer string) (api.ReapplyPreviewSummary, error)
-	SubmitMonthlyReapply(month string, application api.MonthlyApplication) api.MonthlyResult
+	MonthlyMissing(ctx context.Context, month string, now time.Time) ([]api.MissingSlot, error)
+	FetchReapplyFormModel(ctx context.Context, referer string) (api.ReapplyFormModel, error)
+	FetchReapplyPreview(ctx context.Context, formDefID string, fields []api.ReapplyField, referer string) (api.ReapplyPreviewSummary, error)
+	SubmitMonthlyReapply(ctx context.Context, month string, application api.MonthlyApplication) api.MonthlyResult
 }
 
 type MonthlyOptions struct {
@@ -93,7 +93,7 @@ func ReapplyMonth(ctx context.Context, client MonthlyClient, options MonthlyOpti
 		}
 		defer release()
 	}
-	slots, err := client.MonthlyMissing(options.Month, options.Now)
+	slots, err := client.MonthlyMissing(ctx, options.Month, options.Now)
 	if err != nil {
 		return report, errors.New("月报查询失败或明细不完整，未提交")
 	}
@@ -149,7 +149,7 @@ func ReapplyMonth(ctx context.Context, client MonthlyClient, options MonthlyOpti
 			continue
 		}
 		if !fetched {
-			model, formErr = client.FetchReapplyFormModel(api.ReapplyReadReferer())
+			model, formErr = client.FetchReapplyFormModel(ctx, api.ReapplyReadReferer())
 			fetched = true
 		}
 		if formErr != nil {
@@ -166,10 +166,10 @@ func ReapplyMonth(ctx context.Context, client MonthlyClient, options MonthlyOpti
 			report.Stopped, row.Detail = true, "已取消，未提交"
 			continue
 		}
-		preview, err := client.FetchReapplyPreview(model.FormDefID, build.Fields, api.ReapplyReadReferer())
+		preview, err := client.FetchReapplyPreview(ctx, model.FormDefID, build.Fields, api.ReapplyReadReferer())
 		if err != nil {
 			row.Status, row.Detail = "失败", "审批预检失败"
-			report.Stopped = errors.Is(err, api.ErrReapplyPreviewUnknown) || errors.Is(err, context.DeadlineExceeded)
+			report.Stopped = ctx.Err() != nil || errors.Is(err, api.ErrReapplyPreviewUnknown) || errors.Is(err, context.DeadlineExceeded)
 			continue
 		}
 		row.Approval, row.CC = preview.People("approval"), preview.People("cc")
@@ -203,7 +203,7 @@ func ReapplyMonth(ctx context.Context, client MonthlyClient, options MonthlyOpti
 		result := api.MonthlyUnconfirmed
 		if ctx.Err() == nil {
 			attempted, row.Attempted = true, true
-			result = client.SubmitMonthlyReapply(options.Month, application)
+			result = client.SubmitMonthlyReapply(ctx, options.Month, application)
 		}
 		switch result {
 		case api.MonthlyAccepted:

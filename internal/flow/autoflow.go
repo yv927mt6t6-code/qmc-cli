@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"qmc-attendance/internal/api"
@@ -136,7 +137,8 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 	}
 
 	client := services.client(cfg, token)
-	state, err := QueryState(client)
+	ctx := context.Background()
+	state, err := QueryState(ctx, client)
 	if err != nil {
 		log.Info(fmt.Sprintf("❌ 查询今日签到状态失败: %v", err))
 		send(notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: "查询今日签到状态失败", Error: err.Error(), DayType: dayType})
@@ -159,7 +161,7 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 		return 0
 	}
 
-	picked, err := client.PickVerifiedLocation(state, cfg.JitterRatio, cfg.PlaceName, cfg.LocationJitter, LocationTries, slot)
+	picked, err := client.PickVerifiedLocation(ctx, state, cfg.JitterRatio, cfg.PlaceName, cfg.LocationJitter, LocationTries, slot)
 	if err != nil {
 		log.Info(fmt.Sprintf("❌ %v", err))
 		send(notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: "选不出考勤点", Error: err.Error(), DayType: dayType})
@@ -190,7 +192,7 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 		return 0
 	}
 
-	finalState, err := (submission{slot: slot, before: state, started: started, now: services.now, sleep: time.Sleep}).submit(client, picked)
+	finalState, err := (submission{slot: slot, before: state, started: started, now: services.now, sleep: time.Sleep}).submit(ctx, client, picked)
 	if err != nil {
 		log.Info(fmt.Sprintf("❌ 签到失败: %v", err))
 		failure := resultOptions("❌ 量子密信签到失败")

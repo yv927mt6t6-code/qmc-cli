@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"fmt"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/clock"
@@ -20,8 +21,8 @@ type ClockWindow struct {
 }
 
 // QueryState 查今天的签到状态。
-func QueryState(client CheckinClient) (map[string]any, error) {
-	result, err := client.QueryClock()
+func QueryState(ctx context.Context, client CheckinClient) (map[string]any, error) {
+	result, err := client.QueryClock(ctx)
 	if err != nil {
 		return nil, err
 	}

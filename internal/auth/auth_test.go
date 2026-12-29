@@ -1,11 +1,15 @@
 package auth
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
+	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/netguard"
 	"strconv"
 	"strings"
@@ -198,5 +202,59 @@ func TestIsServiceOutage(t *testing.T) {
 		if isServiceOutage(reason) {
 			t.Errorf("%q 不该算服务不可用", reason)
 		}
+	}
+}
+
+func TestLoginCancellationStopsBeforeSync(t *testing.T) {
+	originalLogin, originalOrg, originalSync := loginWithPassword, fetchOrg, contactsSync
+	t.Cleanup(func() { loginWithPassword, fetchOrg, contactsSync = originalLogin, originalOrg, originalSync })
+	for _, stage := range []string{"before", "password", "organization", "contacts"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reached := ""
+			visit := func(got context.Context, name string) {
+				if got != ctx || got.Err() != nil {
+					t.Fatalf("取消后继续执行或上下文丢失，阶段 %s", name)
+				}
+				reached = name
+				if name == stage {
+					cancel()
+				}
+			}
+			loginWithPassword = func(got context.Context, cfg *config.Config, phone, password string) (string, string, error) {
+				visit(got, "password")
+				return "ticket", "example", nil
+			}
+			fetchOrg = func(got context.Context, cfg *config.Config, ticket string) (api.OrgInfo, error) {
+				visit(got, "organization")
+				return api.OrgInfo{OrgID: "example-org"}, nil
+			}
+			contactsSync = func(got context.Context, cfg *config.Config, ticket string) (contacts.SyncResult, error) {
+				visit(got, "contacts")
+				return contacts.SyncResult{}, got.Err()
+			}
+			visit(ctx, "before")
+			token, err := LoginForTokenContext(ctx, &config.Config{Phone: "example", Password: "example"})
+			if !errors.Is(err, context.Canceled) || token != "" || reached != stage {
+				t.Fatalf("取消未生效，最后阶段 %s，错误 %v", reached, err)
+			}
+		})
+	}
+}
+
+func TestRenewalPasswordFailurePreservesExistingToken(t *testing.T) {
+	original := loginWithPassword
+	t.Cleanup(func() { loginWithPassword = original })
+	loginWithPassword = func(context.Context, *config.Config, string, string) (string, string, error) {
+		return "", "", fmt.Errorf("示例失败: %w", ErrWrongPassword)
+	}
+	cfg := &config.Config{Phone: "example", Password: "example"}
+	if token, err := EnsureToken(cfg, false); token != "" || !errors.Is(err, ErrWrongPassword) {
+		t.Fatal("缺少旧凭据时应透传密码错误")
+	}
+	cfg.Token = "example-expired"
+	if token, err := EnsureToken(cfg, false); token != cfg.Token || err != nil {
+		t.Fatal("续期失败时旧凭据应保留")
 	}
 }

@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -53,10 +54,10 @@ type Server struct {
 	now            func() time.Time
 	mux            *http.ServeMux
 	client         func(*config.Config) flow.CheckinClient
-	stateFor       func(*config.Config) (map[string]any, error)
+	stateFor       func(context.Context, *config.Config) (map[string]any, error)
 	sendResult     func(*config.Config, notify.Message) bool
-	loginForToken  func(cfg *config.Config) (string, error)
-	prepareDetails contacts.DetailFactory
+	loginForToken  func(context.Context, *config.Config) (string, error)
+	prepareDetails func(context.Context, *config.Config) (contacts.FetchUserDetailFunc, error)
 	directory      directoryScope
 	monthlyClient  func(cfg *config.Config, token string) flow.MonthlyClient
 }
@@ -70,15 +71,15 @@ func NewServer(cfg *config.Config, version string) *Server {
 			return api.NewAttendanceClient(cfg.Referer, cfg.Token, flow.APITimeout)
 		},
 		sendResult:     notify.SendResult,
-		loginForToken:  auth.LoginForToken,
-		prepareDetails: auth.NewContactDetails,
+		loginForToken:  auth.LoginForTokenContext,
+		prepareDetails: auth.NewContactDetailsContext,
 		monthlyClient: func(cfg *config.Config, token string) flow.MonthlyClient {
 			return api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
 		},
 	}
 	server.cfg.Store(cfg.Clone())
-	server.stateFor = func(cfg *config.Config) (map[string]any, error) {
-		return flow.QueryState(server.client(cfg))
+	server.stateFor = func(ctx context.Context, cfg *config.Config) (map[string]any, error) {
+		return flow.QueryState(ctx, server.client(cfg))
 	}
 	server.mux.HandleFunc("GET /{$}", indexHandler(version))
 	server.mux.HandleFunc("GET /api/status", server.handleStatus)
@@ -126,10 +127,20 @@ func (s *Server) saveLogin(candidate *config.Config, token string) error {
 	return nil
 }
 
+const maxRequestBody = 1 << 20
+
 func (s *Server) Handler() http.Handler {
+	protection := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/" {
 			writer.Header().Set("Cache-Control", "no-store")
+			if err := protection.Check(request); err != nil {
+				writeError(writer, http.StatusForbidden, "不允许跨站请求")
+				return
+			}
+			if request.Method == http.MethodPost {
+				request.Body = http.MaxBytesReader(writer, request.Body, maxRequestBody)
+			}
 			if request.URL.Path == "/api/checkin" {
 				if !s.checkinMu.TryLock() {
 					writeError(writer, http.StatusConflict, "服务正在处理其他操作，本次未提交")
@@ -190,16 +201,28 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]any{"error": message})
 }
 
-func decodeJSON(r *http.Request, target any) error {
+func readJSON(w http.ResponseWriter, r *http.Request, target any) bool {
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
-		return errors.New("请求体过大或读取失败")
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			writeError(w, http.StatusRequestEntityTooLarge, "请求体过大")
+		} else {
+			writeError(w, http.StatusBadRequest, "请求体读取失败")
+		}
+		return false
 	}
-	r.Body = io.NopCloser(bytes.NewReader(data))
-	if len(strings.TrimSpace(string(data))) == 0 {
+	if err := decodeJSON(data, r.Header.Get("Content-Type"), target); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	return true
+}
+
+func decodeJSON(data []byte, contentType string, target any) error {
+	if len(bytes.TrimSpace(data)) == 0 {
 		return errors.New("请求体不能为空")
 	}
-	if r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" {
+	if contentType == "application/x-www-form-urlencoded" {
 		values, err := url.ParseQuery(string(data))
 		if err != nil {
 			return errors.New("表单数据不是合法 URL 编码")
@@ -284,14 +307,14 @@ func workDurationSuffix(records []api.CheckinRecord) string {
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	cfg, valid, detail := s.ensureToken(s.cfg.Load())
+	cfg, valid, detail := s.ensureToken(r.Context(), s.cfg.Load())
 	result := statusState{LoggedIn: valid, Detail: detail}
 	result.ScheduleHealthy, result.ScheduleDetail = scheduleHealth(cfg)
 	if !valid {
 		writeJSON(w, http.StatusOK, map[string]any{"status": result})
 		return
 	}
-	state, err := s.stateFor(cfg)
+	state, err := s.stateFor(r.Context(), cfg)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "查询考勤状态失败: "+err.Error())
 		return
@@ -308,7 +331,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
-	cfg, state, err := s.todayState(s.cfg.Load())
+	cfg, state, err := s.todayState(r.Context(), s.cfg.Load())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -349,8 +372,7 @@ type reapplyPreviewRequest struct {
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var request loginRequest
-	if err := decodeJSON(r, &request); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if !readJSON(w, r, &request) {
 		return
 	}
 	current := s.cfg.Load()
@@ -363,7 +385,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	candidate := current.Clone().ForLogin(user, request.Password)
-	loginToken, loginErr := s.loginForToken(&candidate)
+	loginToken, loginErr := s.loginForToken(r.Context(), &candidate)
+	if r.Context().Err() != nil {
+		return
+	}
 	if loginToken == "" || (loginErr != nil && !auth.ContactSyncFailed(loginToken, loginErr)) {
 		writeError(w, http.StatusUnauthorized, "登录失败：账号或密码不对，或服务不可用")
 		return
@@ -381,8 +406,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 	var request checkinRequest
-	if err := decodeJSON(r, &request); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if !readJSON(w, r, &request) {
 		return
 	}
 	cfg := s.cfg.Load()
@@ -392,12 +416,12 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	cfg, state, err := s.todayState(cfg)
+	cfg, state, err := s.todayState(r.Context(), cfg)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	result, checkErr := flow.Checkin(cfg, cfg.Token, state, flow.CheckinOptions{
+	result, checkErr := flow.Checkin(r.Context(), cfg, cfg.Token, state, flow.CheckinOptions{
 		PlaceName:  strings.TrimSpace(request.Place),
 		DryRun:     !request.Confirm,
 		Now:        s.now(),
@@ -453,8 +477,7 @@ type configUpdate struct {
 
 func (s *Server) handleUpdateConfigs(w http.ResponseWriter, r *http.Request) {
 	var request updateConfigsRequest
-	if err := decodeJSON(r, &request); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if !readJSON(w, r, &request) {
 		return
 	}
 	if len(request.Items) == 0 {
@@ -540,8 +563,7 @@ func (s *Server) handleReapplyPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request reapplyPreviewRequest
-	if err := decodeJSON(r, &request); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if !readJSON(w, r, &request) {
 		return
 	}
 	reason := strings.TrimSpace(request.Reason)
@@ -571,19 +593,19 @@ func (s *Server) handleReapplyPreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"report": report})
 }
 
-func (s *Server) todayState(cfg *config.Config) (*config.Config, map[string]any, error) {
-	cfg, valid, reason := s.ensureToken(cfg)
+func (s *Server) todayState(ctx context.Context, cfg *config.Config) (*config.Config, map[string]any, error) {
+	cfg, valid, reason := s.ensureToken(ctx, cfg)
 	if !valid {
 		return nil, nil, fmt.Errorf("未登录：%s", reason)
 	}
-	state, err := s.stateFor(cfg)
+	state, err := s.stateFor(ctx, cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("查询考勤状态失败: %w", err)
 	}
 	return cfg, state, nil
 }
 
-func (s *Server) ensureToken(cfg *config.Config) (*config.Config, bool, string) {
+func (s *Server) ensureToken(ctx context.Context, cfg *config.Config) (*config.Config, bool, string) {
 	valid, reason := auth.TokenIsValid(cfg, cfg.Token, false)
 	if valid || !auth.HasCredential(cfg) {
 		return cfg, valid, reason
@@ -601,7 +623,10 @@ func (s *Server) ensureToken(cfg *config.Config) (*config.Config, bool, string) 
 	}
 	// 登录会回填组织信息，成功落盘后才能发布到其他请求。
 	candidate := cfg.Clone()
-	newToken, err := s.loginForToken(candidate)
+	newToken, err := s.loginForToken(ctx, candidate)
+	if ctx.Err() != nil {
+		return cfg, false, "请求已取消"
+	}
 	if newToken == "" || (err != nil && !auth.ContactSyncFailed(newToken, err)) {
 		return cfg, false, "续期失败，请重新登录"
 	}

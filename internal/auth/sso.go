@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -35,12 +36,16 @@ func newNotLoggedInError(message string) error {
 	return &ssoError{message: message, cause: ErrNotLoggedIn}
 }
 
+// 服务端消息可能含票据，仅用于识别过期状态。
+func authorizationFailure(stage string, code int, message string) error {
+	expired := code == http.StatusUnauthorized || code == http.StatusForbidden ||
+		strings.Contains(strings.ToLower(message), "token")
+	return newSSOError(fmt.Sprintf("%s失败: code %d", stage, code), expired)
+}
+
 func isTicketExpired(err error) bool {
-	var target *ssoError
-	if errors.As(err, &target) {
-		return target.expired
-	}
-	return false
+	target, ok := errors.AsType[*ssoError](err)
+	return ok && target.expired
 }
 
 func decodeJWTPayload(token string) (map[string]any, error) {
@@ -93,13 +98,13 @@ func newSealLogin(cfg *config.Config, ticket string) *sealLogin {
 	}
 }
 
-func (s *sealLogin) nativeAuthorize() (string, error) {
+func (s *sealLogin) nativeAuthorize(ctx context.Context) (string, error) {
 	scopes := strings.Fields(s.scope)
 	payload := map[string]any{"clientId": s.clientID, "responseType": api.SealNativeResponseType, "scopes": scopes, "redirectUri": s.redirectURI}
 	headers := map[string]string{"Content-Type": "application/json", "X-Cas-AppId": s.appID, "X-Cas-Ticket": s.ticket}
-	status, _, data, err := s.http.DoJSON(http.MethodPost, api.SealBase+api.SealNativeAuthorizePath, headers, payload, "")
+	status, _, data, err := s.http.DoJSON(ctx, http.MethodPost, api.SealBase+api.SealNativeAuthorizePath, headers, payload, "")
 	if err != nil {
-		return "", newSSOError(fmt.Sprintf("native authorize 失败: %v", err), false)
+		return "", fmt.Errorf("native authorize 失败: %w", err)
 	}
 	if status != http.StatusOK {
 		return "", newSSOError(fmt.Sprintf("native authorize 失败: HTTP %d", status), status == 401 || status == 403)
@@ -113,11 +118,7 @@ func (s *sealLogin) nativeAuthorize() (string, error) {
 		return "", newSSOError("native authorize 响应不是 JSON", false)
 	}
 	if body.Code != http.StatusOK {
-		message := body.Msg
-		if message == "" {
-			message = "未知错误"
-		}
-		return "", newSSOError(fmt.Sprintf("native authorize 失败: %s（CAS ticket 可能已失效）", message), body.Code == 401 || body.Code == 403 || strings.Contains(strings.ToLower(message), "token"))
+		return "", authorizationFailure("native authorize", body.Code, body.Msg)
 	}
 	code, _ := body.Data["code"].(string)
 	if code == "" {
@@ -126,12 +127,12 @@ func (s *sealLogin) nativeAuthorize() (string, error) {
 	return code, nil
 }
 
-func (s *sealLogin) openAuthorize() (string, error) {
+func (s *sealLogin) openAuthorize(ctx context.Context) (string, error) {
 	values := url.Values{"response_type": {"code"}, "client_id": {s.clientID}, "scope": {s.scope}, "redirect_uri": {s.redirectURI}, "state": {s.state}}
 	endpoint := api.SealBase + api.SealAuthorizePath + "?" + values.Encode()
-	status, header, _, err := s.http.DoNoRedirect("GET", endpoint, nil, nil, "")
+	status, header, _, err := s.http.DoNoRedirect(ctx, "GET", endpoint, nil, nil, "")
 	if err != nil {
-		return "", newSSOError(fmt.Sprintf("打开授权页失败: %v", err), false)
+		return "", fmt.Errorf("打开授权页失败: %w", err)
 	}
 	location := header.Get("Location")
 	if _, ok := textscan.QueryValue(location, "code"); ok {
@@ -143,10 +144,10 @@ func (s *sealLogin) openAuthorize() (string, error) {
 	return "", nil
 }
 
-func (s *sealLogin) loadLoginPage() (string, string, error) {
-	status, _, data, err := s.http.DoJSON(http.MethodGet, api.SealBase+api.SealLoginPath, nil, nil, "")
+func (s *sealLogin) loadLoginPage(ctx context.Context) (string, string, error) {
+	status, _, data, err := s.http.DoJSON(ctx, http.MethodGet, api.SealBase+api.SealLoginPath, nil, nil, "")
 	if err != nil {
-		return "", "", newSSOError(fmt.Sprintf("打开登录页失败: %v", err), false)
+		return "", "", fmt.Errorf("打开登录页失败: %w", err)
 	}
 	if status != http.StatusOK {
 		return "", "", newSSOError(fmt.Sprintf("打开登录页失败: HTTP %d", status), false)
@@ -159,12 +160,12 @@ func (s *sealLogin) loadLoginPage() (string, string, error) {
 	return csrf, formCSRF, nil
 }
 
-func (s *sealLogin) exchangeCode(appCSRF string) (string, error) {
+func (s *sealLogin) exchangeCode(ctx context.Context, appCSRF string) (string, error) {
 	payload := map[string]any{"version": api.ExchangeCodeVersion, "appCsrfToken": appCSRF, "token": s.ticket}
 	headers := map[string]string{"Content-Type": "application/json;charset=utf-8", "X-Cas-AppId": s.appID, "X-Cas-Ticket": s.ticket}
-	status, _, data, err := s.http.DoJSON(http.MethodPost, api.SealBase+api.SealExchangeCodePath, headers, payload, "")
+	status, _, data, err := s.http.DoJSON(ctx, http.MethodPost, api.SealBase+api.SealExchangeCodePath, headers, payload, "")
 	if err != nil {
-		return "", newSSOError(fmt.Sprintf("换票失败: %v", err), false)
+		return "", fmt.Errorf("换票失败: %w", err)
 	}
 	if status != http.StatusOK {
 		return "", newSSOError(fmt.Sprintf("换票失败: HTTP %d", status), false)
@@ -178,11 +179,7 @@ func (s *sealLogin) exchangeCode(appCSRF string) (string, error) {
 		return "", newSSOError("换票响应不是 JSON", false)
 	}
 	if body.Code != http.StatusOK {
-		message := body.Msg
-		if message == "" {
-			message = "未知错误"
-		}
-		return "", newSSOError(fmt.Sprintf("换票失败: %s", message), body.Code == 401 || body.Code == 403 || strings.Contains(strings.ToLower(message), "token"))
+		return "", authorizationFailure("换票", body.Code, body.Msg)
 	}
 	code, _ := body.Data["exchangeCode"].(string)
 	if code == "" {
@@ -191,12 +188,12 @@ func (s *sealLogin) exchangeCode(appCSRF string) (string, error) {
 	return code, nil
 }
 
-func (s *sealLogin) submitLogin(exchangeCode, formCSRF string) (string, error) {
+func (s *sealLogin) submitLogin(ctx context.Context, exchangeCode, formCSRF string) (string, error) {
 	form := url.Values{"exchangeCode": {exchangeCode}, "_csrf": {formCSRF}}
 	headers := map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Referer": api.SealBase + api.SealLoginPath}
-	status, header, _, err := s.http.DoNoRedirect("POST", api.SealBase+api.SealLoginPath, headers, nil, form.Encode())
+	status, header, _, err := s.http.DoNoRedirect(ctx, "POST", api.SealBase+api.SealLoginPath, headers, nil, form.Encode())
 	if err != nil {
-		return "", newSSOError(fmt.Sprintf("免密登录提交失败: %v", err), false)
+		return "", fmt.Errorf("免密登录提交失败: %w", err)
 	}
 	if !api.IsRedirect(status) {
 		return "", newSSOError(fmt.Sprintf("免密登录提交失败: HTTP %d", status), false)
@@ -205,9 +202,9 @@ func (s *sealLogin) submitLogin(exchangeCode, formCSRF string) (string, error) {
 	if location == "" {
 		return "", newSSOError("免密登录没有返回跳转地址", false)
 	}
-	status, header, _, err = s.http.DoNoRedirect("GET", location, nil, nil, "")
+	status, header, _, err = s.http.DoNoRedirect(ctx, "GET", location, nil, nil, "")
 	if err != nil {
-		return "", newSSOError(fmt.Sprintf("换取授权码失败: %v", err), false)
+		return "", fmt.Errorf("换取授权码失败: %w", err)
 	}
 	if !api.IsRedirect(status) {
 		return "", newSSOError(fmt.Sprintf("换取授权码失败: HTTP %d", status), false)
@@ -215,20 +212,24 @@ func (s *sealLogin) submitLogin(exchangeCode, formCSRF string) (string, error) {
 	target := header.Get("Location")
 	code, ok := textscan.QueryValue(target, "code")
 	if !ok {
-		return "", newSSOError(fmt.Sprintf("授权响应里没有 code: %.160s", target), false)
+		return "", newSSOError("授权响应里没有 code", false)
 	}
-	return url.QueryUnescape(code)
+	decoded, err := url.QueryUnescape(code)
+	if err != nil {
+		return "", newSSOError("授权码解码失败", false)
+	}
+	return decoded, nil
 }
 
-func (s *sealLogin) obtainOAuthCode() (string, string, error) {
-	code, err := s.nativeAuthorize()
+func (s *sealLogin) obtainOAuthCode(ctx context.Context) (string, string, error) {
+	code, err := s.nativeAuthorize(ctx)
 	if err == nil {
 		return code, s.state, nil
 	}
-	if isTicketExpired(err) {
+	if ctx.Err() != nil || isTicketExpired(err) {
 		return "", "", err
 	}
-	direct, err := s.openAuthorize()
+	direct, err := s.openAuthorize(ctx)
 	if err != nil {
 		return "", "", err
 	}
@@ -245,19 +246,19 @@ func (s *sealLogin) obtainOAuthCode() (string, string, error) {
 		}
 		decoded, err := url.QueryUnescape(code)
 		if err != nil {
-			return "", "", newSSOError(fmt.Sprintf("授权码解码失败: %v", err), false)
+			return "", "", newSSOError("授权码解码失败", false)
 		}
 		return decoded, state, nil
 	}
-	appCSRF, formCSRF, err := s.loadLoginPage()
+	appCSRF, formCSRF, err := s.loadLoginPage(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	exchangeCode, err := s.exchangeCode(appCSRF)
+	exchangeCode, err := s.exchangeCode(ctx, appCSRF)
 	if err != nil {
 		return "", "", err
 	}
-	code, err = s.submitLogin(exchangeCode, formCSRF)
+	code, err = s.submitLogin(ctx, exchangeCode, formCSRF)
 	if err != nil {
 		return "", "", err
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"qmc-attendance/internal/api"
@@ -69,7 +70,7 @@ func RunAction(cfg *config.Config, action string, options Options) int {
 }
 
 var queryStatus = func(cfg *config.Config, token string) (map[string]any, error) {
-	return flow.QueryState(api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
+	return flow.QueryState(context.Background(), api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
 }
 
 // runStatus 打印今天的签到记录。

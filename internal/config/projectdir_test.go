@@ -33,14 +33,7 @@ func TestResolvePathsIgnoresCurrentDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cwd, ".env"), []byte("QMC_PHONE=13800000000\n"), 0o600); err != nil {
 		t.Fatalf("写入 .env 失败: %v", err)
 	}
-	previous, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("取当前目录失败: %v", err)
-	}
-	if err := os.Chdir(cwd); err != nil {
-		t.Fatalf("切换目录失败: %v", err)
-	}
-	t.Cleanup(func() { os.Chdir(previous) })
+	t.Chdir(cwd)
 
 	_, envFile := resolvePaths()
 	want := filepath.Join(home, ".config", "qmc", ".env")

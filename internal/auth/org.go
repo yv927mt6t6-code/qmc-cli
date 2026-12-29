@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
@@ -14,7 +15,7 @@ var fetchOrg = FetchOrg
 // 这套接口走国密信封，认 CAS 票据不认考勤 token，
 // 所以要有一张当次的票据（票据不落盘，现取现用）。
 // 返回的是主组织（mainOrg）的 id —— 也就是 App 里「当前组织」那个值。
-func FetchOrg(cfg *config.Config, ticket string) (api.OrgInfo, error) {
+func FetchOrg(ctx context.Context, cfg *config.Config, ticket string) (api.OrgInfo, error) {
 	if ticket == "" {
 		return api.OrgInfo{}, newNotLoggedInError("没有可用的 CAS 票据（需要先登录一次）")
 	}
@@ -22,7 +23,7 @@ func FetchOrg(cfg *config.Config, ticket string) (api.OrgInfo, error) {
 	if err != nil {
 		return api.OrgInfo{}, err
 	}
-	list, err := client.FetchOrgInfo(map[string]any{"businessId": cfg.AppID, "phone": cfg.Phone})
+	list, err := client.FetchOrgInfo(ctx, map[string]any{"businessId": cfg.AppID, "phone": cfg.Phone})
 	if err != nil {
 		return api.OrgInfo{}, fmt.Errorf("取组织信息失败: %w", err)
 	}
@@ -37,7 +38,7 @@ func FetchOrg(cfg *config.Config, ticket string) (api.OrgInfo, error) {
 // 登录时顺手做一次：之后要用组织 id 就从 .env 读，不用再连一次密信接口。
 // 取不到或写盘失败都返回错误，但不影响已经换到的考勤 token。
 func RefreshOrgInfo(cfg *config.Config, ticket string) (api.OrgInfo, error) {
-	org, err := fetchOrg(cfg, ticket)
+	org, err := fetchOrg(context.Background(), cfg, ticket)
 	if err != nil {
 		return api.OrgInfo{}, err
 	}
