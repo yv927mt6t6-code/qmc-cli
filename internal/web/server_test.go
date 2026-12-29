@@ -472,3 +472,25 @@ func TestCanceledRequestStopsState(t *testing.T) {
 		t.Fatal("取消后查询仍阻塞")
 	}
 }
+
+func TestCanceledRenewalSkipsQueue(t *testing.T) {
+	initial := strings.Replace(testEnv, testToken, "expired", 1)
+	server := NewServer(testConfig(t, initial), "test")
+	server.renewing <- struct{}{}
+	defer func() { <-server.renewing }()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan string, 1)
+	go func() {
+		_, _, reason := server.ensureToken(ctx, server.cfg.Load())
+		done <- reason
+	}()
+	select {
+	case reason := <-done:
+		if !strings.Contains(reason, "取消") {
+			t.Fatal("等待中的续期未识别取消")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("已取消的续期不应等待其他请求")
+	}
+}

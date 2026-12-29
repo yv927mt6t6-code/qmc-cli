@@ -49,7 +49,7 @@ type Server struct {
 	mu             sync.Mutex
 	cfg            atomic.Pointer[config.Config]
 	checkinMu      sync.Mutex
-	renewMu        sync.Mutex
+	renewing       chan struct{}
 	version        string
 	now            func() time.Time
 	mux            *http.ServeMux
@@ -64,13 +64,13 @@ type Server struct {
 
 func NewServer(cfg *config.Config, version string) *Server {
 	server := &Server{
-		version: version,
-		now:     time.Now,
-		mux:     http.NewServeMux(),
+		version:  version,
+		renewing: make(chan struct{}, 1),
+		now:      time.Now,
+		mux:      http.NewServeMux(),
 		client: func(cfg *config.Config) flow.CheckinClient {
 			return api.NewAttendanceClient(cfg.Referer, cfg.Token, flow.APITimeout)
 		},
-		sendResult:     notify.SendResult,
 		loginForToken:  auth.LoginForTokenContext,
 		prepareDetails: auth.NewContactDetailsContext,
 		monthlyClient: func(cfg *config.Config, token string) flow.MonthlyClient {
@@ -85,7 +85,7 @@ func NewServer(cfg *config.Config, version string) *Server {
 	server.mux.HandleFunc("GET /api/status", server.handleStatus)
 	server.mux.HandleFunc("GET /api/list", server.handleList)
 	server.mux.HandleFunc("GET /api/contacts", server.handleContacts)
-	server.mux.Handle("POST /api/contacts/phone", http.NewCrossOriginProtection().Handler(http.HandlerFunc(server.handlePhone)))
+	server.mux.HandleFunc("POST /api/contacts/phone", server.handlePhone)
 	server.mux.HandleFunc("POST /api/checkin", server.handleCheckin)
 	server.mux.HandleFunc("POST /api/login", server.handleLogin)
 	server.mux.HandleFunc("GET /api/configs", server.handleConfigs)
@@ -346,13 +346,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 
 func scheduleHealth(cfg *config.Config) (bool, string) {
 	inspection := schedule.Inspect(cfg)
-	if inspection.Error != "" || inspection.BinaryChanged || inspection.Stale {
-		return false, inspection.Error
-	}
-	if inspection.Installed && !inspection.Loaded && inspection.Backend != "crontab" {
-		return false, "定时任务未加载"
-	}
-	return true, ""
+	return inspection.Error == "", inspection.Error
 }
 
 type checkinRequest struct {
@@ -427,7 +421,7 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		Now:        s.now(),
 		Clock:      s.now,
 		Client:     s.client(cfg),
-		SendResult: s.sendResultFor(request.Confirm),
+		SendResult: s.sendResult,
 	})
 	if checkErr != nil {
 		writeError(w, http.StatusUnprocessableEntity, "签到预检失败: "+checkErr.Error())
@@ -438,14 +432,6 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		response["review"] = result.Record
 	}
 	writeJSON(w, http.StatusOK, response)
-}
-
-// sendResultFor 只给真实提交注入通知函数；预检返回 nil，flow.Checkin 就不发通知。
-func (s *Server) sendResultFor(confirmed bool) func(*config.Config, notify.Message) bool {
-	if !confirmed {
-		return nil
-	}
-	return s.sendResult
 }
 
 func (s *Server) handleConfigs(w http.ResponseWriter, r *http.Request) {
@@ -611,8 +597,12 @@ func (s *Server) ensureToken(ctx context.Context, cfg *config.Config) (*config.C
 		return cfg, valid, reason
 	}
 	// 仅过期凭据的续期相互等待，复用先完成的登录结果。
-	s.renewMu.Lock()
-	defer s.renewMu.Unlock()
+	select {
+	case s.renewing <- struct{}{}:
+		defer func() { <-s.renewing }()
+	case <-ctx.Done():
+		return cfg, false, "请求已取消"
+	}
 	current := s.cfg.Load()
 	if current.Phone != cfg.Phone || current.Password != cfg.Password {
 		return cfg, false, "登录信息已变化，请重新操作"
