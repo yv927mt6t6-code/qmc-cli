@@ -673,7 +673,7 @@ qmc version              # 打印编译进去的 commit，用来确认在跑哪�
 | 阶段 | 做什么 |
 | --- | --- |
 | `check` | 检查格式、`go vet` 和依赖清单，在上海时区和 UTC 运行测试，汇总覆盖率，运行全包竞态检测、Alpine 调度测试和 `systemd-analyze verify`。如运行器已安装 `staticcheck` 或 `gosec`，也会运行对应检查 |
-| `platform-test` | 在 macOS、Windows 原生运行跨进程文件锁与调度专项测试 |
+| `platform-test` | Windows 原生运行跨进程文件锁与调度专项测试；macOS runner 排队常超时被取消，macOS 专项改为手动触发（workflow_dispatch）或本机执行 |
 | `build` | 按提交时间交叉编译六个平台，逐个查体积，在 linux/amd64 运行 `qmc version` 和 `qmc --help` |
 | `package` | 将六个二进制文件分别打成 `.tar.gz`，为压缩包生成并校验 `SHA256SUMS` |
 | `release` | `v*` 标签构建发布六个压缩包和 `SHA256SUMS`。同名 Release 已发布时核验已有文件，遇到草稿或校验不符时停止 |
@@ -822,3 +822,9 @@ cd /path/to/qmc
   （`flow.CheckinOptions.Now`），别直接用 `time.Now()`，
   否则换个时区或换个钟点跑就挂。
 - 手动验证用 `--dry-run` 避免提交签到；`RANDOM_START_ENABLED=0` 仅取消等待，不能阻止提交。`auto --dry-run` 仍可能发通知。
+- macOS 原生调度与文件锁测试在本机执行，CI 不强制（GitHub 托管 macOS arm64 runner
+  排队易超时被取消，工作流只在手动触发时跑该 job）：
+
+  ```sh
+  go test -count=1 -race ./internal/localguard ./internal/schedule
+  ```

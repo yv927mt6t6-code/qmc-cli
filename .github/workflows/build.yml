@@ -5,6 +5,8 @@
 #   - 推 main 或打 v* 标签：跑检查 + 构建；打标签时额外发 Release
 #   - 提 PR：只跑检查 + 构建，不发 Release
 #   - 手动触发（workflow_dispatch）
+#   macOS 原生调度测试只在手动触发时跑：GitHub 托管 macOS arm64
+#   runner 容量不足，排队超过 15 分钟会被平台取消，Windows 不受影响。
 #   发完 Release 会自动触发 homebrew.yml 更新 Homebrew Formula（不用手动 dispatch）
 #
 # 产物：
@@ -82,12 +84,27 @@ jobs:
           done
 
   platform-test:
-    name: 原生任务调度与文件锁 (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    name: 原生任务调度与文件锁 (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 跨进程文件锁
+        run: go test -count=1 ./internal/localguard
+      - name: 原生后端与任务状态
+        run: go test -count=1 -run '^(TestNewBackendPicks|TestInspect|TestLaunchdPlistRoundTrip)' ./internal/schedule
+
+  macos-native-test:
+    name: 原生任务调度与文件锁 (macos-latest)
+    # GitHub 托管 macOS arm64 runner 容量不足，排队超过 15 分钟会被平台取消
+    # （2026-12-29 PR #48 实测），且被跳过的 needs 会把下游 build 一并跳过，
+    # 所以 macOS 专项独立于 build 门槛链，只在手动触发时跑；
+    # 日常验证在本机执行，命令见 README「开发约定」。
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
