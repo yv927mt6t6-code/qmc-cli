@@ -1,6 +1,7 @@
 package contacts
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +15,7 @@ type fakePoster struct {
 	server *httptest.Server
 }
 
-func (p *fakePoster) PostSeal(path string, plain string) ([]byte, error) {
+func (p *fakePoster) PostSeal(ctx context.Context, path string, plain string) ([]byte, error) {
 	p.path = path
 	p.body = plain
 	response, err := http.Get(p.server.URL + "/seal")
@@ -30,7 +31,7 @@ type fakeGetter struct {
 	server *httptest.Server
 }
 
-func (g *fakeGetter) GetSeal(path string) ([]byte, error) {
+func (g *fakeGetter) GetSeal(ctx context.Context, path string) ([]byte, error) {
 	g.path = path
 	response, err := http.Get(g.server.URL + "/seal")
 	if err != nil {
@@ -60,7 +61,7 @@ func TestFetchChildDepartmentsUsesIdentifier(t *testing.T) {
 	}))
 	defer server.Close()
 	getter := &fakeGetter{server: server}
-	departments, members, err := FetchChildDepartments(getter, "demo parent")
+	departments, members, err := FetchChildDepartments(t.Context(), getter, "demo parent")
 	if err != nil || len(departments) != 1 || departments[0].DepartmentID != "demo-child" || departments[0].ParentID != "demo parent" {
 		t.Fatalf("部门解析不符合: %+v err=%v", departments, err)
 	}
@@ -78,7 +79,7 @@ func TestFetchChildDepartmentsRejectsUnfinishedMemberPage(t *testing.T) {
 	}))
 	defer server.Close()
 	getter := &fakeGetter{server: server}
-	if _, _, err := FetchChildDepartments(getter, "demo-parent"); err == nil {
+	if _, _, err := FetchChildDepartments(t.Context(), getter, "demo-parent"); err == nil {
 		t.Fatal("应识别未完成的成员分页")
 	}
 }
@@ -97,7 +98,7 @@ func TestFetchUserDetailSendsPageType(t *testing.T) {
 	}))
 	defer server.Close()
 	poster := &fakePoster{server: server}
-	detail, err := FetchUserDetail(poster, "1234567890123456789", "demo-org", "demo-self")
+	detail, err := FetchUserDetail(t.Context(), poster, "1234567890123456789", "demo-org", "demo-self")
 	if err != nil {
 		t.Fatalf("联系人详情获取失败: %v", err)
 	}

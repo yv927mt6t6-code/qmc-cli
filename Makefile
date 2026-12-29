@@ -20,7 +20,20 @@ FUZZTIME   ?= 30s
 # 版本信息，可用环境变量覆盖：make build VERSION=1.0.0
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT     ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
-BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+# 显式 BUILD_TIME 优先。GNU date 和 macOS/BSD date 的时间戳参数不同。
+ifndef BUILD_TIME
+ifneq ($(strip $(SOURCE_DATE_EPOCH)),)
+BUILD_TIME := $(shell epoch='$(subst ','"'"',$(SOURCE_DATE_EPOCH))'; \
+	if printf '%s\n' "$$epoch" | grep -Eq '^[0-9]+$$'; then \
+		date -u -d "@$$epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || \
+		date -u -r "$$epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null; fi)
+ifeq ($(BUILD_TIME),)
+$(error SOURCE_DATE_EPOCH 应为有效的 Unix 秒数)
+endif
+else
+BUILD_TIME := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+endif
+endif
 
 LDFLAGS := -s -w \
 	-X main.version=$(VERSION) \
@@ -29,17 +42,20 @@ LDFLAGS := -s -w \
 
 # 需要交叉编译的目标平台
 PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
+DIST_BINARIES := $(foreach platform,$(PLATFORMS),$(BINARY)-$(subst /,-,$(platform))$(if $(filter windows/%,$(platform)),.exe))
 
 GO ?= go
+TARGET_ARCH = $(if $(GOARCH),$(GOARCH),$(shell $(GO) env GOARCH))
+SIZE_LIMIT = $(if $(filter amd64,$(TARGET_ARCH)),$(MAX_SIZE_AMD64),$(MAX_SIZE))
 # 可选的混淆编译器：go install mvdan.cc/garble@latest
-GOBIN_DIR := $(shell go env GOBIN)
+GOBIN_DIR := $(shell $(GO) env GOBIN)
 GARBLE    ?= $(shell command -v garble 2>/dev/null || ls $(GOBIN_DIR)/garble 2>/dev/null)
 
 # Go 1.25 之后 encoding/json 的默认实现换成了 json/v2，产物比老实现大 400 多 KB。
 # 这里显式关掉它（换回行为一致的 v1 实现），产物能小一截。
 # 这个 GOEXPERIMENT 属于实验特性，将来可能被删，所以先探一下支不支持，
 # 不支持就照常编译，别把构建搞挂。
-GO_EXPERIMENT := $(shell GOEXPERIMENT=nojsonv2 $(GO) list ./$(PKG) >/dev/null 2>&1 && echo nojsonv2)
+GO_EXPERIMENT := $(shell GOEXPERIMENT=nojsonv2 $(GO) list $(PKG) >/dev/null 2>&1 && echo nojsonv2)
 GOENV        := $(if $(GO_EXPERIMENT),GOEXPERIMENT=$(GO_EXPERIMENT))
 GO_TAGS      := -tags nethttpomithttp2
 
@@ -73,8 +89,10 @@ fuzz: ## 差分 fuzz：随机输入与旧实现（godotenv / 正则）逐条比�
 
 .PHONY: size-check
 size-check: build ## 检查产物体积是否超过上限（按架构读取 size-limit）
-	@limit=$$($(MAKE) --no-print-directory size-limit GOARCH=$$($(GO) env GOARCH)); \
-	size=$$(wc -c < $(BINARY) | tr -d ' '); \
+	@set -eu; \
+	limit="$(SIZE_LIMIT)"; \
+	test -s "$(BINARY)"; \
+	size=$$(wc -c < "$(BINARY)"); \
 	echo "产物体积 $$size 字节，上限 $$limit 字节"; \
 	if [ "$$size" -gt "$$limit" ]; then \
 		echo "超出预算 $$((size - limit)) 字节"; exit 1; \
@@ -83,21 +101,25 @@ size-check: build ## 检查产物体积是否超过上限（按架构读取 size
 
 .PHONY: size-limit
 size-limit: ## 打印指定架构的体积上限（GOARCH=amd64 用大的那个）
-	@if [ "$(GOARCH)" = "amd64" ]; then echo "$(MAX_SIZE_AMD64)"; else echo "$(MAX_SIZE)"; fi
+	@echo "$(SIZE_LIMIT)"
 
 .PHONY: size-check-dist
 size-check-dist: ## 检查 dist/ 里已有产物的体积（按架构用对应上限）
-	@fail=0; \
-	for f in $(DIST_DIR)/$(BINARY)-*; do \
+	@set -eu; fail=0; found=0; \
+	for f in "$(DIST_DIR)/$(BINARY)"-*; do \
 		[ -f "$$f" ] || continue; \
+		case "$$f" in *.tar.gz) continue;; esac; \
+		found=1; \
 		case "$$f" in \
 			*-amd64|*-amd64.exe) limit=$(MAX_SIZE_AMD64);; \
 			*) limit=$(MAX_SIZE);; \
 		esac; \
-		size=$$(wc -c < "$$f" | tr -d ' '); \
+		test -s "$$f"; \
+		size=$$(wc -c < "$$f"); \
 		echo "$$f: $$size 字节，上限 $$limit 字节"; \
 		if [ "$$size" -gt "$$limit" ]; then echo "  超出预算"; fail=1; fi; \
 	done; \
+	if [ $$found -eq 0 ]; then echo "没有可检查的产物"; exit 1; fi; \
 	if [ $$fail -ne 0 ]; then exit 1; fi; \
 	echo "全部在预算内"
 
@@ -147,13 +169,17 @@ run: ## 本地跑一次：make run ARGS="doctor"
 
 .PHONY: test
 test: ## 跑单元测试
-	$(GOENV) $(GO) test ./...
+	$(GOENV) $(GO) test -count=1 ./...
 
 .PHONY: test-linux
 test-linux: ## 在 Linux 容器里跑一遍定时任务测试（验证 Linux 专属代码）
 	@command -v docker >/dev/null || { echo "需要 docker"; exit 1; }
-	@GOOS=linux GOARCH=$$(go env GOARCH) $(GOENV) $(GO) test -c -o /tmp/qmc-schedule-linux.test ./internal/schedule
-	docker run --rm -v /tmp/qmc-schedule-linux.test:/t/schedule.test:ro alpine:3.20 /t/schedule.test
+	@set -eu; \
+	dir=$$(mktemp -d); \
+	trap 'rm -rf "$$dir"' EXIT; \
+	arch=$$($(GO) env GOARCH); \
+	CGO_ENABLED=0 GOOS=linux GOARCH="$$arch" $(GOENV) $(GO) test -c -o "$$dir/schedule.test" ./internal/schedule; \
+	docker run --rm --network none -v "$$dir/schedule.test:/t/schedule.test:ro" alpine:3.20 /t/schedule.test
 
 .PHONY: vet
 vet: ## 静态检查
@@ -165,7 +191,13 @@ fmt: ## 格式化代码
 
 .PHONY: fmt-check
 fmt-check: ## 检查格式（CI 用）
-	@test -z "$$(gofmt -l .)" || (gofmt -l .; echo "有文件没格式化"; exit 1)
+	@set -e; files=$$(gofmt -l .); \
+	if [ -n "$$files" ]; then printf '%s\n' "$$files"; echo "有文件没格式化"; exit 1; fi
+
+.PHONY: audit
+audit: ## 用已安装的 staticcheck 和 gosec 检查全部包
+	staticcheck ./...
+	gosec ./...
 
 .PHONY: lint
 lint: fmt-check vet test ## 格式 + 静态检查 + 测试
@@ -176,8 +208,16 @@ tidy: ## 整理依赖
 
 .PHONY: checksums
 checksums: build-all ## 生成产物校验和
-	cd $(DIST_DIR) && (command -v sha256sum >/dev/null && sha256sum $(BINARY)-* || shasum -a 256 $(BINARY)-*) > SHA256SUMS
-	@cat $(DIST_DIR)/SHA256SUMS
+	@set -eu; cd "$(DIST_DIR)"; \
+	sums=$$(mktemp .SHA256SUMS.XXXXXX); \
+	trap 'rm -f "$$sums"' EXIT; \
+	if command -v sha256sum >/dev/null; then \
+		sha256sum $(DIST_BINARIES) > "$$sums"; \
+	else \
+		shasum -a 256 $(DIST_BINARIES) > "$$sums"; \
+	fi; \
+	mv "$$sums" SHA256SUMS; \
+	cat SHA256SUMS
 
 .PHONY: clean
 clean: ## 清理构建产物

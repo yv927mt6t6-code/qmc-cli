@@ -26,7 +26,7 @@ func BeginCheckin(cfg *config.Config, dryRun bool) (func(), error) {
 	return lockCheckin("request", account, cfg.AppID)
 }
 
-func lockAttendance(cfg *config.Config, state map[string]any) (func(), error) {
+func attendanceIdentity(cfg *config.Config, state map[string]any) [3]string {
 	info := api.UserInfoOf(state)
 	account := geo.StringValue(info["userId"])
 	if account == "" {
@@ -38,7 +38,12 @@ func lockAttendance(cfg *config.Config, state map[string]any) (func(), error) {
 	if account == "" {
 		account = cfg.Token
 	}
-	return lockCheckin("attendance", account, geo.StringValue(info["companyId"]), geo.StringValue(info["groupId"]))
+	return [3]string{account, geo.StringValue(info["companyId"]), geo.StringValue(info["groupId"])}
+}
+
+func lockAttendance(cfg *config.Config, state map[string]any) (func(), error) {
+	id := attendanceIdentity(cfg, state)
+	return lockCheckin("attendance", id[0], id[1], id[2])
 }
 
 func lockCheckin(parts ...string) (func(), error) {

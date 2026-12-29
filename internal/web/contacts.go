@@ -91,8 +91,14 @@ func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
 	var req phoneRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if r.URL.RawQuery != "" || err != nil || mediaType != "application/json" ||
-		decodeJSON(r, &req) != nil || strings.TrimSpace(req.ID) == "" || (req.Action != "fetch" && req.Action != "reveal") {
+	if r.URL.RawQuery != "" || err != nil || mediaType != "application/json" {
+		writeError(w, http.StatusBadRequest, "请指定单个联系人和有效操作")
+		return
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.ID) == "" || (req.Action != "fetch" && req.Action != "reveal") {
 		writeError(w, http.StatusBadRequest, "请指定单个联系人和有效操作")
 		return
 	}
@@ -134,7 +140,7 @@ func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) fetchPhone(w http.ResponseWriter, r *http.Request, cfg *config.Config, req phoneRequest) string {
-	fetch, err := s.prepareDetails(cfg.Clone())
+	fetch, err := s.prepareDetails(r.Context(), cfg.Clone())
 	if err != nil || fetch == nil {
 		writeError(w, http.StatusUnauthorized, "无法获取手机号，请检查登录账号和密码")
 		return ""

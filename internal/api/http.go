@@ -16,6 +16,9 @@ import (
 type requestFailure struct{ cause error }
 
 func (failure requestFailure) Error() string {
+	if errors.Is(failure.cause, context.Canceled) {
+		return "请求已取消"
+	}
 	if errors.Is(failure.cause, context.DeadlineExceeded) {
 		return "请求超时"
 	}
@@ -53,21 +56,24 @@ func NewHTTPClient(timeout time.Duration) *HTTPClient {
 }
 
 // DoJSON 发起一次请求，body 与 payload 二选一，body 优先。
-func (h *HTTPClient) DoJSON(method, endpoint string, headers map[string]string, payload any, body string) (int, http.Header, []byte, error) {
-	return h.do(h.client, method, endpoint, headers, payload, body)
+func (h *HTTPClient) DoJSON(ctx context.Context, method, endpoint string, headers map[string]string, payload any, body string) (int, http.Header, []byte, error) {
+	return h.do(ctx, h.client, method, endpoint, headers, payload, body)
 }
 
 // DoNoRedirect 发起一次不跟随重定向的请求，用于读取 Location 里的授权码。
-func (h *HTTPClient) DoNoRedirect(method, endpoint string, headers map[string]string, payload any, body string) (int, http.Header, []byte, error) {
+func (h *HTTPClient) DoNoRedirect(ctx context.Context, method, endpoint string, headers map[string]string, payload any, body string) (int, http.Header, []byte, error) {
 	// 复制一份 client 再改 CheckRedirect，避免动到共享实例上的字段。
 	client := *h.client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	return h.do(&client, method, endpoint, headers, payload, body)
+	return h.do(ctx, &client, method, endpoint, headers, payload, body)
 }
 
-func (h *HTTPClient) do(client *http.Client, method, endpoint string, headers map[string]string, payload any, body string) (int, http.Header, []byte, error) {
+func (h *HTTPClient) do(ctx context.Context, client *http.Client, method, endpoint string, headers map[string]string, payload any, body string) (int, http.Header, []byte, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, nil, nil, err
+	}
 	var reader io.Reader
 	switch {
 	case body != "":
@@ -80,7 +86,7 @@ func (h *HTTPClient) do(client *http.Client, method, endpoint string, headers ma
 		reader = strings.NewReader(encoded)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), h.timeout)
+	ctx, cancel := context.WithTimeout(ctx, h.timeout)
 	defer cancel()
 
 	request, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
@@ -102,7 +108,7 @@ func (h *HTTPClient) do(client *http.Client, method, endpoint string, headers ma
 
 	data, err := io.ReadAll(response.Body)
 	if err != nil {
-		return response.StatusCode, response.Header, nil, fmt.Errorf("读取响应失败: %w", err)
+		return response.StatusCode, response.Header, nil, fmt.Errorf("读取响应失败: %w", requestFailure{err})
 	}
 	return response.StatusCode, response.Header, data, nil
 }

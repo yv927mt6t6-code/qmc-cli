@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"qmc-attendance/internal/geo"
 	"qmc-attendance/internal/log"
@@ -52,28 +54,28 @@ func locationToMap(item Location) map[string]any {
 
 // matchNodeAt 让服务端反查这个坐标属于哪个考勤节点。
 //
-// verified 表示服务端这次是否真的做了圈内核对：
+// node 非空表示服务端做了圈内核对。请求被取消或超时时须中止后续提交。
 //   - 非工作日或不在签到时段时，服务端会把 result 直接写成一句话
-//     （实测为「节假日无需判断是否打卡」），此时没有可校验的地址，返回 false；
-//   - 正常情况下返回节点对象，反查地址可用于校验，返回 true。
-func matchNodeAt(client *AttendanceClient, lng, lat float64) (node map[string]any, address string, verified bool) {
-	payload, err := client.getMatchNode(lng, lat)
-	if err != nil {
-		return map[string]any{}, "", false
+//     （实测为「节假日无需判断是否打卡」），此时没有可校验的地址，返回空节点；
+//   - 正常情况下返回节点对象，反查地址可用于校验。
+func matchNodeAt(ctx context.Context, client *AttendanceClient, lng, lat float64) (node map[string]any, address string, err error) {
+	payload, err := client.getMatchNode(ctx, lng, lat)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, "", err
 	}
 	outer, _ := payload["result"].(map[string]any)
 	inner, ok := outer["result"].(map[string]any)
 	if !ok {
-		return map[string]any{}, "", false
+		return nil, "", nil
 	}
-	return inner, geo.StringValue(inner["clockAddress"]), true
+	return inner, geo.StringValue(inner["clockAddress"]), nil
 }
 
 // PickVerifiedLocation 选出考勤点、在其半径内随机取点，并做双重校验：
 // 本地半径校验 + 服务端 getMatchNode 反查地址校验。
 // expectShift 为 0 表示不校验场次。
 // 选不出考勤点时返回错误，调用方要把它当成「这次不打」处理。
-func (c *AttendanceClient) PickVerifiedLocation(state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (PickedLocation, error) {
+func (c *AttendanceClient) PickVerifiedLocation(ctx context.Context, state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (PickedLocation, error) {
 	place, how := ResolvePlace(state, placeName)
 	if place == nil {
 		return PickedLocation{}, fmt.Errorf("找不到考勤点：%s", how)
@@ -83,7 +85,10 @@ func (c *AttendanceClient) PickVerifiedLocation(state map[string]any, ratio floa
 	_, _, allowed := geo.CheckInRange(place, centerLng, centerLat)
 	name := geo.StringValue(place["placeName"])
 	if !jitter {
-		_, address, _ := matchNodeAt(c, centerLng, centerLat)
+		_, address, err := matchNodeAt(ctx, c, centerLng, centerLat)
+		if err != nil {
+			return PickedLocation{}, err
+		}
 		detail := fmt.Sprintf("圆心：%.6f, %.6f\n允许半径：%.0fm\n打卡位置：坐标随机化已关闭，直接用考勤点中心\n反查地址：%s", centerLng, centerLat, allowed, OrUnknown(address))
 		return PickedLocation{Lng: centerLng, Lat: centerLat, Detail: detail, Center: center, Place: place}, nil
 	}
@@ -96,26 +101,32 @@ func (c *AttendanceClient) PickVerifiedLocation(state map[string]any, ratio floa
 			lastReason = fmt.Sprintf("本地半径校验不通过（%.1fm > %.0fm）", measured, allowed)
 			continue
 		}
-		node, address, verified := matchNodeAt(c, point.Lng, point.Lat)
-		if verified && !geo.AddressMatchesPlace(address, name) {
+		node, address, err := matchNodeAt(ctx, c, point.Lng, point.Lat)
+		if err != nil {
+			return PickedLocation{}, err
+		}
+		if node != nil && !geo.AddressMatchesPlace(address, name) {
 			lastReason = fmt.Sprintf("服务端反查地址不在目标考勤点（%s）", OrUnknown(address))
 			continue
 		}
-		if verified && expectShift != 0 {
+		if node != nil && expectShift != 0 {
 			if shift := parseShiftType(node["shiftType"]); shift != 0 && shift != expectShift {
 				log.Info(fmt.Sprintf("⚠️ 服务端当前场次是 %s（shiftType=%s），与本次要打的场次 %d 不一致，继续提交",
 					geo.StringValue(node["shiftTypeText"]), geo.StringValue(node["shiftType"]), expectShift))
 			}
 		}
 		addressNote := fmt.Sprintf("反查地址：%s", OrUnknown(address))
-		if !verified {
+		if node == nil {
 			addressNote = "反查地址：未做圈内核对（服务端当前不限制），仅做本地半径校验"
 		}
 		detail := fmt.Sprintf("圆心：%.6f, %.6f\n允许半径：%.0fm，偏移半径：%.1fm\n✅ %s", centerLng, centerLat, allowed, point.Distance, addressNote)
 		return PickedLocation{Lng: point.Lng, Lat: point.Lat, Detail: detail, Center: center, Place: place}, nil
 	}
 
-	_, address, _ := matchNodeAt(c, centerLng, centerLat)
+	_, address, err := matchNodeAt(ctx, c, centerLng, centerLat)
+	if err != nil {
+		return PickedLocation{}, err
+	}
 	detail := fmt.Sprintf("⚠️ 随机点连续 %d 次校验不通过（%s）\n圆心：%.6f, %.6f\n允许半径：%.0fm\n打卡位置：退回考勤点中心\n反查地址：%s", tries, lastReason, centerLng, centerLat, allowed, OrUnknown(address))
 	return PickedLocation{Lng: centerLng, Lat: centerLat, Detail: detail, Center: center, Place: place}, nil
 }

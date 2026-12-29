@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,7 +54,7 @@ func NewSealClient(loginID, ticket, appID, orgID string, timeout time.Duration) 
 }
 
 // FetchOrgInfo 查询当前账号所属的组织列表。
-func (c *SealClient) FetchOrgInfo(payload map[string]any) ([]OrgInfo, error) {
+func (c *SealClient) FetchOrgInfo(ctx context.Context, payload map[string]any) ([]OrgInfo, error) {
 	if c.session == nil {
 		session, err := c.sessionFor()
 		if err != nil {
@@ -65,7 +66,7 @@ func (c *SealClient) FetchOrgInfo(payload map[string]any) ([]OrgInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("序列化请求体失败: %w", err)
 	}
-	data, err := c.post(SealOrgInfoPath, plain)
+	data, err := c.PostSeal(ctx, SealOrgInfoPath, plain)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +89,7 @@ func MainOrg(list []OrgInfo) (OrgInfo, bool) {
 var ErrSealForbidden = errors.New("请求失败: HTTP 403")
 
 // PostSeal 发一次加密请求：明文进、解密后的 JSON 出。
-func (c *SealClient) PostSeal(path, plain string) ([]byte, error) {
+func (c *SealClient) PostSeal(ctx context.Context, path, plain string) ([]byte, error) {
 	if c.session == nil {
 		session, err := c.sessionFor()
 		if err != nil {
@@ -122,7 +123,7 @@ func (c *SealClient) PostSeal(path, plain string) ([]byte, error) {
 	if c.orgID != "" {
 		headers["X-Cas-OrgId"] = c.orgID
 	}
-	status, _, data, err := c.http.DoJSON(http.MethodPost, c.baseURL+path, headers, nil, body)
+	status, _, data, err := c.http.DoJSON(ctx, http.MethodPost, c.baseURL+path, headers, nil, body)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +137,7 @@ func (c *SealClient) PostSeal(path, plain string) ([]byte, error) {
 }
 
 // GetSeal 发一次无参数的加密 GET 请求：响应仍是加密信封。
-func (c *SealClient) GetSeal(path string) ([]byte, error) {
+func (c *SealClient) GetSeal(ctx context.Context, path string) ([]byte, error) {
 	if c.session == nil {
 		session, err := c.sessionFor()
 		if err != nil {
@@ -164,7 +165,7 @@ func (c *SealClient) GetSeal(path string) ([]byte, error) {
 	if c.orgID != "" {
 		headers["X-Cas-OrgId"] = c.orgID
 	}
-	status, _, data, err := c.http.DoJSON(http.MethodGet, c.baseURL+path, headers, nil, "")
+	status, _, data, err := c.http.DoJSON(ctx, http.MethodGet, c.baseURL+path, headers, nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -237,11 +238,6 @@ func parseOrgInfo(plain []byte) ([]OrgInfo, error) {
 		})
 	}
 	return list, nil
-}
-
-// post 是包内既有加密请求入口。
-func (c *SealClient) post(path, plain string) ([]byte, error) {
-	return c.PostSeal(path, plain)
 }
 
 // boolValue 把 1/0、true/false、"1"/"0" 都认成布尔值。

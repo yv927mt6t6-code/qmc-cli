@@ -14,8 +14,7 @@ func execCommand(name string, prefix []string, args []string) (int, string) {
 	if err == nil {
 		return 0, strings.TrimSpace(string(output))
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode(), strings.TrimSpace(string(output))
 	}
 	return 1, strings.TrimSpace(string(output))

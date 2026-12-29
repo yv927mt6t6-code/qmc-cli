@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"qmc-attendance/internal/api"
@@ -56,7 +57,7 @@ func TokenIsValid(cfg *config.Config, token string, probe bool) (bool, string) {
 // 做成变量是为了让单元测试能换掉它：测试不该依赖网络。
 var probeToken = func(cfg *config.Config, token string) error {
 	client := api.NewAttendanceClient(cfg.Referer, token, apiTimeout)
-	_, err := client.QueryClock()
+	_, err := client.QueryClock(context.Background())
 	return err
 }
 
@@ -83,22 +84,18 @@ func isServiceOutage(reason string) bool {
 	return false
 }
 
-func exchangeForAttendanceToken(cfg *config.Config, code, state, ticket, phone, appID string) (string, error) {
+func exchangeForAttendanceToken(ctx context.Context, cfg *config.Config, code, state, ticket, phone, appID string) (string, error) {
 	if phone == "" {
 		return "", newSSOError("缺少手机号：请在 .env 里设置 QMC_PHONE", false)
 	}
 	client := api.NewAttendanceClient(cfg.Referer, "", loginTimeout)
-	result, err := client.ExchangeCodeForToken(code, state, ticket, phone, appID)
+	result, err := client.ExchangeCodeForToken(ctx, code, state, ticket, phone, appID)
 	if err != nil {
 		return "", err
 	}
 	success, _ := result["success"].(bool)
 	if !success {
-		message, _ := result["message"].(string)
-		if message == "" {
-			message = "未知错误"
-		}
-		return "", newSSOError(fmt.Sprintf("换取考勤 token 失败: %s", message), false)
+		return "", newSSOError("换取考勤 token 失败：接口未确认成功", false)
 	}
 	data, _ := result["data"].(map[string]any)
 	token, _ := data["access_token"].(string)
@@ -111,14 +108,18 @@ func exchangeForAttendanceToken(cfg *config.Config, code, state, ticket, phone, 
 // LoginForToken 用账号密码登录换考勤 token —— 唯一的登录路径。
 // 缺账号或缺密码时按「未登录」处理，提示用户去跑 qmc login。
 func LoginForToken(cfg *config.Config) (string, error) {
-	_, token, err := LoginForTokenAndTicket(cfg)
+	return LoginForTokenContext(context.Background(), cfg)
+}
+
+func LoginForTokenContext(ctx context.Context, cfg *config.Config) (string, error) {
+	_, token, _, err := loginAndSyncContacts(ctx, cfg)
 	return token, err
 }
 
 // LoginForTokenAndTicket 用账号密码登录，换考勤 token 的同时把 CAS 票据也带回来。
 // 票据要留给密信那套加密接口（组织 id 从那里取），只在内存里现取现用。
 func LoginForTokenAndTicket(cfg *config.Config) (string, string, error) {
-	ticket, token, _, err := loginAndSyncContacts(cfg)
+	ticket, token, _, err := loginAndSyncContacts(context.Background(), cfg)
 	return ticket, token, err
 }
 
@@ -128,7 +129,7 @@ func LoginForTokenAndTicket(cfg *config.Config) (string, string, error) {
 // 不再重复拉一遍接口。同步失败时返回错误，调用方必须报错退出，
 // 不能拿旧数据冒充新数据。
 func SyncContacts(cfg *config.Config) (contacts.SyncResult, error) {
-	_, token, result, err := loginAndSyncContacts(cfg)
+	_, token, result, err := loginAndSyncContacts(context.Background(), cfg)
 	if token != "" {
 		// 顺手把刚换到的考勤 token 写回 .env，免得刷新完还留着旧 token。
 		// 写不进去不影响联系人数据，只记一行详细日志。
@@ -139,35 +140,47 @@ func SyncContacts(cfg *config.Config) (contacts.SyncResult, error) {
 	return result, err
 }
 
-func loginCredentials(cfg *config.Config) (string, string, error) {
+func loginCredentials(ctx context.Context, cfg *config.Config) (string, string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
 	phone := strings.TrimSpace(cfg.Phone)
 	password := strings.TrimSpace(cfg.Password)
 	if phone == "" || password == "" {
 		return "", "", newNotLoggedInError("没有可用的登录凭据（.env 里需要 QMC_PHONE 与 QMC_PASSWORD）")
 	}
-	return loginWithPassword(cfg, phone, password)
+	return loginWithPassword(ctx, cfg, phone, password)
 }
 
-func LoginForContactDetails(cfg *config.Config) (string, error) {
-	ticket, _, err := loginCredentials(cfg)
+func LoginForContactDetails(ctx context.Context, cfg *config.Config) (string, error) {
+	ticket, _, err := loginCredentials(ctx, cfg)
 	return ticket, err
 }
 
 // loginAndSyncContacts 是「登录 + 顺手同步联系人」这条链的唯一实现：
 // 登录换票据与考勤 token，用票据取组织信息，再用票据全量重建联系人。
 // 联系人同步失败不影响登录，错误里带着「登录已成功」。
-func loginAndSyncContacts(cfg *config.Config) (string, string, contacts.SyncResult, error) {
-	ticket, token, err := loginCredentials(cfg)
+func loginAndSyncContacts(ctx context.Context, cfg *config.Config) (string, string, contacts.SyncResult, error) {
+	ticket, token, err := loginCredentials(ctx, cfg)
 	if err != nil {
 		return "", "", contacts.SyncResult{}, err
 	}
-	if org, err := fetchOrg(cfg, ticket); err == nil {
+	if ctx.Err() != nil {
+		return "", "", contacts.SyncResult{}, ctx.Err()
+	}
+	if org, err := fetchOrg(ctx, cfg, ticket); err == nil {
 		cfg.OrgID, cfg.OrgName = org.OrgID, org.OrgName
 	} else {
 		log.Verbose("取组织信息失败，继续使用当前账号资料")
 	}
 	// 联系人同步失败不影响登录，但必须在调用方看到明确的状态错误。
-	result, syncErr := contactsSync(cfg, ticket)
+	if ctx.Err() != nil {
+		return "", "", contacts.SyncResult{}, ctx.Err()
+	}
+	result, syncErr := contactsSync(ctx, cfg, ticket)
+	if ctx.Err() != nil {
+		return "", "", contacts.SyncResult{}, ctx.Err()
+	}
 	if syncErr != nil {
 		return ticket, token, result, fmt.Errorf("%w（登录已成功）", syncErr)
 	}
@@ -175,26 +188,26 @@ func loginAndSyncContacts(cfg *config.Config) (string, string, contacts.SyncResu
 }
 
 // loginWithPassword 是个变量，测试里换成假的：登录链要联网，单元测试不许联网。
-var loginWithPassword = func(cfg *config.Config, phone, password string) (string, string, error) {
-	return loginByPassword(cfg, phone, password, cfg.AppID, cfg.ClientID)
+var loginWithPassword = func(ctx context.Context, cfg *config.Config, phone, password string) (string, string, error) {
+	return loginByPassword(ctx, cfg, phone, password, cfg.AppID, cfg.ClientID)
 }
 
 // loginWithTicket 用 CAS 票据走 seal 登录链，再换考勤 token。
 // 票据由密码登录现取现用，不落盘。
-func loginWithTicket(cfg *config.Config, ticket, phone, clientID, appID string) (string, error) {
+func loginWithTicket(ctx context.Context, cfg *config.Config, ticket, phone, clientID, appID string) (string, error) {
 	login := newSealLogin(cfg, ticket)
 	login.clientID = clientID
 	login.appID = appID
-	code, state, err := login.obtainOAuthCode()
+	code, state, err := login.obtainOAuthCode(ctx)
 	if err != nil {
 		return "", err
 	}
-	return exchangeForAttendanceToken(cfg, code, state, ticket, phone, appID)
+	return exchangeForAttendanceToken(ctx, cfg, code, state, ticket, phone, appID)
 }
 
 // loginByPassword 用账号密码登录，拿到票据后再换考勤 token。
-func loginByPassword(cfg *config.Config, phone, password, appID, clientID string) (string, string, error) {
-	data, err := passwordLogin(api.NewHTTPClient(loginTimeout), phone, password, appID)
+func loginByPassword(ctx context.Context, cfg *config.Config, phone, password, appID, clientID string) (string, string, error) {
+	data, err := passwordLogin(ctx, api.NewHTTPClient(loginTimeout), phone, password, appID)
 	if err != nil {
 		// 用 cause 把底下的原因带出去：上层要能认出「账号或密码不对」。
 		return "", "", &ssoError{message: fmt.Sprintf("密码登录失败: %v", err), cause: err}
@@ -203,7 +216,7 @@ func loginByPassword(cfg *config.Config, phone, password, appID, clientID string
 	if newTicket == "" {
 		return "", "", newSSOError("登录响应里没有 ticket", false)
 	}
-	token, err := loginWithTicket(cfg, newTicket, phone, clientID, appID)
+	token, err := loginWithTicket(ctx, cfg, newTicket, phone, clientID, appID)
 	if err != nil {
 		return "", "", err
 	}
@@ -211,8 +224,8 @@ func loginByPassword(cfg *config.Config, phone, password, appID, clientID string
 }
 
 func ContactSyncFailed(token string, err error) bool {
-	var syncErr contacts.LoginError
-	return token != "" && errors.As(err, &syncErr)
+	_, failed := errors.AsType[contacts.LoginError](err)
+	return token != "" && failed
 }
 
 // EnsureToken 保证拿到可用的考勤 token：能用就用，不能就先续期。

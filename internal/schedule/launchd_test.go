@@ -42,6 +42,16 @@ func TestLaunchdPlistRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildLaunchdPlist: %v", err)
 	}
+	var document launchdPlist
+	if _, err := plist.Unmarshal([]byte(blob), &document); err != nil {
+		t.Fatal(err)
+	}
+	path := ":" + document.EnvironmentVariables["PATH"] + ":"
+	for _, dir := range []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"} {
+		if !strings.Contains(path, ":"+dir+":") {
+			t.Errorf("launchd PATH 缺少 %s", dir)
+		}
+	}
 	got := parseLaunchdTriggers([]byte(blob))
 	if len(got) != 2 {
 		t.Fatalf("触发时刻应有 2 项，实际 %d", len(got))

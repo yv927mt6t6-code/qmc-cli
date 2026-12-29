@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"qmc-attendance/internal/api"
@@ -43,11 +44,11 @@ type CheckinOptions struct {
 // 生产环境用 api.AttendanceClient；单元测试注入假实现，不发真实请求。
 type CheckinClient interface {
 	// PickVerifiedLocation 选考勤点，并在允许半径内取点。
-	PickVerifiedLocation(state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error)
+	PickVerifiedLocation(ctx context.Context, state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error)
 	// SubmitClock 提交签到。
-	SubmitClock(lng, lat float64, clockWay, clockURL, clockAddressURL string) (map[string]any, error)
+	SubmitClock(ctx context.Context, lng, lat float64, clockWay, clockURL, clockAddressURL string) (map[string]any, error)
 	// QueryClock 查今天的签到状态。
-	QueryClock() (map[string]any, error)
+	QueryClock(context.Context) (map[string]any, error)
 }
 
 // CheckinResult 是一次手动签到的结果。
@@ -69,17 +70,20 @@ type CheckinResult struct {
 
 // Checkin 手动打一次卡：选点 → 判场次 → 随机取点 → 校验 → 提交。
 // token 与今日状态由调用方准备好（CLI 与 MCP 都先取一次，避免重复请求）。
-func Checkin(cfg *config.Config, token string, state map[string]any, options CheckinOptions) (CheckinResult, error) {
+func Checkin(ctx context.Context, cfg *config.Config, token string, state map[string]any, options CheckinOptions) (CheckinResult, error) {
+	if err := ctx.Err(); err != nil {
+		return CheckinResult{}, err
+	}
 	parsed := api.ParseAttendanceState(state)
 	if len(parsed.Locations) == 0 {
 		err := ErrNoLocations
-		notifyManualCheckin(cfg, token, CheckinResult{}, state, "❌ 量子密信手动签到失败", "接口没有返回考勤点列表", err, options)
+		notifyManualCheckin(ctx, cfg, token, CheckinResult{}, state, "❌ 量子密信手动签到失败", "接口没有返回考勤点列表", err, options)
 		return CheckinResult{}, err
 	}
 	target, ok := resolveCheckinPlace(parsed.Locations, options.PlaceName, cfg)
 	if !ok {
 		err := ErrNoPlace
-		notifyManualCheckin(cfg, token, CheckinResult{}, state, "❌ 量子密信手动签到失败", "找不到考勤点", err, options)
+		notifyManualCheckin(ctx, cfg, token, CheckinResult{}, state, "❌ 量子密信手动签到失败", "找不到考勤点", err, options)
 		return CheckinResult{}, err
 	}
 	now := options.Now
@@ -89,7 +93,7 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 	slot, reason, ok := resolveCheckinSlot(state, now)
 	if !ok {
 		result, err := CheckinResult{}, fmt.Errorf("%w：%s", ErrNoSlot, reason)
-		notifyManualCheckin(cfg, token, result, state, "❌ 量子密信手动签到失败", reason, err, options)
+		notifyManualCheckin(ctx, cfg, token, result, state, "❌ 量子密信手动签到失败", reason, err, options)
 		return result, err
 	}
 
@@ -104,10 +108,10 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 	if client == nil {
 		client = api.NewAttendanceClient(cfg.Referer, token, APITimeout)
 	}
-	picked, err := client.PickVerifiedLocation(state, cfg.JitterRatio, target.Name, cfg.LocationJitter, LocationTries, slot)
+	picked, err := client.PickVerifiedLocation(ctx, state, cfg.JitterRatio, target.Name, cfg.LocationJitter, LocationTries, slot)
 	if err != nil {
 		result, err := CheckinResult{}, err
-		notifyManualCheckin(cfg, token, result, state, "❌ 量子密信手动签到失败", "选不出考勤点", err, options)
+		notifyManualCheckin(ctx, cfg, token, result, state, "❌ 量子密信手动签到失败", "选不出考勤点", err, options)
 		return result, err
 	}
 	result := CheckinResult{
@@ -133,23 +137,23 @@ func Checkin(cfg *config.Config, token string, state map[string]any, options Che
 	} else if !options.Now.IsZero() {
 		clockNow = func() time.Time { return options.Now }
 	}
-	finalState, err := (submission{slot: slot, before: state, started: now, now: clockNow, sleep: time.Sleep}).submit(client, picked)
+	finalState, err := (submission{slot: slot, before: state, started: now, now: clockNow}).submit(ctx, client, picked)
 	if err != nil {
 		result, submitErr := result, fmt.Errorf("签到失败: %w", err)
-		notifyManualCheckin(cfg, token, result, state, "❌ 量子密信手动签到失败", "提交签到失败", submitErr, options)
+		notifyManualCheckin(ctx, cfg, token, result, state, "❌ 量子密信手动签到失败", "提交签到失败", submitErr, options)
 		return result, submitErr
 	}
 	if finalState != nil {
 		result.Record, result.HasRecord = api.RecordForSlot(finalState, slot)
 	}
-	notifyManualCheckin(cfg, token, result, finalState, fmt.Sprintf("✅ 量子密信%s签到成功", result.SlotLabel), reason, nil, options)
+	notifyManualCheckin(ctx, cfg, token, result, finalState, fmt.Sprintf("✅ 量子密信%s签到成功", result.SlotLabel), reason, nil, options)
 	return result, nil
 }
 
 // notifyManualCheckin 给 qmc att checkin 与 web 手动提交发送单渠道通知。
 // 演练不发通知；预检与提交失败也发，方便用户第一时间知道手动签到没成功。
-func notifyManualCheckin(cfg *config.Config, token string, result CheckinResult, state map[string]any, title, reason string, err error, options CheckinOptions) {
-	if options.DryRun {
+func notifyManualCheckin(ctx context.Context, cfg *config.Config, token string, result CheckinResult, state map[string]any, title, reason string, err error, options CheckinOptions) {
+	if options.DryRun || ctx.Err() != nil {
 		return
 	}
 	offset := result.OffsetM

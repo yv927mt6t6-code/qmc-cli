@@ -19,7 +19,7 @@ func TestPasswordLogonReportsWrongPassword(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"code": 401,
-			"msg":  "账号或密码错误，还可尝试3次",
+			"msg":  "账号或密码错误，示例账号 sentinel",
 			"data": map[string]any{},
 		})
 	}))
@@ -29,12 +29,34 @@ func TestPasswordLogonReportsWrongPassword(t *testing.T) {
 	iamBase = server.URL
 	defer func() { iamBase = original }()
 
-	_, err := passwordLogon(api.NewHTTPClient(5*time.Second), "13800000000", "cipher", "app")
+	_, err := passwordLogon(t.Context(), api.NewHTTPClient(5*time.Second), "13800000000", "cipher", "app")
 	if err == nil {
 		t.Fatal("服务端说密码不对时应当报错")
 	}
 	if !errors.Is(err, ErrWrongPassword) {
 		t.Fatalf("应当能认出 ErrWrongPassword，实际 %v", err)
+	}
+	if strings.Contains(err.Error(), "sentinel") {
+		t.Fatal("密码错误不应回显账号")
+	}
+}
+
+func TestLoginFailuresHideServerMessages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 503, "msg": "示例凭据 sentinel"})
+	}))
+	defer server.Close()
+	original := iamBase
+	iamBase = server.URL
+	defer func() { iamBase = original }()
+
+	client := api.NewHTTPClient(5 * time.Second)
+	_, challengeErr := fetchChallenge(t.Context(), client, "example", "app")
+	_, loginErr := passwordLogon(t.Context(), client, "example", "cipher", "app")
+	for _, err := range []error{challengeErr, loginErr} {
+		if err == nil || !strings.Contains(err.Error(), "503") || strings.Contains(err.Error(), "sentinel") || errors.Is(err, ErrWrongPassword) {
+			t.Fatalf("应保留失败码并隐藏服务端消息，实际 %v", err)
+		}
 	}
 }
 
@@ -62,7 +84,7 @@ func TestLoginByPasswordKeepsWrongPasswordCause(t *testing.T) {
 	iamBase = server.URL
 	defer func() { iamBase = original }()
 
-	_, _, err := loginByPassword(&config.Config{}, "13800000000", "密码", "app", "client")
+	_, _, err := loginByPassword(t.Context(), &config.Config{}, "13800000000", "密码", "app", "client")
 	if err == nil {
 		t.Fatal("密码不对时应当报错")
 	}
@@ -70,7 +92,7 @@ func TestLoginByPasswordKeepsWrongPasswordCause(t *testing.T) {
 		t.Fatalf("应当能认出 ErrWrongPassword，实际 %v", err)
 	}
 	if !strings.Contains(err.Error(), "账号或密码错误") {
-		t.Errorf("错误里该带上服务端的原话：%v", err)
+		t.Errorf("错误里该说明账号或密码错误：%v", err)
 	}
 }
 

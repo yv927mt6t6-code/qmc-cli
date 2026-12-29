@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"qmc-attendance/internal/api"
@@ -69,7 +70,7 @@ func RunAction(cfg *config.Config, action string, options Options) int {
 }
 
 var queryStatus = func(cfg *config.Config, token string) (map[string]any, error) {
-	return flow.QueryState(api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
+	return flow.QueryState(context.Background(), api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
 }
 
 // runStatus 打印今天的签到记录。
@@ -162,29 +163,7 @@ func runNotifyTest(cfg *config.Config, options Options, token string) int {
 		}
 		return 0
 	}
-	// 按名称选考勤点；选不出来时预览里就不带地点。
-	place, _ := api.ResolvePlace(state, cfg.PlaceName)
-	var coords *[2]float64
-	if place != nil {
-		center, _ := geo.PlaceCenter(place)
-		coords = &[2]float64{center[0], center[1]}
-	}
-	slot, reason, _ := flow.DecideSlot(cfg, state, time.Now())
-	offset := float64(0)
-	notification := notify.BuildResultMessage(notify.ResultOptions{
-		Title:      "🧪 量子密信通知预览",
-		Reason:     reason,
-		State:      state,
-		Slot:       slot,
-		HasSlot:    true,
-		Place:      place,
-		Coords:     coords,
-		OffsetM:    &offset,
-		WindowDesc: "上班卡窗口 08:05 - 08:20（示例）",
-		Token:      token,
-		DayType:    workday.DayType(cfg),
-	})
-
+	notification := notifyPreview(cfg, token, state, time.Now())
 	sent := notify.SendResult(cfg, notification)
 	if options.JSONOut {
 		printJSON(map[string]any{"sent": sent, "dry_run": false})
@@ -199,6 +178,40 @@ func runNotifyTest(cfg *config.Config, options Options, token string) int {
 	}
 	fmt.Println("通知发送: 成功")
 	return 0
+}
+
+func notifyPreview(cfg *config.Config, token string, state map[string]any, now time.Time) notify.Message {
+	// 按名称选考勤点；选不出来时预览里就不带地点。
+	place, _ := api.ResolvePlace(state, cfg.PlaceName)
+	var coords *[2]float64
+	if place != nil {
+		center, _ := geo.PlaceCenter(place)
+		coords = &[2]float64{center[0], center[1]}
+	}
+	slot, reason, _ := flow.DecideSlot(cfg, state, now)
+	window := ""
+	switch slot {
+	case api.ShiftOnDuty:
+		window = fmt.Sprintf("上班卡窗口 %s - %s", cfg.MorningStart, cfg.MorningEnd)
+	case api.ShiftOffDuty:
+		window = fmt.Sprintf("下班卡窗口 %s - %s", cfg.EveningStart, cfg.EveningEnd)
+	}
+	offset := float64(0)
+	_, dayType := workday.CheckAt(cfg, now)
+	return notify.BuildResultMessage(notify.ResultOptions{
+		Now:        now,
+		Title:      "🧪 量子密信通知预览",
+		Reason:     reason,
+		State:      state,
+		Slot:       slot,
+		HasSlot:    slot != 0,
+		Place:      place,
+		Coords:     coords,
+		OffsetM:    &offset,
+		WindowDesc: window,
+		Token:      token,
+		DayType:    dayType,
+	})
 }
 
 // notifyChannelLabel 把渠道配置值翻译成给人看的渠道名。

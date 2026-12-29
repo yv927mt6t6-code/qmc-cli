@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -33,13 +34,17 @@ func truncateRunes(text string, limit int) string {
 // Send 发一条已经渲染好的文本到指定渠道；渠道没配凭据或发送失败返回 false。
 // 业务结果请用 SendResult，别在这里手工拼 HTML 或纯文本。
 func Send(cfg *config.Config, message string) bool {
+	return send(context.Background(), cfg, message)
+}
+
+func send(ctx context.Context, cfg *config.Config, message string) bool {
 	switch cfg.NotifyChannel {
 	case config.ChannelFeishu:
-		return sendFeishu(cfg, message)
+		return sendFeishu(ctx, cfg, message)
 	case config.ChannelDingTalk:
-		return sendDingTalk(cfg, message)
+		return sendDingTalk(ctx, cfg, message)
 	default:
-		return SendTelegram(cfg, message)
+		return SendTelegram(ctx, cfg, message)
 	}
 }
 
@@ -47,7 +52,11 @@ func Send(cfg *config.Config, message string) bool {
 // 渲染在这一步做：Telegram 用 HTML，飞书与钉钉用纯文本；
 // 这样纯文本渠道不会收到 <b> 这类标签。渠道没配凭据或发送失败返回 false。
 func SendResult(cfg *config.Config, message Message) bool {
-	return Send(cfg, renderResultText(cfg, message))
+	return SendResultContext(context.Background(), cfg, message)
+}
+
+func SendResultContext(ctx context.Context, cfg *config.Config, message Message) bool {
+	return send(ctx, cfg, renderResultText(cfg, message))
 }
 
 // renderResultText 只做渲染，方便测试单独确认渠道差异。
@@ -59,18 +68,18 @@ func renderResultText(cfg *config.Config, message Message) string {
 }
 
 // SendTelegram 发一条 Telegram 通知；没配凭据或发送失败返回 false。
-func SendTelegram(cfg *config.Config, message string) bool {
+func SendTelegram(ctx context.Context, cfg *config.Config, message string) bool {
 	if cfg.TelegramToken == "" || cfg.TelegramChatID == "" {
 		log.Info("⚠️ 未配置 Telegram 凭据，跳过通知")
 		return false
 	}
 	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", cfg.TelegramToken)
 	payload := map[string]any{"chat_id": cfg.TelegramChatID, "text": message, "parse_mode": "HTML"}
-	return postWebhook("Telegram", endpoint, payload)
+	return postWebhook(ctx, "Telegram", endpoint, payload)
 }
 
 // sendFeishu 发一条飞书自定义机器人通知；没配 webhook 或发送失败返回 false。
-func sendFeishu(cfg *config.Config, message string) bool {
+func sendFeishu(ctx context.Context, cfg *config.Config, message string) bool {
 	if cfg.FeishuWebhookURL == "" {
 		log.Info("⚠️ 未配置 Feishu 凭据，跳过通知")
 		return false
@@ -81,11 +90,11 @@ func sendFeishu(cfg *config.Config, message string) bool {
 		return false
 	}
 	payload := feishuPayload(message, cfg.FeishuSecret, time.Now().Unix())
-	return postWebhook("Feishu", cfg.FeishuWebhookURL, payload)
+	return postWebhook(ctx, "Feishu", cfg.FeishuWebhookURL, payload)
 }
 
 // sendDingTalk 发一条钉钉自定义机器人通知；没配 webhook 或发送失败返回 false。
-func sendDingTalk(cfg *config.Config, message string) bool {
+func sendDingTalk(ctx context.Context, cfg *config.Config, message string) bool {
 	if cfg.DingTalkWebhookURL == "" {
 		log.Info("⚠️ 未配置 DingTalk 凭据，跳过通知")
 		return false
@@ -97,13 +106,13 @@ func sendDingTalk(cfg *config.Config, message string) bool {
 		return false
 	}
 	payload := map[string]any{"msgtype": "text", "text": map[string]any{"content": message}}
-	return postWebhook("DingTalk", endpoint, payload)
+	return postWebhook(ctx, "DingTalk", endpoint, payload)
 }
 
 // postWebhook 发 webhook 请求并按渠道名记日志。
-func postWebhook(name, endpoint string, payload any) bool {
+func postWebhook(ctx context.Context, name, endpoint string, payload any) bool {
 	client := api.NewHTTPClient(notifyTimeout)
-	status, _, data, err := client.DoJSON(http.MethodPost, endpoint, map[string]string{"Content-Type": "application/json"}, payload, "")
+	status, _, data, err := client.DoJSON(ctx, http.MethodPost, endpoint, map[string]string{"Content-Type": "application/json"}, payload, "")
 	if err != nil {
 		log.Info(name + " 请求失败")
 		return false
@@ -171,12 +180,15 @@ func formatRecords(state map[string]any) []string {
 	return lines
 }
 
-func tokenExpiryText(token string) string {
+func tokenExpiryText(token string, now time.Time) string {
 	expiry, ok := auth.JWTExpiry(token)
 	if !ok {
 		return ""
 	}
-	left := expiry - time.Now().Unix()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	left := expiry - now.Unix()
 	if left <= 0 {
 		return fmt.Sprintf("已于 %s 过期", time.Unix(expiry, 0).Format("2006-01-02 15:04:05"))
 	}
@@ -187,6 +199,7 @@ func tokenExpiryText(token string) string {
 }
 
 type ResultOptions struct {
+	Now        time.Time
 	Title      string
 	Reason     string
 	State      map[string]any
@@ -279,7 +292,7 @@ func BuildResultMessage(options ResultOptions) Message {
 		addLine("ℹ️ 备注", options.Note)
 	}
 	// 拿不到 token 时（比如非工作日跳过）整行省略，不显示无意义的占位符。
-	if expiryText := tokenExpiryText(options.Token); expiryText != "" {
+	if expiryText := tokenExpiryText(options.Token, options.Now); expiryText != "" {
 		addLine("🔑 token", expiryText)
 	}
 	// 今日记录的表头要插在记录行前面；没有记录时整段省略。

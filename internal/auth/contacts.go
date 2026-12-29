@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 
 	"qmc-attendance/internal/api"
@@ -8,17 +9,9 @@ import (
 	"qmc-attendance/internal/contacts"
 )
 
-type sealedGetterAdapter struct {
-	client *api.SealClient
-}
-
-func (a sealedGetterAdapter) GetSeal(path string) ([]byte, error) {
-	return a.client.GetSeal(path)
-}
-
 // contactsSync is injectable so login tests never touch network or files.
-var contactsSync = func(cfg *config.Config, ticket string) (contacts.SyncResult, error) {
-	return contacts.LoginSync(cfg, ticket, func() (contacts.Fetcher, error) {
+var contactsSync = func(ctx context.Context, cfg *config.Config, ticket string) (contacts.SyncResult, error) {
+	return contacts.LoginSync(ctx, cfg, ticket, func() (contacts.Fetcher, error) {
 		client, err := api.NewSealClient(cfg.Phone, ticket, cfg.AppID, cfg.OrgID, loginTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("创建联系人客户端失败: %w", err)
@@ -36,8 +29,8 @@ func newSealContactFetcher(client *api.SealClient, loginID string) *sealContactF
 	return &sealContactFetcher{client: client, loginID: loginID}
 }
 
-func (f *sealContactFetcher) Contacts() ([]contacts.Contact, []contacts.Department, map[string][]contacts.Membership, error) {
-	orgs, err := f.client.FetchOrgInfo(map[string]any{"businessId": api.AttendanceAppID, "phone": f.loginID})
+func (f *sealContactFetcher) Contacts(ctx context.Context) ([]contacts.Contact, []contacts.Department, map[string][]contacts.Membership, error) {
+	orgs, err := f.client.FetchOrgInfo(ctx, map[string]any{"businessId": api.AttendanceAppID, "phone": f.loginID})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("获取组织信息失败: %w", err)
 	}
@@ -48,11 +41,11 @@ func (f *sealContactFetcher) Contacts() ([]contacts.Contact, []contacts.Departme
 	if !ok || org.OrgID == "" {
 		return nil, nil, nil, fmt.Errorf("缺少主组织，终止通讯录刷新")
 	}
-	list, err := contacts.FetchOrgUsers(sealedPosterAdapter{client: f.client}, org.OrgID, f.loginID)
+	list, err := contacts.FetchOrgUsers(ctx, f.client, org.OrgID, f.loginID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	departments, memberships, err := fetchDepartmentTree(org, sealedGetterAdapter{client: f.client})
+	departments, memberships, err := fetchDepartmentTree(ctx, org, f.client)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -73,7 +66,9 @@ func (f *sealContactFetcher) Contacts() ([]contacts.Contact, []contacts.Departme
 // answers with its child departments and its own direct members, so the
 // membership table is built from the same tree. A person can sit in several
 // departments, so every direct membership is kept instead of overwriting.
-func fetchDepartmentTree(org api.OrgInfo, getter interface{ GetSeal(string) ([]byte, error) }) ([]contacts.Department, map[string][]contacts.Membership, error) {
+func fetchDepartmentTree(ctx context.Context, org api.OrgInfo, getter interface {
+	GetSeal(context.Context, string) ([]byte, error)
+}) ([]contacts.Department, map[string][]contacts.Membership, error) {
 	memberships := map[string][]contacts.Membership{}
 	departments := []contacts.Department{{
 		DepartmentID:   org.OrgID,
@@ -89,7 +84,7 @@ func fetchDepartmentTree(org api.OrgInfo, getter interface{ GetSeal(string) ([]b
 			continue
 		}
 		visited[current.DepartmentID] = true
-		children, members, err := contacts.FetchChildDepartments(getter, current.DepartmentID)
+		children, members, err := contacts.FetchChildDepartments(ctx, getter, current.DepartmentID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -106,7 +101,11 @@ func fetchDepartmentTree(org api.OrgInfo, getter interface{ GetSeal(string) ([]b
 }
 
 func NewContactDetails(cfg *config.Config) (contacts.FetchUserDetailFunc, error) {
-	ticket, err := LoginForContactDetails(cfg)
+	return NewContactDetailsContext(context.Background(), cfg)
+}
+
+func NewContactDetailsContext(ctx context.Context, cfg *config.Config) (contacts.FetchUserDetailFunc, error) {
+	ticket, err := LoginForContactDetails(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +114,6 @@ func NewContactDetails(cfg *config.Config) (contacts.FetchUserDetailFunc, error)
 		return nil, err
 	}
 	return func(contactID string) (*contacts.UserDetail, error) {
-		return contacts.FetchUserDetail(client, contactID, cfg.OrgID, cfg.OwnContactID)
+		return contacts.FetchUserDetail(ctx, client, contactID, cfg.OrgID, cfg.OwnContactID)
 	}, nil
 }

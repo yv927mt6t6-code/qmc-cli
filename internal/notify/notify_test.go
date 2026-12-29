@@ -91,13 +91,14 @@ func TestBuildResultMessageShowsPlaceRange(t *testing.T) {
 
 func TestTokenExpiryTextForValidToken(t *testing.T) {
 	// 构造一个 1 小时后过期的 JWT（只关心 payload 的 exp 字段）
-	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"exp":` + strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + `}`))
+	now := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"exp":` + strconv.FormatInt(now.Add(time.Hour).Unix(), 10) + `}`))
 	token := "eyJhbGciOiJIUzI1NiJ9." + payload + ".sig"
-	text := tokenExpiryText(token)
+	text := tokenExpiryText(token, now)
 	if !strings.Contains(text, "到期") {
 		t.Fatalf("有效 token 应给出到期时间，实际 %q", text)
 	}
-	if tokenExpiryText("") != "" {
+	if tokenExpiryText("", now) != "" {
 		t.Fatal("空 token 应返回空串")
 	}
 }

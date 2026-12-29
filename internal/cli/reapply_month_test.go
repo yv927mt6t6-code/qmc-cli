@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ type monthlyFixture struct {
 	reasons []string
 }
 
-func (mock *monthlyFixture) MonthlyMissing(month string, now time.Time) ([]api.MissingSlot, error) {
+func (mock *monthlyFixture) MonthlyMissing(ctx context.Context, month string, now time.Time) ([]api.MissingSlot, error) {
 	mock.calls++
 	return []api.MissingSlot{
 		{NodeID: "SENTINEL-START", Target: api.ReapplyTarget{Date: "2026-01-05", Shift: api.ReapplyOnDuty, Time: "07:50"}},
@@ -28,12 +29,12 @@ func (mock *monthlyFixture) MonthlyMissing(month string, now time.Time) ([]api.M
 	}, nil
 }
 
-func (mock *monthlyFixture) FetchReapplyFormModel(string) (api.ReapplyFormModel, error) {
+func (mock *monthlyFixture) FetchReapplyFormModel(context.Context, string) (api.ReapplyFormModel, error) {
 	mock.forms++
 	return mock.model, nil
 }
 
-func (mock *monthlyFixture) FetchReapplyPreview(formDefID string, fields []api.ReapplyField, _ string) (api.ReapplyPreviewSummary, error) {
+func (mock *monthlyFixture) FetchReapplyPreview(ctx context.Context, formDefID string, fields []api.ReapplyField, _ string) (api.ReapplyPreviewSummary, error) {
 	mock.checks++
 	for _, field := range fields {
 		if field.ComponentType == "textarea" {
@@ -53,7 +54,7 @@ func (mock *monthlyFixture) FetchReapplyPreview(formDefID string, fields []api.R
 	}), nil
 }
 
-func (mock *monthlyFixture) SubmitMonthlyReapply(string, api.MonthlyApplication) api.MonthlyResult {
+func (mock *monthlyFixture) SubmitMonthlyReapply(context.Context, string, api.MonthlyApplication) api.MonthlyResult {
 	mock.writes++
 	return api.MonthlyAccepted
 }

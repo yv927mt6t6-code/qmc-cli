@@ -1,6 +1,7 @@
 package workday
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -28,13 +29,21 @@ type RandomStartPlan struct {
 
 // Check 判断今天是不是工作日。
 func Check(cfg *config.Config) (bool, string) {
-	now := time.Now()
+	return CheckAt(cfg, time.Now())
+}
+
+// CheckAt 让通知预览与场次判定使用同一个本地日期。
+func CheckAt(cfg *config.Config, now time.Time) (bool, string) {
+	return checkAt(cfg, now, "https://apis.tianapi.com/jiejiari/index")
+}
+
+func checkAt(cfg *config.Config, now time.Time, base string) (bool, string) {
 	if cfg.TianAPIKey == "" {
 		return localWorkdayFallback(now, "未配置 TIANAPI_KEY")
 	}
-	endpoint := "https://apis.tianapi.com/jiejiari/index?key=" + url.QueryEscape(cfg.TianAPIKey) + "&date=" + now.Format("2006-01-02")
+	endpoint := base + "?key=" + url.QueryEscape(cfg.TianAPIKey) + "&date=" + now.Format("2006-01-02")
 	client := api.NewHTTPClient(holidayTimeout)
-	status, _, data, err := client.DoJSON(http.MethodGet, endpoint, nil, nil, "")
+	status, _, data, err := client.DoJSON(context.Background(), http.MethodGet, endpoint, nil, nil, "")
 	if err != nil {
 		return localWorkdayFallback(now, fmt.Sprintf("节假日接口失败: %v", err))
 	}
@@ -42,8 +51,7 @@ func Check(cfg *config.Config) (bool, string) {
 		return localWorkdayFallback(now, fmt.Sprintf("节假日接口 HTTP %d", status))
 	}
 	var body struct {
-		Code   int    `json:"code"`
-		Msg    string `json:"msg"`
+		Code   int `json:"code"`
 		Result struct {
 			List []struct {
 				IsNotWork any    `json:"isnotwork"`
@@ -55,7 +63,7 @@ func Check(cfg *config.Config) (bool, string) {
 		return localWorkdayFallback(now, "节假日接口响应解析失败")
 	}
 	if body.Code != http.StatusOK {
-		return localWorkdayFallback(now, fmt.Sprintf("节假日接口返回 code=%d（%s）", body.Code, body.Msg))
+		return localWorkdayFallback(now, fmt.Sprintf("节假日接口返回 code=%d", body.Code))
 	}
 	if len(body.Result.List) == 0 {
 		return localWorkdayFallback(now, "节假日接口没返回日期数据")
@@ -63,7 +71,7 @@ func Check(cfg *config.Config) (bool, string) {
 	item := body.Result.List[0]
 	isNotWork, ok := holidayFlag(item.IsNotWork)
 	if !ok {
-		return localWorkdayFallback(now, fmt.Sprintf("节假日接口的 isnotwork 字段异常（%v）", item.IsNotWork))
+		return localWorkdayFallback(now, "节假日接口的 isnotwork 字段异常")
 	}
 	if isNotWork {
 		if item.Name != "" {
@@ -88,7 +96,7 @@ func holidayFlag(value any) (isNotWork bool, ok bool) {
 			return true, true
 		}
 	case float64:
-		return typed != 0, true
+		return typed == 1, typed == 0 || typed == 1
 	case bool:
 		return typed, true
 	}

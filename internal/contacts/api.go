@@ -2,6 +2,7 @@ package contacts
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,11 +66,11 @@ type DepartmentUser struct {
 }
 
 type sealedPoster interface {
-	PostSeal(path string, plain string) ([]byte, error)
+	PostSeal(ctx context.Context, path string, plain string) ([]byte, error)
 }
 
 type sealedGetter interface {
-	GetSeal(path string) ([]byte, error)
+	GetSeal(ctx context.Context, path string) ([]byte, error)
 }
 
 func decodeDirectory(data []byte, target any) error {
@@ -85,9 +86,9 @@ func decodeDirectory(data []byte, target any) error {
 }
 
 // FetchOrgUsers downloads the full organization member response.
-func FetchOrgUsers(poster sealedPoster, orgID string, phone string) ([]Contact, error) {
+func FetchOrgUsers(ctx context.Context, poster sealedPoster, orgID string, phone string) ([]Contact, error) {
 	payload := map[string]any{"phone": phone, "orgId": orgID}
-	data, err := postPayload(poster, OrgUsersPath, payload)
+	data, err := postPayload(ctx, poster, OrgUsersPath, payload)
 	if err != nil {
 		return nil, fmt.Errorf("获取组织成员失败: %w", err)
 	}
@@ -132,11 +133,11 @@ func parseContacts(data []byte) ([]Contact, error) {
 // FetchChildDepartments walks one node of the department tree. The endpoint
 // takes a GET query rather than an encrypted POST body, and it answers with
 // both the direct child departments and the direct members of the node.
-func FetchChildDepartments(getter sealedGetter, parentID string) ([]Department, []DepartmentUser, error) {
+func FetchChildDepartments(ctx context.Context, getter sealedGetter, parentID string) ([]Department, []DepartmentUser, error) {
 	if parentID == "" {
 		return nil, nil, fmt.Errorf("部门 id 为空")
 	}
-	data, err := getter.GetSeal(ChildDepartPath + "?deptId=" + url.QueryEscape(parentID))
+	data, err := getter.GetSeal(ctx, ChildDepartPath+"?deptId="+url.QueryEscape(parentID))
 	if err != nil {
 		return nil, nil, fmt.Errorf("获取部门列表失败: %w", err)
 	}
@@ -190,16 +191,16 @@ func FetchChildDepartments(getter sealedGetter, parentID string) ([]Department, 
 	return departments, members, nil
 }
 
-func postPayload(poster sealedPoster, path string, payload map[string]any) ([]byte, error) {
+func postPayload(ctx context.Context, poster sealedPoster, path string, payload map[string]any) ([]byte, error) {
 	plain, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("序列化请求体失败: %w", err)
 	}
-	return poster.PostSeal(path, string(plain))
+	return poster.PostSeal(ctx, path, string(plain))
 }
 
 // FetchUserDetail calls the read-only user-detail endpoint for one contact id.
-func FetchUserDetail(poster sealedPoster, contactID string, orgID string, ownContactID string) (*UserDetail, error) {
+func FetchUserDetail(ctx context.Context, poster sealedPoster, contactID string, orgID string, ownContactID string) (*UserDetail, error) {
 	payload := map[string]any{
 		"businessId": api.AttendanceAppID,
 		"contactId":  contactID,
@@ -210,7 +211,7 @@ func FetchUserDetail(poster sealedPoster, contactID string, orgID string, ownCon
 		"pageType": "1",
 		"userId":   ownContactID,
 	}
-	data, err := postPayload(poster, UserDetailPath, payload)
+	data, err := postPayload(ctx, poster, UserDetailPath, payload)
 	if err != nil {
 		return nil, fmt.Errorf("获取联系人详情失败: %w", err)
 	}

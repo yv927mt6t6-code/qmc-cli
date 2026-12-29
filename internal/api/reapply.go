@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -385,7 +386,7 @@ func ReapplyReadReferer() string {
 //
 // 请求体只有 {"code":"bukashenqing"}，不带补卡理由、日期、场次或任何个人数据。
 // 响应沿用同一套加密方案，用本次请求的会话密钥解开后交给 ParseReapplyFormModel 校验。
-func (c *AttendanceClient) FetchReapplyFormModel(referer string) (ReapplyFormModel, error) {
+func (c *AttendanceClient) FetchReapplyFormModel(ctx context.Context, referer string) (ReapplyFormModel, error) {
 	aesKey, body, headers, err := c.encryptedRequest(map[string]any{"code": ReapplyFormCode}, referer)
 	if err != nil {
 		return ReapplyFormModel{}, err
@@ -394,10 +395,10 @@ func (c *AttendanceClient) FetchReapplyFormModel(referer string) (ReapplyFormMod
 	if base == "" {
 		base = OAAPIBase
 	}
-	status, _, data, err := c.http.DoNoRedirect(
+	status, _, data, err := c.http.DoNoRedirect(ctx,
 		http.MethodPost, base+ReapplyFormModelPath, headers, nil, body)
 	if err != nil {
-		return ReapplyFormModel{}, newAPIError("读取补卡表单定义失败：网络请求失败")
+		return ReapplyFormModel{}, fmt.Errorf("读取补卡表单定义失败：%w", err)
 	}
 	if status != http.StatusOK {
 		return ReapplyFormModel{}, newAPIError(fmt.Sprintf("读取补卡表单定义失败：HTTP %d", status))
@@ -492,7 +493,7 @@ var ErrReapplyPreviewUnknown = errors.New("预览补卡申请失败：无法确�
 //
 // 它不产生补卡申请记录。恰好一次请求，不重试、不跟随重定向。
 // 返回的是脱敏摘要：流程编码、节点角色与人数、校验错误条数。
-func (c *AttendanceClient) FetchReapplyPreview(formDefID string, fields []ReapplyField, referer string) (ReapplyPreviewSummary, error) {
+func (c *AttendanceClient) FetchReapplyPreview(ctx context.Context, formDefID string, fields []ReapplyField, referer string) (ReapplyPreviewSummary, error) {
 	payload := map[string]any{"formDefId": formDefID, "value": fields}
 	aesKey, body, headers, err := c.encryptedRequest(payload, referer)
 	if err != nil {
@@ -502,10 +503,10 @@ func (c *AttendanceClient) FetchReapplyPreview(formDefID string, fields []Reappl
 	if base == "" {
 		base = OAAPIBase
 	}
-	status, _, data, err := c.http.DoNoRedirect(
+	status, _, data, err := c.http.DoNoRedirect(ctx,
 		http.MethodPost, base+ReapplyPreviewPath, headers, nil, body)
 	if err != nil {
-		return ReapplyPreviewSummary{}, ErrReapplyPreviewUnknown
+		return ReapplyPreviewSummary{}, fmt.Errorf("%w：%w", ErrReapplyPreviewUnknown, err)
 	}
 	if status != http.StatusOK {
 		return ReapplyPreviewSummary{}, ErrReapplyPreviewUnknown
@@ -773,7 +774,7 @@ func (c *AttendanceClient) PrepareReapplyRequest(path string, payload any, refer
 	}, nil
 }
 
-func (client *AttendanceClient) SubmitMonthlyReapply(month string, application MonthlyApplication) MonthlyResult {
+func (client *AttendanceClient) SubmitMonthlyReapply(ctx context.Context, month string, application MonthlyApplication) MonthlyResult {
 	date, err := time.Parse(time.DateOnly, application.target.Date)
 	if err != nil || date.Format("2006-01") != month || application.payload.FormDefID == "" ||
 		application.payload.ProcessData.FormID != application.payload.FormDefID ||
@@ -789,7 +790,7 @@ func (client *AttendanceClient) SubmitMonthlyReapply(month string, application M
 	if err != nil {
 		return MonthlyRejected
 	}
-	status, _, raw, err := client.http.DoNoRedirect(http.MethodPost, request.url, request.headers, nil, request.body)
+	status, _, raw, err := client.http.DoNoRedirect(ctx, http.MethodPost, request.url, request.headers, nil, request.body)
 	if err != nil || status != http.StatusOK {
 		return MonthlyUnconfirmed
 	}

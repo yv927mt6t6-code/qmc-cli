@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -13,7 +14,7 @@ type fakeFetcher struct {
 	err error
 }
 
-func (f *fakeFetcher) Contacts() ([]contacts.Contact, []contacts.Department, map[string][]contacts.Membership, error) {
+func (f *fakeFetcher) Contacts(context.Context) ([]contacts.Contact, []contacts.Department, map[string][]contacts.Membership, error) {
 	return nil, nil, nil, f.err
 }
 
@@ -40,7 +41,7 @@ func TestLoginSyncReportsFailureWithoutBlockingLogin(t *testing.T) {
 		func() (contacts.StoreAPI, error) { return &fakeStore{}, nil },
 		func(contacts.StoreAPI) {},
 	)
-	_, err := syncer.Sync()
+	_, err := syncer.Sync(t.Context())
 	if !errors.Is(err, syncErr) {
 		t.Fatalf("错误应保留底层原因: %v", err)
 	}
@@ -56,7 +57,7 @@ func TestContactsSyncHookUsesInjectedFetcher(t *testing.T) {
 	}
 	called := false
 	original := contactsSync
-	contactsSync = func(*config.Config, string) (contacts.SyncResult, error) {
+	contactsSync = func(context.Context, *config.Config, string) (contacts.SyncResult, error) {
 		called = true
 		return contacts.SyncResult{}, nil
 	}
@@ -78,19 +79,19 @@ func TestSyncContactsReturnsCountsFromLoginSync(t *testing.T) {
 	cfg.Password = "占位密码"
 
 	originalLogin := loginWithPassword
-	loginWithPassword = func(*config.Config, string, string) (string, string, error) {
+	loginWithPassword = func(context.Context, *config.Config, string, string) (string, string, error) {
 		return "ticket", "token", nil
 	}
 	defer func() { loginWithPassword = originalLogin }()
 
 	originalOrg := fetchOrg
-	fetchOrg = func(*config.Config, string) (api.OrgInfo, error) {
+	fetchOrg = func(context.Context, *config.Config, string) (api.OrgInfo, error) {
 		return api.OrgInfo{OrgID: "org-1", OrgName: "示例公司"}, nil
 	}
 	defer func() { fetchOrg = originalOrg }()
 
 	originalSync := contactsSync
-	contactsSync = func(*config.Config, string) (contacts.SyncResult, error) {
+	contactsSync = func(context.Context, *config.Config, string) (contacts.SyncResult, error) {
 		return contacts.SyncResult{ContactCount: 3, DepartmentCount: 2, MemberCount: 4}, nil
 	}
 	defer func() { contactsSync = originalSync }()
@@ -115,20 +116,20 @@ func TestSyncContactsReportsSyncFailure(t *testing.T) {
 	cfg.Password = "占位密码"
 
 	originalLogin := loginWithPassword
-	loginWithPassword = func(*config.Config, string, string) (string, string, error) {
+	loginWithPassword = func(context.Context, *config.Config, string, string) (string, string, error) {
 		return "ticket", "token", nil
 	}
 	defer func() { loginWithPassword = originalLogin }()
 
 	originalOrg := fetchOrg
-	fetchOrg = func(*config.Config, string) (api.OrgInfo, error) {
+	fetchOrg = func(context.Context, *config.Config, string) (api.OrgInfo, error) {
 		return api.OrgInfo{OrgID: "org-1", OrgName: "示例公司"}, nil
 	}
 	defer func() { fetchOrg = originalOrg }()
 
 	syncErr := errors.New("占位网络错误")
 	originalSync := contactsSync
-	contactsSync = func(*config.Config, string) (contacts.SyncResult, error) {
+	contactsSync = func(context.Context, *config.Config, string) (contacts.SyncResult, error) {
 		return contacts.SyncResult{}, contacts.LoginError{Err: syncErr}
 	}
 	defer func() { contactsSync = originalSync }()
@@ -153,10 +154,12 @@ func TestSyncContactsWithoutCredentialReportsNotLoggedIn(t *testing.T) {
 
 type departmentReply string
 
-func (reply departmentReply) GetSeal(string) ([]byte, error) { return []byte(reply), nil }
+func (reply departmentReply) GetSeal(context.Context, string) ([]byte, error) {
+	return []byte(reply), nil
+}
 func TestIncompleteDepartmentTree(test *testing.T) {
 	for _, reply := range []departmentReply{`{"code":500,"data":{}}`, `{"data":{"departUserList":{"hasNext":true}}}`} {
-		if departments, members, err := fetchDepartmentTree(api.OrgInfo{OrgID: "example"}, reply); err == nil || departments != nil || members != nil {
+		if departments, members, err := fetchDepartmentTree(test.Context(), api.OrgInfo{OrgID: "example"}, reply); err == nil || departments != nil || members != nil {
 			test.Fatal("异常响应不能发布部分通讯录")
 		}
 	}
@@ -179,7 +182,7 @@ func TestWarmupAttemptsRenewal(test *testing.T) {
 	original := loginWithPassword
 	defer func() { loginWithPassword = original }()
 	calls := 0
-	loginWithPassword = func(*config.Config, string, string) (string, string, error) {
+	loginWithPassword = func(context.Context, *config.Config, string, string) (string, string, error) {
 		calls++
 		return "", "", errors.New("示例错误")
 	}

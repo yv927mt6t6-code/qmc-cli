@@ -9,6 +9,11 @@
 name: homebrew
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
   release:
     types: [published]
   workflow_dispatch:
@@ -23,9 +28,14 @@ permissions:
 jobs:
   update:
     name: 更新 Homebrew Formula
+    concurrency:
+      group: homebrew-formula
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main
 
       - name: 取各平台的 sha256
         id: calc
@@ -34,6 +44,10 @@ jobs:
           TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
           set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9][0-9A-Za-z._+-]*$ ]]; then
+            echo "::error::Release 标签无法用作 Formula 版本号"
+            exit 1
+          fi
           version="${TAG#v}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -46,23 +60,11 @@ jobs:
             exit 1
           fi
 
-          # 只认本项目自己的产物。Windows 的文件名里带 .exe，
-          # 所以中间那段要允许点号。
-          grep -E ' qmc-(darwin|linux|windows)-[a-z0-9.]+\.tar\.gz$' "$sum_file" \
-            > "$RUNNER_TEMP/qmc-sums.txt" \
-            || { echo "::error::SHA256SUMS 里没有 qmc 的产物"; exit 1; }
-
-          count=$(wc -l < "$RUNNER_TEMP/qmc-sums.txt" | tr -d ' ')
-          echo "::notice::在 SHA256SUMS 里找到 $count 行 qmc 产物"
-          if [ "$count" -ne 6 ]; then
-            echo "::error::期望 6 个平台的产物，实际 $count 个"
-            exit 1
-          fi
-
       - name: 改写 Formula
         env:
           VERSION: ${{ steps.calc.outputs.version }}
-          SHA_FILE: ${{ runner.temp }}/qmc-sums.txt
+          SHA_FILE: ${{ runner.temp }}/SHA256SUMS
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           python3 - Formula/qmc.rb <<'PY'
@@ -71,18 +73,36 @@ jobs:
           path, version = sys.argv[1], os.environ["VERSION"]
           text = open(path, encoding="utf-8").read()
 
+          # 旧标签晚于新标签重跑时，自动更新不能把当前稳定版降回去。
+          current = re.search(r'^  version "(\d+\.\d+\.\d+)"$', text, re.M)
+          if current and re.fullmatch(r"\d+\.\d+\.\d+", version) and os.environ.get("EVENT_NAME") != "workflow_dispatch":
+              if tuple(map(int, version.split("."))) < tuple(map(int, current[1].split("."))):
+                  print("Formula 已有更新版本，跳过旧标签")
+                  sys.exit(0)
+
           # 版本号：只改 class 里的 version 那一行。
           text, n = re.subn(r'^  version "[^"]*"$', f'  version "{version}"',
                             text, count=1, flags=re.M)
           if n != 1:
               sys.exit("没找到 version 行")
 
-          # 产物名 → sha256
+          # 每个平台各一条，校验摘要格式、重名、缺项和额外文件。
+          expected = {
+              f"qmc-{system}-{arch}{'.exe' if system == 'windows' else ''}.tar.gz"
+              for system in ("darwin", "linux", "windows") for arch in ("amd64", "arm64")
+          }
           shas = {}
-          for line in open(os.environ["SHA_FILE"], encoding="utf-8"):
-              parts = line.split()
-              if len(parts) == 2 and parts[1].startswith("qmc-"):
-                  shas[parts[1]] = parts[0]
+          with open(os.environ["SHA_FILE"], encoding="utf-8") as manifest:
+              for line in manifest:
+                  parts = line.split()
+                  if len(parts) != 2 or not re.fullmatch(r"[0-9a-f]{64}", parts[0]):
+                      sys.exit("SHA256SUMS 格式错误")
+                  digest, name = parts
+                  if name not in expected or name in shas:
+                      sys.exit("SHA256SUMS 产物名错误或重复")
+                  shas[name] = digest
+          if set(shas) != expected:
+              sys.exit("SHA256SUMS 缺少平台产物")
 
           # 每个 url 行后面紧跟的 sha256 行，按产物名配对。
           # 用 url 行里的产物名做锚点，不用行号，改公式结构也不会串行。
@@ -92,13 +112,13 @@ jobs:
 
           def fix(match):
               name = match.group(2)
-              sha = shas.get(name)
+              sha = shas.pop(name, None)
               if sha is None:
                   sys.exit(f"SHA256SUMS 里没有 {name}")
               return f'{match.group(1)}\n{match.group(3)}sha256 "{sha}"'
 
           text, n = pattern.subn(fix, text)
-          if n != 6:
+          if n != 6 or shas:
               sys.exit(f"期望改 6 个 sha256，实际 {n}")
 
           open(path, "w", encoding="utf-8").write(text)
@@ -112,6 +132,8 @@ jobs:
           ruby -c Formula/qmc.rb
 
       - name: 提交
+        env:
+          VERSION: ${{ steps.calc.outputs.version }}
         run: |
           set -euo pipefail
           if git diff --quiet -- Formula/qmc.rb; then
@@ -121,7 +143,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/qmc.rb
-          git commit -m "chore: bump qmc formula to ${{ steps.calc.outputs.version }}"
+          git commit -m "chore: bump qmc formula to $VERSION"
           git push origin HEAD:main
 
       - name: 装 Homebrew

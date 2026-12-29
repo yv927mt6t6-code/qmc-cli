@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -42,14 +43,14 @@ func configAt(t *testing.T, initial string) *config.Config {
 	return cfg
 }
 
-func (mock *monthlyMock) MonthlyMissing(string, time.Time) ([]api.MissingSlot, error) {
+func (mock *monthlyMock) MonthlyMissing(context.Context, string, time.Time) ([]api.MissingSlot, error) {
 	mock.missing++
 	return []api.MissingSlot{
 		{NodeID: "example-node", Target: api.ReapplyTarget{Date: "2026-11-05", Shift: api.ReapplyOnDuty, Time: "07:50"}},
 	}, nil
 }
 
-func (mock *monthlyMock) FetchReapplyFormModel(string) (api.ReapplyFormModel, error) {
+func (mock *monthlyMock) FetchReapplyFormModel(context.Context, string) (api.ReapplyFormModel, error) {
 	return api.ReapplyFormModel{
 		FormDefID: "example-form:7",
 		FormID:    "example-form",
@@ -61,7 +62,7 @@ func (mock *monthlyMock) FetchReapplyFormModel(string) (api.ReapplyFormModel, er
 	}, nil
 }
 
-func (mock *monthlyMock) FetchReapplyPreview(string, []api.ReapplyField, string) (api.ReapplyPreviewSummary, error) {
+func (mock *monthlyMock) FetchReapplyPreview(context.Context, string, []api.ReapplyField, string) (api.ReapplyPreviewSummary, error) {
 	summary := api.ParseReapplyPreview(map[string]any{
 		"processCode": "example-process", "formId": "example-form",
 		"nodeDtos": []any{
@@ -74,7 +75,7 @@ func (mock *monthlyMock) FetchReapplyPreview(string, []api.ReapplyField, string)
 	return summary, nil
 }
 
-func (mock *monthlyMock) SubmitMonthlyReapply(string, api.MonthlyApplication) api.MonthlyResult {
+func (mock *monthlyMock) SubmitMonthlyReapply(context.Context, string, api.MonthlyApplication) api.MonthlyResult {
 	mock.writes++
 	return api.MonthlyAccepted
 }
@@ -133,7 +134,7 @@ func TestReapplyPreviewDoesNotRenewToken(t *testing.T) {
 		t.Fatal("token 失效时不应创建月度客户端")
 		return nil
 	}
-	server.loginForToken = func(*config.Config) (string, error) {
+	server.loginForToken = func(context.Context, *config.Config) (string, error) {
 		t.Fatal("月度预检不应自动登录或续期")
 		return "", nil
 	}

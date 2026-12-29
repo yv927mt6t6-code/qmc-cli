@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"qmc-attendance/internal/api"
@@ -20,8 +21,11 @@ type submission struct {
 	sleep   func(time.Duration)
 }
 
-func (attempt submission) review(client CheckinClient, uncertain bool) (map[string]any, bool) {
-	after, err := QueryState(client)
+func (attempt submission) review(ctx context.Context, client CheckinClient, uncertain bool) (map[string]any, bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	after, err := QueryState(ctx, client)
 	finished := attempt.now()
 	if err != nil || finished.Format(time.DateOnly) != attempt.started.Format(time.DateOnly) {
 		return nil, false
@@ -60,12 +64,15 @@ func (attempt submission) review(client CheckinClient, uncertain bool) (map[stri
 	return after, true
 }
 
-func (attempt submission) submit(client CheckinClient, picked api.PickedLocation) (map[string]any, error) {
+func (attempt submission) submit(ctx context.Context, client CheckinClient, picked api.PickedLocation) (map[string]any, error) {
 	lng, lat := picked.Lng, picked.Lat
 	anchor := picked.Center
 	attempts := SubmitAttempts
 	var lastError error
 	for number := 1; number <= attempts; number++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		submitted := attempt.now()
 		if submitted.Format(time.DateOnly) != attempt.started.Format(time.DateOnly) {
 			return nil, errors.New("已跨日，请重新查询考勤状态")
@@ -74,14 +81,13 @@ func (attempt submission) submit(client CheckinClient, picked api.PickedLocation
 			attempt.opened = attempt.started
 		}
 		attempt.started = submitted
-		_, err := client.SubmitClock(lng, lat, "0", "", "")
+		_, err := client.SubmitClock(ctx, lng, lat, "0", "", "")
 		if err == nil {
-			after, _ := attempt.review(client, false)
+			after, _ := attempt.review(ctx, client, false)
 			return after, nil
 		}
-		var rejected *api.SubmitRejected
-		if !errors.As(err, &rejected) {
-			if after, ok := attempt.review(client, true); ok {
+		if _, rejected := errors.AsType[*api.SubmitRejected](err); !rejected {
+			if after, ok := attempt.review(ctx, client, true); ok {
 				return after, nil
 			}
 			return nil, fmt.Errorf("%w：%w", ErrUnconfirmed, err)
@@ -91,19 +97,21 @@ func (attempt submission) submit(client CheckinClient, picked api.PickedLocation
 		if number == attempts {
 			break
 		}
+		delay := 5 * time.Second
 		message := err.Error()
 		switch {
 		case strings.Contains(message, "外勤"):
 			lng = lng*0.5 + anchor[0]*0.5
 			lat = lat*0.5 + anchor[1]*0.5
 			log.Info("坐标超出考勤范围，向圆心收敛后重试")
-			attempt.sleep(2 * time.Second)
+			delay = 2 * time.Second
 		// 这里匹配的是服务端原话（「N 秒内不能再次打卡」），不是本程序的说法。
 		case strings.Contains(message, "秒内不能再次打卡"):
 			log.Info("  → 触发提交限流，等待 8 秒后重试")
-			attempt.sleep(8 * time.Second)
-		default:
-			attempt.sleep(5 * time.Second)
+			delay = 8 * time.Second
+		}
+		if attempt.sleep != nil {
+			attempt.sleep(delay)
 		}
 	}
 	return nil, fmt.Errorf("提交签到连续 %d 次失败: %w", attempts, lastError)

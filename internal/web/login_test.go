@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 func TestLoginKeepsTokenWhenContactSyncFails(t *testing.T) {
 	server := NewServer(testConfig(t, testEnv), "test")
 	syncErr := errors.New("示例同步失败")
-	server.loginForToken = func(*config.Config) (string, error) {
+	server.loginForToken = func(context.Context, *config.Config) (string, error) {
 		return "test-token", contacts.LoginError{Err: syncErr}
 	}
 	response := httptest.NewRecorder()
@@ -56,7 +57,7 @@ func TestLoginKeepsTokenWhenContactSyncFails(t *testing.T) {
 
 func TestLoginReportsWrongPassword(t *testing.T) {
 	server := NewServer(testConfig(t, testEnv), "test")
-	server.loginForToken = func(*config.Config) (string, error) {
+	server.loginForToken = func(context.Context, *config.Config) (string, error) {
 		return "", errors.New("密码不对")
 	}
 	response := httptest.NewRecorder()
@@ -75,7 +76,7 @@ func TestLoginReportsWrongPassword(t *testing.T) {
 func TestLoginFailurePreservesCredentials(test *testing.T) {
 	server := NewServer(testConfig(test, testEnv), "test")
 	old := server.cfg.Load().Password
-	server.loginForToken = func(*config.Config) (string, error) { return "", errors.New("示例") }
+	server.loginForToken = func(context.Context, *config.Config) (string, error) { return "", errors.New("示例") }
 	postJSONToMux(test, server.Handler(), "/api/login", `{"user":"13800000000","password":"错误密码"}`)
 	if server.cfg.Load().Password != old {
 		test.Fatal("登录失败不应更改运行中凭据")
@@ -110,7 +111,7 @@ func TestConcurrentRequestsDoNotBlockEachOther(t *testing.T) {
 	server := NewServer(testConfig(t, testEnv+"QMC_PLACE_NAME=示例旧园区\n"), "test")
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	server.stateFor = func(*config.Config) (map[string]any, error) {
+	server.stateFor = func(context.Context, *config.Config) (map[string]any, error) {
 		close(entered)
 		select {
 		case <-release:
@@ -152,7 +153,7 @@ func TestCheckinRefreshesConfigAndRejectsOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := server.Handler()
-	server.stateFor = func(snapshot *config.Config) (map[string]any, error) {
+	server.stateFor = func(_ context.Context, snapshot *config.Config) (map[string]any, error) {
 		if snapshot.PlaceName != "示例新园区" {
 			t.Fatal("签到前应重新读取其他进程写入的配置")
 		}
@@ -172,13 +173,13 @@ func TestCheckinRefreshesConfigAndRejectsOverlap(t *testing.T) {
 func TestRenewalReusesTokenForPendingRequests(t *testing.T) {
 	server := NewServer(testConfig(t, strings.Replace(testEnv, testToken, "expired", 1)), "test")
 	calls := 0
-	server.loginForToken = func(*config.Config) (string, error) {
+	server.loginForToken = func(context.Context, *config.Config) (string, error) {
 		calls++
 		return testToken, nil
 	}
 	previous := server.cfg.Load()
 	for range 2 {
-		got, valid, _ := server.ensureToken(previous)
+		got, valid, _ := server.ensureToken(t.Context(), previous)
 		if !valid || got.Token != testToken || previous.Token != "expired" || calls != 1 {
 			t.Fatal("持有同一过期快照的请求应共享一次续期结果")
 		}
@@ -188,7 +189,7 @@ func TestRenewalReusesTokenForPendingRequests(t *testing.T) {
 func TestFailedRenewalKeepsSnapshot(t *testing.T) {
 	initial := strings.Replace(testEnv, testToken, "expired", 1) + "QMC_ORG_ID=example-org\n"
 	server := NewServer(testConfig(t, initial), "test")
-	server.loginForToken = func(candidate *config.Config) (string, error) {
+	server.loginForToken = func(_ context.Context, candidate *config.Config) (string, error) {
 		candidate.OrgID = "other-org"
 		candidate.Set("QMC_ORG_ID", candidate.OrgID)
 		return "", errors.New("示例续期失败")

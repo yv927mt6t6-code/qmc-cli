@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -250,19 +251,26 @@ func (s *Store) SavePhoneNumber(contactID, phone string) error {
 	return nil
 }
 
-// ResolvePhoneNumber picks the complete phone field and persists it to the
-// writable contact store. Saving is best-effort: the caller still gets the
-// resolved number when the local database is unavailable.
-func ResolvePhoneNumber(detail *UserDetail, contactID string, envFile string) (string, error) {
-	if detail == nil || (detail.UserID != "" && detail.UserID != contactID) {
+func detailPhone(detail *UserDetail, contactID, orgID string) (string, error) {
+	if detail == nil || contactID == "" || (detail.UserID != "" && detail.UserID != contactID) ||
+		(orgID != "" && detail.OrgID != "" && detail.OrgID != orgID) {
 		return "", fmt.Errorf("联系人详情缺失或不匹配")
 	}
-	phone := detail.Phone
+	phone := strings.TrimSpace(detail.Phone)
 	if phone == "" {
-		phone = detail.PhoneNumber
+		phone = strings.TrimSpace(detail.PhoneNumber)
 	}
-	if phone == "" {
+	if strings.Contains(phone, "*") {
 		return "", nil
+	}
+	return phone, nil
+}
+
+// ResolvePhoneNumber 单人查询写入失败时仍把已解析的号码交给调用方。
+func ResolvePhoneNumber(detail *UserDetail, contactID string, envFile string) (string, error) {
+	phone, err := detailPhone(detail, contactID, "")
+	if err != nil || phone == "" {
+		return phone, err
 	}
 	store, err := OpenStore(envFile)
 	if err != nil {
@@ -283,7 +291,8 @@ func PreparePhoneBackfill(cfg *config.Config, delay time.Duration, prepare func(
 	if cfg.OwnContactID == "" {
 		return nil, ErrOwnContactIDRequired
 	}
-	reader, err := OpenReader(cfg.ContactPath())
+	path, orgID, ownID := cfg.ContactPath(), cfg.OrgID, cfg.OwnContactID
+	reader, err := OpenReader(path)
 	if err != nil {
 		return nil, err
 	}
@@ -297,11 +306,14 @@ func PreparePhoneBackfill(cfg *config.Config, delay time.Duration, prepare func(
 		if len(people) == 0 {
 			return 0, 0, nil
 		}
+		if cfg.ContactPath() != path || cfg.OrgID != orgID || cfg.OwnContactID != ownID {
+			return 0, 0, fmt.Errorf("通讯录身份已变化，请重新查询")
+		}
 		detail, err := prepare()
 		if err != nil {
 			return 0, 0, err
 		}
-		store, err := OpenStore(cfg.ContactPath())
+		store, err := OpenStore(path)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -316,12 +328,17 @@ func PreparePhoneBackfill(cfg *config.Config, delay time.Duration, prepare func(
 				failed++
 				continue
 			}
-			phone, err := ResolvePhoneNumberWith(current, person.ContactID, store)
+			phone, err := detailPhone(current, person.ContactID, orgID)
 			if err != nil {
 				failed++
 				continue
 			}
-			if phone != "" {
+			if phone == "" {
+				continue
+			}
+			if err := store.SavePhoneNumber(person.ContactID, phone); err != nil {
+				failed++
+			} else {
 				saved++
 			}
 		}
@@ -329,36 +346,28 @@ func PreparePhoneBackfill(cfg *config.Config, delay time.Duration, prepare func(
 	}, nil
 }
 
-// ResolvePhoneNumberWith persists a detail response through an open store.
-// It mirrors ResolvePhoneNumber without reopening the database per contact.
-func ResolvePhoneNumberWith(detail *UserDetail, contactID string, store *Store) (string, error) {
-	if detail == nil || (detail.UserID != "" && detail.UserID != contactID) {
-		return "", fmt.Errorf("联系人详情缺失或不匹配")
-	}
-	phone := detail.Phone
-	if phone == "" {
-		phone = detail.PhoneNumber
-	}
-	if phone == "" {
-		return "", nil
-	}
-	return phone, store.SavePhoneNumber(contactID, phone)
-}
-
 type DetailFactory func(*config.Config) (FetchUserDetailFunc, error)
 
 func FillMissingPhones(cfg *config.Config, people []Person, prepare DetailFactory) error {
+	return fillMissingPhones(cfg, people, prepare, OpenStore)
+}
+
+// 一次查询固定使用同一账号和组织。拿到第一个有效号码才开库，缓存不可用仍返回查询结果。
+func fillMissingPhones(cfg *config.Config, people []Person, prepare DetailFactory, open func(string) (*Store, error)) error {
 	if prepare == nil {
 		return nil
 	}
+	path, orgID := cfg.ContactPath(), cfg.OrgID
 	var fetch FetchUserDetailFunc
+	var store *Store
+	opened := false
 	for index, person := range people {
 		if person.PhoneNumber != "" || person.ContactID == "" {
 			continue
 		}
 		if fetch == nil {
 			var err error
-			fetch, err = prepare(cfg)
+			fetch, err = prepare(cfg.Clone())
 			if err != nil {
 				return err
 			}
@@ -367,7 +376,22 @@ func FillMissingPhones(cfg *config.Config, people []Person, prepare DetailFactor
 		if err != nil {
 			continue
 		}
-		people[index].PhoneNumber, _ = ResolvePhoneNumber(detail, person.ContactID, cfg.ContactPath())
+		phone, err := detailPhone(detail, person.ContactID, orgID)
+		if err != nil || phone == "" {
+			continue
+		}
+		people[index].PhoneNumber = phone
+		if !opened {
+			opened = true
+			store, err = open(path)
+			if err != nil {
+				continue
+			}
+			defer store.Close()
+		}
+		if store != nil {
+			_ = store.SavePhoneNumber(person.ContactID, phone)
+		}
 	}
 	return nil
 }

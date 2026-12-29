@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -29,7 +30,7 @@ func TestRefreshOrgInfoWritesEnv(t *testing.T) {
 
 	original := fetchOrg
 	defer func() { fetchOrg = original }()
-	fetchOrg = func(cfg *config.Config, ticket string) (api.OrgInfo, error) {
+	fetchOrg = func(ctx context.Context, cfg *config.Config, ticket string) (api.OrgInfo, error) {
 		if ticket != "ticket" {
 			t.Errorf("该用登录拿到的票据，实际 %q", ticket)
 		}
@@ -86,7 +87,7 @@ func TestRefreshOrgInfoKeepsEnvWhenFetchFails(t *testing.T) {
 
 	restore := fetchOrg
 	defer func() { fetchOrg = restore }()
-	fetchOrg = func(cfg *config.Config, ticket string) (api.OrgInfo, error) {
+	fetchOrg = func(ctx context.Context, cfg *config.Config, ticket string) (api.OrgInfo, error) {
 		return api.OrgInfo{}, errors.New("取组织信息失败")
 	}
 

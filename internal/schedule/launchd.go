@@ -60,7 +60,7 @@ func buildLaunchdPlist(projectDir, logDir string, triggers []clock.Clock) (strin
 	paths := resolveRuntimePaths(projectDir)
 	document := launchdPlist{
 		EnvironmentVariables: map[string]string{
-			"PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+			"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
 		},
 		Label:                  taskLabel,
 		LimitLoadToSessionType: "Aqua",
@@ -323,7 +323,7 @@ func (b *launchdBackend) checkInstalledBinary(target string, installed bool) int
 		fmt.Println("提示：定时任务指向 Homebrew 版本目录，升级后可能失效；重新安装一次即可换成稳定路径：qmc schedule install")
 		exitCode = 0
 	}
-	if executableFile(binary) && strings.HasPrefix(binary, "/opt/homebrew/bin/") && filepath.Base(binary) == "qmc" {
+	if executableFile(binary) && (binary == "/opt/homebrew/bin/qmc" || binary == "/usr/local/bin/qmc") {
 		fmt.Println("提示：任务指向 Homebrew 稳定链接，升级后仍执行新版二进制")
 	}
 	return exitCode

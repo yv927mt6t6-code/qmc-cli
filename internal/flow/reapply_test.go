@@ -30,11 +30,11 @@ func fakeMonth() *fakeReapplyClient {
 	}
 }
 
-func (client *fakeReapplyClient) MonthlyMissing(month string, now time.Time) ([]api.MissingSlot, error) {
+func (client *fakeReapplyClient) MonthlyMissing(ctx context.Context, month string, now time.Time) ([]api.MissingSlot, error) {
 	return client.slots, nil
 }
 
-func (client *fakeReapplyClient) FetchReapplyFormModel(string) (api.ReapplyFormModel, error) {
+func (client *fakeReapplyClient) FetchReapplyFormModel(context.Context, string) (api.ReapplyFormModel, error) {
 	client.formCalls++
 	return api.ReapplyFormModel{
 		FormDefID: "fixture:7", FormID: "fixture", FormType: "PROC",
@@ -45,7 +45,7 @@ func (client *fakeReapplyClient) FetchReapplyFormModel(string) (api.ReapplyFormM
 	}, nil
 }
 
-func (client *fakeReapplyClient) FetchReapplyPreview(id string, fields []api.ReapplyField, referer string) (api.ReapplyPreviewSummary, error) {
+func (client *fakeReapplyClient) FetchReapplyPreview(ctx context.Context, id string, fields []api.ReapplyField, referer string) (api.ReapplyPreviewSummary, error) {
 	client.previews++
 	if err := client.previewErr[client.previews]; err != nil {
 		return api.ReapplyPreviewSummary{}, err
@@ -63,7 +63,7 @@ func (client *fakeReapplyClient) FetchReapplyPreview(id string, fields []api.Rea
 	}), nil
 }
 
-func (client *fakeReapplyClient) SubmitMonthlyReapply(month string, application api.MonthlyApplication) api.MonthlyResult {
+func (client *fakeReapplyClient) SubmitMonthlyReapply(ctx context.Context, month string, application api.MonthlyApplication) api.MonthlyResult {
 	index := len(client.submissions)
 	client.submissions = append(client.submissions, client.now)
 	if client.onSubmit != nil {
@@ -153,5 +153,35 @@ func TestReapplyMonthNeverSubmitsWithoutOptIn(t *testing.T) {
 		if err != nil || report.Ready != 2 || report.Submit || len(client.submissions) != 0 || client.previews != 2 {
 			t.Fatalf("%s 模式只应预检", mode)
 		}
+	}
+}
+
+type interruptedMonth struct {
+	*fakeReapplyClient
+	cancel context.CancelFunc
+}
+
+func (client *interruptedMonth) SubmitMonthlyReapply(ctx context.Context, month string, app api.MonthlyApplication) api.MonthlyResult {
+	client.submissions = append(client.submissions, client.now)
+	client.cancel()
+	if ctx.Err() != nil {
+		return api.MonthlyUnconfirmed
+	}
+	return api.MonthlyAccepted
+}
+
+func TestInterruptedMonthKeepsUnconfirmedReservation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := &interruptedMonth{fakeMonth(), cancel}
+	options := monthOptions(t, client.fakeReapplyClient)
+	report, err := ReapplyMonth(ctx, client, options)
+	if err != nil || !report.Stopped || report.Unconfirmed != 1 || len(client.submissions) != 1 {
+		t.Fatalf("提交中断须记为未确认并停止，结果 %+v，错误 %v", report, err)
+	}
+	client.slots = client.slots[:1]
+	report, err = ReapplyMonth(t.Context(), client, options)
+	if err != nil || report.Skipped != 1 || report.Rows[0].Local != localUnknown || len(client.submissions) != 1 {
+		t.Fatal("重复执行不应重发未确认申请")
 	}
 }

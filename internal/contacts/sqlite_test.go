@@ -374,3 +374,109 @@ func TestSeparateAccountCaches(test *testing.T) {
 		}
 	}
 }
+
+func TestFillMissingPhonesReusesAccountStore(t *testing.T) {
+	cfg := &config.Config{EnvFile: filepath.Join(t.TempDir(), ".env"), Phone: "account-a", OrgID: "org-a"}
+	path := cfg.ContactPath()
+	people := []Person{{ContactID: "known", PhoneNumber: "13800000001"}, {ContactID: "first"}, {ContactID: "other-org"}, {ContactID: "mismatch"}, {ContactID: "missing"}, {ContactID: "last"}}
+	var store *Store
+	opens, logins := 0, 0
+	prepare := func(snapshot *config.Config) (FetchUserDetailFunc, error) {
+		logins++
+		cfg.Phone = "account-b"
+		return func(id string) (*UserDetail, error) {
+			if snapshot.ContactPath() != path || id == "known" {
+				t.Fatal("查询应使用独立账号快照并跳过已有号码")
+			}
+			switch id {
+			case "other-org":
+				return &UserDetail{UserID: id, OrgID: "org-b", Phone: "13800000002"}, nil
+			case "mismatch":
+				return &UserDetail{UserID: "other", Phone: "13800000003"}, nil
+			case "missing":
+				return nil, errors.New("示例失败")
+			case "last":
+				return &UserDetail{UserID: id, PhoneNumber: "13800000004"}, nil
+			}
+			return &UserDetail{UserID: id, OrgID: snapshot.OrgID, Phone: "13800000005"}, nil
+		}, nil
+	}
+	err := fillMissingPhones(cfg, people, prepare, func(file string) (*Store, error) {
+		if file != path {
+			t.Fatal("跨账号开库")
+		}
+		opens++
+		var err error
+		store, err = OpenStore(file)
+		return store, err
+	})
+	if err != nil || opens != 1 || logins != 1 || store == nil || store.db.Ping() == nil {
+		t.Fatalf("应只登录与开库一次并关闭，登录 %d，开库 %d，错误 %v", logins, opens, err)
+	}
+	if people[1].PhoneNumber != "13800000005" || people[5].PhoneNumber != "13800000004" {
+		t.Fatal("应保留首尾号码")
+	}
+	for _, person := range people[2:5] {
+		if person.PhoneNumber != "" {
+			t.Fatal("不匹配或查询失败的号码不得回填")
+		}
+	}
+	if _, err := os.Stat(DataPath(cfg.ContactPath())); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("不得在切换后的账号创建数据库")
+	}
+	reader, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	var count int
+	if err := reader.db.QueryRow("SELECT count(*) FROM contact_phones").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("应仅保存两条匹配的号码，数量 %d，错误 %v", count, err)
+	}
+}
+
+func TestFillMissingPhonesCacheUnavailable(t *testing.T) {
+	cfg := &config.Config{EnvFile: filepath.Join(t.TempDir(), ".env")}
+	for _, phone := range []string{"", "13800000001"} {
+		people := []Person{{ContactID: "first"}, {ContactID: "last"}}
+		opens := 0
+		err := fillMissingPhones(cfg, people, func(*config.Config) (FetchUserDetailFunc, error) {
+			return func(id string) (*UserDetail, error) { return &UserDetail{UserID: id, Phone: phone}, nil }, nil
+		}, func(string) (*Store, error) {
+			opens++
+			return nil, errors.New("示例缓存不可写")
+		})
+		if err != nil || people[0].PhoneNumber != phone || people[1].PhoneNumber != phone || (phone != "" && opens != 1) || (phone == "" && opens != 0) {
+			t.Fatal("无有效号码无需开库，缓存失败仍应返回已解析的号码")
+		}
+	}
+}
+
+func TestPreparedBackfillRejectsChangedAccount(t *testing.T) {
+	cfg := &config.Config{EnvFile: filepath.Join(t.TempDir(), ".env"), Phone: "account-a", OrgID: "org-a", OwnContactID: "sample"}
+	store, err := OpenStore(cfg.ContactPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceAll([]Contact{{ContactID: "sample", UserName: "张三"}}, nil, nil); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	backfill, err := PreparePhoneBackfill(cfg, 0, func() (FetchUserDetailFunc, error) {
+		t.Fatal("切换身份后不得使用旧通讯录查询详情")
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Phone = "account-b"
+	if saved, _, err := backfill(); err == nil || saved != 0 {
+		t.Fatal("应拒绝把旧账号的待补名单写入新账号")
+	}
+	if _, err := os.Stat(DataPath(cfg.ContactPath())); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("不应在新账号创建缓存")
+	}
+}

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -24,7 +25,7 @@ type fakeCheckinClient struct {
 	queries   int
 }
 
-func (f *fakeCheckinClient) PickVerifiedLocation(state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error) {
+func (f *fakeCheckinClient) PickVerifiedLocation(ctx context.Context, state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error) {
 	return api.PickedLocation{
 		Lng:    121.4,
 		Lat:    30.9,
@@ -33,7 +34,7 @@ func (f *fakeCheckinClient) PickVerifiedLocation(state map[string]any, ratio flo
 	}, nil
 }
 
-func (f *fakeCheckinClient) SubmitClock(lng, lat float64, clockWay, clockURL, clockAddressURL string) (map[string]any, error) {
+func (f *fakeCheckinClient) SubmitClock(ctx context.Context, lng, lat float64, clockWay, clockURL, clockAddressURL string) (map[string]any, error) {
 	f.submits++
 	if f.submitErr != nil {
 		return map[string]any{}, f.submitErr
@@ -41,7 +42,7 @@ func (f *fakeCheckinClient) SubmitClock(lng, lat float64, clockWay, clockURL, cl
 	return map[string]any{}, nil
 }
 
-func (f *fakeCheckinClient) QueryClock() (map[string]any, error) {
+func (f *fakeCheckinClient) QueryClock(context.Context) (map[string]any, error) {
 	f.queries++
 	return map[string]any{}, nil
 }
@@ -64,7 +65,7 @@ func testServer(t *testing.T, initial string) (*httptest.Server, *fakeCheckinCli
 	client := &fakeCheckinClient{}
 	server := NewServer(testConfig(t, initial), "test")
 	server.client = func(*config.Config) flow.CheckinClient { return client }
-	server.stateFor = func(*config.Config) (map[string]any, error) {
+	server.stateFor = func(context.Context, *config.Config) (map[string]any, error) {
 		client.queries++
 		return map[string]any{
 			"effectiveTime": []any{"07:00-09:30"},
@@ -87,7 +88,7 @@ func testServerWithNotify(t *testing.T, initial string) (*httptest.Server, *fake
 	client := &fakeCheckinClient{}
 	server := NewServer(testConfig(t, initial), "test")
 	server.client = func(*config.Config) flow.CheckinClient { return client }
-	server.stateFor = func(*config.Config) (map[string]any, error) {
+	server.stateFor = func(context.Context, *config.Config) (map[string]any, error) {
 		client.queries++
 		return map[string]any{
 			"effectiveTime": []any{"07:00-09:30"},
@@ -398,5 +399,98 @@ func TestNormalizeAddr(t *testing.T) {
 	}
 	if _, err := normalizeAddr("127.0.0.1:not-a-port"); err == nil {
 		t.Fatal("非法端口该报错")
+	}
+}
+
+func TestAPIPostGuards(t *testing.T) {
+	server := NewServer(testConfig(t, ""), "test")
+	server.loginForToken = func(context.Context, *config.Config) (string, error) {
+		t.Fatal("请求校验失败时不得进入登录流程")
+		return "", nil
+	}
+	handler := server.Handler()
+	for _, path := range []string{"/api/checkin", "/api/login", "/api/configs", "/api/reapply-preview", "/api/contacts/phone"} {
+		t.Run(path, func(t *testing.T) {
+			limit := maxRequestBody
+			if path == "/api/contacts/phone" {
+				limit = 4096
+			}
+			for _, item := range []struct {
+				origin string
+				size   int
+				want   int
+			}{
+				{"https://example.invalid", 2, http.StatusForbidden},
+				{"http://127.0.0.1:8800", limit, http.StatusBadRequest},
+				{"", limit + 1, http.StatusRequestEntityTooLarge},
+			} {
+				req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8800"+path, strings.NewReader(strings.Repeat(" ", item.size)))
+				req.Header.Set("Content-Type", "application/json")
+				if item.origin != "" {
+					req.Header.Set("Origin", item.origin)
+				}
+				// 分块请求也必须受限，不能依赖 Content-Length。
+				req.ContentLength = -1
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, req)
+				if w.Code != item.want || w.Header().Get("Cache-Control") != "no-store" {
+					t.Errorf("来源 %q，长度 %d，期望 %d，实际 %d", item.origin, item.size, item.want, w.Code)
+				}
+			}
+		})
+	}
+}
+
+func TestCanceledRequestStopsState(t *testing.T) {
+	server := NewServer(testConfig(t, testEnv), "test")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{})
+	server.stateFor = func(requestCtx context.Context, cfg *config.Config) (map[string]any, error) {
+		close(started)
+		select {
+		case <-requestCtx.Done():
+			return nil, requestCtx.Err()
+		case <-time.After(3 * time.Second):
+			return nil, errors.New("取消信号未到达查询")
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		server.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/list", nil))
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("请求未进入查询")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("取消后查询仍阻塞")
+	}
+}
+
+func TestCanceledRenewalSkipsQueue(t *testing.T) {
+	initial := strings.Replace(testEnv, testToken, "expired", 1)
+	server := NewServer(testConfig(t, initial), "test")
+	server.renewing <- struct{}{}
+	defer func() { <-server.renewing }()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan string, 1)
+	go func() {
+		_, _, reason := server.ensureToken(ctx, server.cfg.Load())
+		done <- reason
+	}()
+	select {
+	case reason := <-done:
+		if !strings.Contains(reason, "取消") {
+			t.Fatal("等待中的续期未识别取消")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("已取消的续期不应等待其他请求")
 	}
 }

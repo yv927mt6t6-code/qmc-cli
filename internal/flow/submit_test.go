@@ -35,7 +35,7 @@ func TestSubmissionReview(test *testing.T) {
 		test.Run(item.name, func(test *testing.T) {
 			client := &fakeCheckinClient{submitErr: context.DeadlineExceeded, queryState: item.after, queryErr: item.queryErr}
 			request := submission{before: reviewState(2, "18:12:00", ""), slot: 2, started: start, now: func() time.Time { return start.Add(2 * time.Second) }, sleep: func(time.Duration) { test.Fatal("不确定不得重试") }}
-			result, err := request.submit(client, api.PickedLocation{})
+			result, err := request.submit(test.Context(), client, api.PickedLocation{})
 			if client.submits != 1 || client.queries != 1 || (err == nil) != item.success || (result != nil) != item.success || (!item.success && !errors.Is(err, ErrUnconfirmed)) {
 				test.Fatal("复查未按本次同日同场记录变化确认")
 			}
@@ -54,7 +54,7 @@ func TestSubmissionDayRollover(test *testing.T) {
 		return start.Add(time.Second)
 	}}
 	client := &fakeCheckinClient{submitErr: context.DeadlineExceeded, queryState: reviewState(2, "00:00:00", "")}
-	if _, err := request.submit(client, api.PickedLocation{}); !errors.Is(err, ErrUnconfirmed) || client.submits != 1 {
+	if _, err := request.submit(test.Context(), client, api.PickedLocation{}); !errors.Is(err, ErrUnconfirmed) || client.submits != 1 {
 		test.Fatal("跨日复查结果不可当作昨天的签到")
 	}
 }
@@ -70,7 +70,7 @@ func TestDefiniteRejectionIsBounded(test *testing.T) {
 				test.Error("重试等待策略变化")
 			}
 		}}
-		if _, err := request.submit(client, api.PickedLocation{}); err == nil || client.submits != SubmitAttempts || client.queries != 0 || sleeps != SubmitAttempts-1 {
+		if _, err := request.submit(test.Context(), client, api.PickedLocation{}); err == nil || client.submits != SubmitAttempts || client.queries != 0 || sleeps != SubmitAttempts-1 {
 			test.Fatal("明确拒绝才允许有限重试")
 		}
 	}
@@ -122,17 +122,46 @@ func TestManualRepeatStillAllowed(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	if _, err := Checkin(cfg, "", state, options); !errors.Is(err, ErrConcurrentCheckin) || client.submits != 0 {
+	if _, err := Checkin(test.Context(), cfg, "", state, options); !errors.Is(err, ErrConcurrentCheckin) || client.submits != 0 {
 		test.Fatal("并发手动签到不能提交")
 	}
 	release()
 	for range 2 {
-		result, err := Checkin(cfg, "", state, options)
+		result, err := Checkin(test.Context(), cfg, "", state, options)
 		if err != nil || result.Slot != 1 || result.HasRecord {
 			test.Fatal("手动重打允许，但复查不能将旧记录当成本次结果")
 		}
 	}
 	if client.submits != 2 {
 		test.Fatal("手动重打次数错误")
+	}
+}
+
+type cancelingCheckin struct {
+	fakeCheckinClient
+	cancel   context.CancelFunc
+	rejected bool
+}
+
+func (client *cancelingCheckin) SubmitClock(ctx context.Context, lng, lat float64, way, url, address string) (map[string]any, error) {
+	client.submits++
+	client.cancel()
+	if client.rejected {
+		return nil, &api.SubmitRejected{Message: "5 秒内不能再次打卡"}
+	}
+	return nil, ctx.Err()
+}
+
+func TestCanceledSubmissionStopsRetriesAndReview(t *testing.T) {
+	start := time.Date(2026, 12, 21, 8, 15, 0, 0, time.UTC)
+	for _, rejected := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		client := &cancelingCheckin{cancel: cancel, rejected: rejected}
+		attempt := submission{started: start, now: func() time.Time { return start }}
+		_, err := attempt.submit(ctx, client, api.PickedLocation{})
+		cancel()
+		if client.submits != 1 || client.queries != 0 || !errors.Is(err, context.Canceled) || errors.Is(err, ErrUnconfirmed) == rejected {
+			t.Fatalf("取消后提交次数或确认状态不符，次数 %d，错误 %v", client.submits, err)
+		}
 	}
 }

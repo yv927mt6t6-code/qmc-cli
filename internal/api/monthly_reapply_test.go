@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -163,10 +165,16 @@ func TestMonthlyPeople(t *testing.T) {
 	}
 }
 
-type monthlyRoundTrip func(*http.Request) (*http.Response, error)
-
-func (send monthlyRoundTrip) RoundTrip(request *http.Request) (*http.Response, error) {
-	return send(request)
+func TestMonthlyMissingPreservesTimeout(t *testing.T) {
+	client := NewAttendanceClientForBase("http://127.0.0.1", "", "example", time.Second)
+	client.http.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		return nil, context.DeadlineExceeded
+	})
+	now := time.Date(2026, 1, 4, 12, 0, 0, 0, time.UTC)
+	if _, err := client.MonthlyMissing(t.Context(), "2026-01", now); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("月报查询应保留超时原因，实际 %v", err)
+	}
 }
 
 func TestMonthlyTransportGuard(t *testing.T) {
@@ -189,7 +197,7 @@ func TestMonthlyTransportGuard(t *testing.T) {
 		{500, nil, MonthlyUnconfirmed},
 	} {
 		calls := 0
-		client.http.client.Transport = monthlyRoundTrip(func(request *http.Request) (*http.Response, error) {
+		client.http.client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
 			calls++
 			if request.Method != "POST" || request.URL.Path != ReapplySubmitPath || request.URL.Host != "127.0.0.1" {
 				t.Fatal("请求目标不符合预期")
@@ -203,11 +211,11 @@ func TestMonthlyTransportGuard(t *testing.T) {
 				Body: io.NopCloser(strings.NewReader(encryptedResponse(key, item.result)))}, nil
 		})
 		for _, invalid := range []string{"", "2026-01-03", "2026-02"} {
-			if client.SubmitMonthlyReapply(invalid, application) != MonthlyRejected || calls != 0 {
+			if client.SubmitMonthlyReapply(t.Context(), invalid, application) != MonthlyRejected || calls != 0 {
 				t.Fatal("月份不符时不能发出请求")
 			}
 		}
-		if got := client.SubmitMonthlyReapply("2026-01", application); got != item.want || calls != 1 {
+		if got := client.SubmitMonthlyReapply(t.Context(), "2026-01", application); got != item.want || calls != 1 {
 			t.Errorf("返回状态 %d，请求次数 %d", got, calls)
 		}
 	}

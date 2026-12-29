@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -17,11 +18,11 @@ var CensusMonthOf = time.Now
 
 // attendanceSummaryOf / attendanceDetailsOf 是接口调用变量，测试里换成假实现。
 var attendanceSummaryOf = func(client *api.AttendanceClient, month string) (map[string]any, error) {
-	return client.CensusMonthUser(month)
+	return client.CensusMonthUser(context.Background(), month)
 }
 
 var attendanceDetailsOf = func(client *api.AttendanceClient, month string) ([]any, error) {
-	return client.CensusMonthEv(month)
+	return client.CensusMonthEv(context.Background(), month)
 }
 
 // AuthEnsureToken 是凭据续期入口变量，测试里换成假的。
