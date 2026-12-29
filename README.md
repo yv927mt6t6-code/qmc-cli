@@ -184,8 +184,8 @@ qmc version        # 打印版本和 commit，确认跑的是哪个
 `qmc version` 会打印版本号（`git describe` 的结果，形如 `qmc v1.2.3`）
 和编译进去的 commit 号，跟 Release 对得上就说明装对了。
 
-> 用 Homebrew 装的话，二进制已经在 PATH 里，这一步不用改：
-> 定时任务执行的就是 `/opt/homebrew/bin/qmc` 那份。
+> 用 Homebrew 安装时，二进制已经在 PATH 里。macOS 上的 launchd 任务
+> 优先使用 `<Homebrew 前缀>/bin/qmc`。
 >
 > `.env` 放在 `~/.config/qmc` 里（见下面第 3 步）。
 
@@ -412,6 +412,9 @@ qmc schedule install             # 装定时任务，到点自动签到
 用来挡掉睡过头之后的补跑。
 
 窗口内每秒概率相同，每次运行重摇一次。`RANDOM_START_ENABLED=0` 关闭随机等待。
+等待期间可以手动签到。自动流程在等待后按账号加锁，取得考勤身份锁后再次查询当天记录。
+上班卡已有记录会跳过。下班卡允许主动覆盖本轮开始前的记录。
+等待或查询期间刚更新的记录会保留，复查时记录消失也会跳过。
 
 > 表里的时刻是 `.env.example` 里带的示例值，程序内置的兜底默认是
 > 上班 08:05 – 08:20、下班 19:20 – 20:30（`.env` 里没写、写空值或写坏了
@@ -448,8 +451,9 @@ qmc schedule install             # 装定时任务，到点自动签到
 服务端圈内核对（调 `getMatchNode` 用候选坐标反查地址，地址要仍指向目标考勤点）。
 任一不通过就重摇，最多 5 次；全失败退回考勤点中心。
 
-提交本身也会重试（最多 3 次）：被判「外勤」就把坐标往圆心收一半再试，
-撞上服务端「N 秒内不能再次打卡」的限流就等 8 秒再试。
+服务端明确拒绝后才重试，含首次提交共尝试最多 3 次。被判「外勤」就把坐标往圆心收一半，
+撞上服务端「N 秒内不能再次打卡」的限流就等 8 秒。提交结果不明时只复查当天记录，
+复查仍无法确认时请先用 `qmc att status` 核实。取消请求会中止等待与后续复查。
 
 ### 定时任务
 
@@ -464,9 +468,8 @@ qmc schedule install             # 装定时任务，到点自动签到
 | Windows | 任务计划程序 | 任务名 `com.qmc.cli` |
 | 其它 POSIX | crontab | 同上 |
 
-`install` 会先卸载旧任务再装新的，触发时刻沿用现有配置
-（读运行目录里的 plist / unit / crontab 块），不改 `.env`；
-只有显式给了 `--at` 才改时刻。改完触发时刻要重新加载：
+`install` 优先使用 `.env` 中的 `QMC_SCHEDULE_AT`，其次沿用已有任务的触发时刻，
+两者都缺失时按签到窗口推算。显式传入 `--at` 会保存新时刻。改完触发时刻要重新加载，
 launchd 用 `launchctl bootout` + `bootstrap`，
 systemd 用 `systemctl --user daemon-reload` + `enable --now`，
 或者直接重跑一次 `qmc schedule install`。
@@ -474,16 +477,16 @@ systemd 用 `systemctl --user daemon-reload` + `enable --now`，
 定时任务的运行目录是程序所在目录（符号链接会解析成真实路径），
 定时任务执行的就是那一份二进制。日志在 `~/.com.qmc.cli/sign.log`。
 
-用 Homebrew 装时，运行目录在版本目录（`/opt/homebrew/Cellar/qmc/<版本>/bin`）
-里，`brew upgrade` 会换掉它。所以 macOS 上装 launchd 任务会把二进制路径固定
-写成稳定链接 `/opt/homebrew/bin/qmc`（不展开成版本目录），升级后任务仍然有效，
-不用重装。旧版本装的任务仍钉在版本目录上，升级后会失效：
+macOS 上的 launchd 任务优先使用 Homebrew 的可执行稳定链接。
+Apple Silicon 通常是 `/opt/homebrew/bin/qmc`，Intel 通常是 `/usr/local/bin/qmc`。
+`brew upgrade` 后链接会指向新版。旧任务若直接指向已移除的版本目录，
 `qmc schedule status` 会报「指向的二进制不存在」，重跑一次
 `qmc schedule install` 就换成稳定路径。
 
-安装时记录当前二进制的 SHA-256 指纹（crontab 记在任务块内，launchd /
-systemd / 任务计划程序记在配置旁边）。旧任务没有指纹时按原路径检查；
-`qmc schedule check` 只读比对指纹、安装、加载和触发时刻，发现变化会提示重装。
+安装时记录当前二进制的 SHA-256 指纹。crontab 记在任务块内，launchd 和 systemd
+写在配置旁边，Windows 任务计划程序写在用户临时目录。`qmc schedule check`
+只读检查任务是否已安装、已加载，读取实际触发时刻并比对已有指纹。
+升级后即使稳定链接仍有效，指纹也可能变化。确认新版后重装任务即可更新指纹。
 
 macOS 上任务正在跑的时候（`status` 显示「运行中（PID n）」），
 `qmc schedule install` 与 `uninstall` 只写配置、不重载，免得打断正在等签到时刻
@@ -591,6 +594,9 @@ qmc web-serve --addr 127.0.0.1:18080
 没有可用 token 时，考勤操作会先要求用同一账号登录；网页里的登录会把新 token 写进 `.env`，
 但不会回显或保存密码。
 
+所有 POST 接口都检查浏览器的跨站请求标头。请求体上限为 1 MiB，单人号码接口为 4 KiB。
+关闭页面可中断进行中的查询。若提交时断开连接，请先查当天记录核实结果。
+
 服务默认只监听 loopback。不要把它暴露到局域网：接口能读取本地通讯录和配置状态、
 续期 token、写入 `.env`，并在显式确认后提交考勤记录。
 如果必须改地址，至少保留本机防火墙限制，并自行承担暴露风险。
@@ -638,7 +644,8 @@ make build-all             # 交叉编译全部平台到 dist/
 make build-linux-amd64     # 只编某一个平台
 make link                  # 装到运行目录，并把 qmc 链到 ~/.local/bin
 make lint                  # gofmt 检查 + go vet + go test
-make test-linux            # 在 Linux 容器里跑一遍定时任务测试（验证 Linux 专属代码）
+make test-linux            # 在无网络的 Alpine 容器里验证 Linux 定时任务
+make audit                 # 用本地已安装的 staticcheck、gosec 做补充检查
 make version               # 看编译进去的版本信息
 make size-check            # 检查产物体积有没有超过预算
 make size-check-dist       # 检查 dist/ 里各平台产物的体积（CI 用）
@@ -646,9 +653,10 @@ make build-slim            # 可选：garble 混淆编译，小 5%，代价是�
 make fuzz                  # 差分 fuzz：随机输入与旧实现（godotenv / 正则）逐条比对
 ```
 
-产物命名 `dist/qmc-<os>-<arch>`（Windows 带 `.exe`），`make checksums` 生成
-`dist/SHA256SUMS`。版本号默认取 `git describe`，需要固定版本时用
-`make build VERSION=1.0.0` 覆盖。
+产物命名 `dist/qmc-<os>-<arch>`（Windows 带 `.exe`），`make checksums` 为本地二进制生成
+`dist/SHA256SUMS`。发布流程校验的是各平台压缩包。版本号默认取 `git describe`，需要固定版本时用
+`make build VERSION=1.0.0` 覆盖。可用 `SOURCE_DATE_EPOCH`（Unix 秒数）固定构建时间，
+例如 `SOURCE_DATE_EPOCH=1700000000 make build`。显式指定 `BUILD_TIME` 时优先使用它。
 
 命令行敲 `qmc` 要能直接调到 Go 版二进制：
 
@@ -664,13 +672,12 @@ qmc version              # 打印编译进去的 commit，用来确认在跑哪�
 
 | 阶段 | 做什么 |
 | --- | --- |
-| `check` | `gofmt` 检查、`go vet`、`go test`、换时区再跑一遍测试、竞态检测 |
-| `build` | 交叉编译六个平台，逐个查体积，linux/amd64 额外跑一次 `qmc version` 冒烟 |
-| `package` | 汇总六个产物，生成 `SHA256SUMS`，打成 `qmc-binaries` artifact |
-| `release` | 只在打 `v*` 标签时跑，把六个二进制和 `SHA256SUMS` 挂到 GitHub Release，发完自动触发 `homebrew.yml` 更新 Formula |
-
-打完标签不用管 Homebrew：Release 发出来后 CI 会自动更新 `Formula/qmc.rb`
-里的版本号和各平台 sha256，`brew update && brew upgrade qmc` 就能拿到新版。
+| `check` | 检查格式、`go vet` 和依赖清单，在上海时区和 UTC 运行测试，汇总覆盖率，运行全包竞态检测、Alpine 调度测试和 `systemd-analyze verify`。如运行器已安装 `staticcheck` 或 `gosec`，也会运行对应检查 |
+| `platform-test` | 在 macOS、Windows 原生运行跨进程文件锁与调度专项测试 |
+| `build` | 按提交时间交叉编译六个平台，逐个查体积，在 linux/amd64 运行 `qmc version` 和 `qmc --help` |
+| `package` | 将六个二进制文件分别打成 `.tar.gz`，为压缩包生成并校验 `SHA256SUMS` |
+| `release` | `v*` 标签构建发布六个压缩包和 `SHA256SUMS`。同名 Release 已发布时核验已有文件，遇到草稿或校验不符时停止 |
+| `homebrew` | 发布成功后直接调用 `homebrew.yml`，核对六个平台的文件名和摘要并更新 `Formula/qmc.rb` |
 
 SQLite 驱动使用纯 Go 实现，六个平台都可以 `CGO_ENABLED=0` 交叉构建。
 
@@ -690,17 +697,14 @@ Homebrew 的 Formula 由 `homebrew.yml` 在 Release 发布后自动更新，不�
 | 模块 | 版本 | 用途 |
 | --- | --- | --- |
 | `github.com/emmansun/gmsm` | v0.45.6 | 国密 SM3 / SM4 |
-| `modernc.org/sqlite` | 见 go.mod | 联系人与部门树的本机 SQLite 存储（纯 Go） |
+| `modernc.org/sqlite` | v1.64.0 | 通讯录与月度补卡防重记录的本机 SQLite 存储（纯 Go） |
+| `golang.org/x/sys` | v0.51.0 | Windows 跨进程文件锁 |
 | `github.com/tidwall/geodesic` | v1.52.4 | 大地线测地计算（考勤点半径换算） |
 | `howett.net/plist` | v1.0.1 | 生成 launchd 配置 |
 | `github.com/joho/godotenv` | v1.5.1 | 仅测试用：当 `.env` 解析器的差分基准，不进二进制 |
 
-生产路径只依赖 SQLite 模块。`.env` 解析和文本扫描是自带的实现，
-二进制里不带正则引擎（`regexp/syntax` 约 250 KB）。
-
-上表版本都是各自主线上已发布的**最新正式版**（2026-12-22 核对）。
-`godotenv` 上游最新的 `v1.6.0-pre.*` 是预发布版，按「只用正式版」的
-约定不引入。要看有没有更新的正式版，跑：
+依赖版本以 `go.mod` 为准。`.env` 解析和文本扫描由项目自带的实现完成。
+可用以下命令查看各模块的更新。
 
 ```sh
 go list -m -u all        # 方括号里是各模块可用的新版本
@@ -710,7 +714,7 @@ go list -m -u all        # 方括号里是各模块可用的新版本
 
 ## 产物体积
 
-`qmc` 引入 SQLite 后按实际产物体积；体积构成：
+历史测量中各部分的体积如下。当前产物以 `make size-check` 的结果为准。
 
 | 组成 | 大小 | 说明 |
 | --- | --- | --- |
@@ -725,14 +729,8 @@ go list -m -u all        # 方括号里是各模块可用的新版本
 `make size-check` 在超过体积上限时失败，避免二进制以后再膨胀。上限分架构：
 arm64 是 `MAX_SIZE`（默认 `12000000` 字节，约 11.4 MiB），amd64 多带一套汇编实现，
 用 `MAX_SIZE_AMD64`（默认 `14000000` 字节，约 13.4 MiB）。
-`-s -w` 已经砍掉 3.1 MB 的 DWARF 调试信息与符号表（不砍是 9.6 MiB）。
-
-Go 1.25 之后 `encoding/json` 的默认实现换成了 `json/v2`，光这一项多 400 多 KB。
-Makefile 用 `GOEXPERIMENT=nojsonv2` 关掉它（换回行为一致的 v1 实现），
-产物从 6.91 MiB 降到 6.50 MiB。这个实验将来要是被删，Makefile 会退回默认编译。
-
-`net/http` 默认还会带 HTTP/2 与 HTTP/3 代码。本工具只需要本地 HTTP/1 服务，
-构建时用 `nethttpomithttp2` 标签移除这部分，继续保持产物在体积预算内。
+Makefile 使用 `-s -w` 去掉调试信息和符号表，并用 `nethttpomithttp2` 构建标签控制体积。
+工具链支持 `GOEXPERIMENT=nojsonv2` 时使用该选项，其他版本按工具链默认行为构建。
 
 ## 目录结构
 
@@ -747,6 +745,8 @@ internal/
   api/              考勤接口层：协议常量、AES/RSA/签名、HTTP 客户端、数据模型
   auth/             账号密码登录与 token 续期（seal 登录链、国密）
   config/           .env 读写（自动保持 600 权限）与配置项清单
+  contacts/         通讯录查询、SQLite 存储与号码补全
+  localguard/       跨进程文件锁
   schedule/         定时任务：plist / systemd unit / crontab / 任务计划 XML
                     的生成与装卸（逻辑跨平台可测，外部命令按平台接线）
   workday/          节假日判断与随机签到时刻规划
@@ -769,6 +769,8 @@ internal/
 | `internal/api` | 协议常量、AES / RSA / 签名、HTTP 客户端、资料与签到记录模型 |
 | `internal/auth` | 账号密码登录、seal 登录链、国密封装 |
 | `internal/config` | `.env` 读写（自动保持 600 权限）与配置项清单 |
+| `internal/contacts` | 通讯录查询、SQLite 存储与号码补全 |
+| `internal/localguard` | 配置写入、签到与补卡使用的跨进程文件锁 |
 | `internal/schedule` | 定时任务：配置生成（plist / unit / crontab / XML）与各平台装卸 |
 | `internal/workday` | 节假日判断、随机时刻规划 |
 | `internal/notify` | Telegram / 飞书 / 钉钉通知 |

@@ -3,6 +3,7 @@ package schedule
 import (
 	"os"
 	"path/filepath"
+	"qmc-attendance/internal/clock"
 	"strings"
 	"testing"
 )
@@ -59,11 +60,7 @@ func TestInspectLaunchdWithoutPlist(t *testing.T) {
 }
 
 // Inspect 要把失效状态接到结果里：网页面板靠 Stale 与 Error 认出「已失效」。
-// 只在 macOS 上验：Inspect 走的是本机后端，Linux 上是 systemd / crontab。
 func TestInspectReportsStaleTask(t *testing.T) {
-	if BackendName() != "launchd" {
-		t.Skip("只在 macOS 上验证 launchd 分支")
-	}
 	home := fakeHome(t)
 	project := fakeRuntimeDir(t)
 	missing := filepath.Join(project, "gone", "qmc")
@@ -72,7 +69,7 @@ func TestInspectReportsStaleTask(t *testing.T) {
 		t.Fatal("测试里的失效路径不该存在")
 	}
 
-	result := Inspect(testConfig(project))
+	result := inspectBackend(testConfig(project), &launchdBackend{run: fakeListRunner(idleListOutput()).run})
 	if !result.Installed || !result.Stale {
 		t.Fatalf("任务装着但二进制没了，该报已安装且已失效：%+v", result)
 	}
@@ -96,24 +93,127 @@ func TestInspectLaunchdReportsRunningPID(t *testing.T) {
 	}
 }
 
-// Inspect 走的是本机后端，只有 macOS 上才是 launchd 分支。
 func TestInspectReportsRunningTask(t *testing.T) {
-	if BackendName() != "launchd" {
-		t.Skip("只在 macOS 上验证 launchd 分支")
-	}
 	home := fakeHome(t)
 	project := fakeRuntimeDir(t)
 	writeLaunchdPlistForTest(t, launchdPlistPath(home), runtimeBinary(project), project)
 
-	original := launchdListRunner
-	launchdListRunner = fakeListRunner(runningListOutput()).run
-	t.Cleanup(func() { launchdListRunner = original })
-
-	result := Inspect(testConfig(project))
-	if !result.Running {
+	result := inspectBackend(testConfig(project), &launchdBackend{run: fakeListRunner(runningListOutput()).run})
+	if !result.Loaded || !result.Running {
 		t.Fatalf("任务在跑时该报运行中：%+v", result)
 	}
 	if result.PID != fakePID {
 		t.Fatalf("该带出进程号 %d，实际 %d", fakePID, result.PID)
+	}
+}
+
+func TestInspectLaunchdUsesLoadedSchedule(t *testing.T) {
+	home := fakeHome(t)
+	cfg := testConfig(fakeRuntimeDir(t))
+	cfg.ScheduleAt = "07:45,19:30"
+	target := launchdPlistPath(home)
+	blob, err := buildLaunchdPlist(cfg.ProjectDir, cfg.LogDir, []clock.Clock{{Hour: 8, Minute: 15}, {Hour: 18, Minute: 5}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLaunchdPlist(blob, cfg.ProjectDir, target); err != nil {
+		t.Fatal(err)
+	}
+	backend := &launchdBackend{cfg: cfg, run: func(args ...string) (int, string) {
+		if strings.Join(args, " ") != "list "+taskLabel {
+			t.Fatalf("意外操作 %q", args)
+		}
+		return 1, ""
+	}}
+	if got := inspectBackend(cfg, backend); !got.Installed || got.Loaded || got.Error != "定时任务未加载" {
+		t.Fatalf("未加载的任务应报告异常 %+v", got)
+	}
+	backend.run = fakeListRunner(idleListOutput()).run
+	if got := inspectBackend(cfg, backend); !got.Loaded || got.Error != "" || strings.Join(InspectionTriggers(got), ",") != "08:15,18:05" {
+		t.Fatalf("应使用实际安装的时刻 %+v", got)
+	}
+	writeLaunchdPlistForTest(t, target, runtimeBinary(cfg.ProjectDir), cfg.ProjectDir)
+	if got := inspectBackend(cfg, backend); got.Error != "未读到触发时刻" || len(got.Triggers) != 0 {
+		t.Fatalf("运行目录副本和配置不能掩盖触发时刻缺失 %+v", got)
+	}
+}
+
+func TestInspectCronNeedsCurrentBlock(t *testing.T) {
+	cfg := testConfig(fakeRuntimeDir(t))
+	tab := &fakeCrontab{content: "10 9 * * * /example/other\n"}
+	backend := &cronBackend{cfg: cfg, tab: tab}
+	if got := inspectBackend(cfg, backend); got.Installed || got.Loaded || len(got.Triggers) != 0 {
+		t.Fatal("其他 crontab 条目不能算作已安装")
+	}
+	tab.content += buildCronBlock([]clock.Clock{{Hour: 8, Minute: 16}, {Hour: 18, Minute: 2}}, cfg.ProjectDir, cfg.LogDir)
+	got := inspectBackend(cfg, backend)
+	if !got.Installed || !got.Loaded || got.Error != "" || strings.Join(InspectionTriggers(got), ",") != "08:16,18:02" || tab.saved != 0 {
+		t.Fatalf("crontab 状态错误 %+v", got)
+	}
+	if failed := inspectBackend(cfg, &cronBackend{cfg: cfg}); failed.Error == "" || failed.Installed {
+		t.Fatal("无法读取 crontab 时应报告错误")
+	}
+}
+
+func TestInspectSystemdUsesTimerAndActiveState(t *testing.T) {
+	cfg := testConfig(fakeRuntimeDir(t))
+	cfg.ScheduleAt = "07:45,19:30"
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	active := false
+	backend := &systemdBackend{cfg: cfg, run: func(args ...string) (int, string) {
+		if strings.Join(args, " ") != "is-active "+systemdUnitName+".timer" {
+			t.Fatalf("意外操作 %q", args)
+		}
+		if active {
+			return 0, "active"
+		}
+		return 3, "inactive"
+	}}
+	if got := inspectBackend(cfg, backend); got.Installed {
+		t.Fatal("缺少 timer 仍报告已安装")
+	}
+	dir := systemdUnitDir()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	timer := buildSystemdTimer([]clock.Clock{{Hour: 8, Minute: 17}, {Hour: 18, Minute: 3}})
+	if err := os.WriteFile(filepath.Join(dir, systemdUnitName+".timer"), []byte(timer), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, active = range []bool{false, true} {
+		got := inspectBackend(cfg, backend)
+		if !got.Installed || got.Loaded != active || strings.Join(InspectionTriggers(got), ",") != "08:17,18:03" {
+			t.Fatalf("systemd 状态错误 %+v", got)
+		}
+		if active && got.Error != "" || !active && got.Error != "定时任务未加载" {
+			t.Fatalf("systemd 加载状态与体检结论不一致 %+v", got)
+		}
+	}
+}
+
+func TestInspectWindowsTaskQueries(t *testing.T) {
+	cfg := testConfig(fakeRuntimeDir(t))
+	for _, installed := range []bool{false, true} {
+		runner := &fakeRunner{reply: func(args []string) (int, string) {
+			switch strings.Join(args, " ") {
+			case "/Query /TN " + taskLabel:
+				if installed {
+					return 0, ""
+				}
+				return 1, ""
+			case "/Query /TN " + taskLabel + " /XML":
+				if !installed {
+					t.Fatal("未注册的任务不应继续读取 XML")
+				}
+				return 0, buildTaskXML(cfg.ProjectDir, cfg.LogDir, []clock.Clock{{Hour: 7, Minute: 55}, {Hour: 17, Minute: 50}}, "example")
+			default:
+				t.Fatalf("意外操作 %q", args)
+				return 1, ""
+			}
+		}}
+		got := inspectBackend(cfg, &schtasksBackend{cfg: cfg, run: runner.run})
+		if got.Installed != installed || got.Loaded != installed || installed && strings.Join(InspectionTriggers(got), ",") != "07:55,17:50" {
+			t.Fatalf("任务计划程序状态错误 %+v", got)
+		}
 	}
 }

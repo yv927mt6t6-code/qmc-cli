@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"qmc-attendance/internal/clock"
 	"qmc-attendance/internal/config"
@@ -19,23 +20,20 @@ type Inspection struct {
 	// Running 表示任务此刻有进程在跑。
 	Running bool
 	// PID 是正在运行的进程号；没在跑或读不到时是 0。
+	PID int
 	// BinaryChanged 表示安装时记录的指纹与当前二进制不一致。
 	// 没有指纹的旧任务不使用这个字段。
 	BinaryChanged bool
 	// HasFingerprint 表示当前安装有可比对的二进制指纹。
 	HasFingerprint bool
-	PID            int
 	Triggers       []clock.Clock
 	Error          string
 }
 
-// launchdListRunner 执行 launchctl list 查任务是否正在运行。
-// 生产环境用真的 launchctl，测试里替换成假的。
-var launchdListRunner commandRunner = runLaunchctl
-
 // launchdState 是 launchd 任务的体检结果。
 type launchdState struct {
 	Installed bool
+	Loaded    bool
 	Stale     bool
 	Binary    string
 	Problem   string
@@ -62,6 +60,7 @@ func inspectLaunchd(path string, list commandRunner) launchdState {
 	}
 	if list != nil {
 		if code, output := list("list", taskLabel); code == 0 {
+			state.Loaded = true
 			state.PID = parseLaunchdPID(output)
 		}
 	}
@@ -73,14 +72,19 @@ func inspectLaunchd(path string, list commandRunner) launchdState {
 // and only runs read-only queries (launchctl list / systemctl is-active),
 // so the web UI can render a stable view.
 func Inspect(cfg *config.Config) Inspection {
-	result := Inspection{Backend: BackendName()}
-	switch result.Backend {
-	case "launchd":
+	return inspectBackend(cfg, newBackend(cfg))
+}
+
+// 同一次体检只选一次后端，所有平台都通过注入的读取接口查询任务。
+func inspectBackend(cfg *config.Config, selected backend) Inspection {
+	result := Inspection{Backend: selected.Name()}
+	switch b := selected.(type) {
+	case *launchdBackend:
 		path := launchdPlistPath(homeDir())
-		state := inspectLaunchd(path, launchdListRunner)
+		state := inspectLaunchd(path, b.runner())
 		if state.Installed {
 			result.Installed = true
-			result.Loaded = true
+			result.Loaded = state.Loaded
 			result.Stale = state.Stale
 			result.Binary = state.Binary
 			result.Running = state.PID > 0
@@ -88,7 +92,10 @@ func Inspect(cfg *config.Config) Inspection {
 			if state.Problem != "" {
 				result.Error = state.Problem
 			}
-			result.Triggers = triggerTimes(cfg, readLaunchdTriggers(cfg.ProjectDir, path))
+			// 体检只展示生效配置，不能用下次安装的时刻或运行目录副本替代。
+			if data, err := os.ReadFile(path); err == nil {
+				result.Triggers = parseLaunchdTriggers(data)
+			}
 			if binary := state.Binary; binary != "" && executableFile(binary) {
 				if hasRecord, matches := checkBinaryFingerprint(path, binary); hasRecord {
 					result.HasFingerprint = true
@@ -99,12 +106,12 @@ func Inspect(cfg *config.Config) Inspection {
 				}
 			}
 		}
-	case "systemd timer":
+	case *systemdBackend:
 		timer := filepath.Join(systemdUnitDir(), systemdUnitName+".timer")
 		if fileExists(timer) {
 			result.Installed = true
-			result.Triggers = triggerTimes(cfg, readSystemdTriggers(timer))
-			if code, _ := newBackend(cfg).(*systemdBackend).runner()("is-active", systemdUnitName+".timer"); code == 0 {
+			result.Triggers = readSystemdTriggers(timer)
+			if code, _ := b.runner()("is-active", systemdUnitName+".timer"); code == 0 {
 				result.Loaded = true
 			}
 			service := filepath.Join(systemdUnitDir(), systemdUnitName+".service")
@@ -119,47 +126,55 @@ func Inspect(cfg *config.Config) Inspection {
 				}
 			}
 		}
-	case "crontab":
-		if backend, ok := newBackend(cfg).(*cronBackend); ok {
-			content, err := backend.store().List()
-			if err != nil {
-				result.Error = "读取 crontab 失败"
-				return result
-			}
-			result.Installed = true
-			result.Triggers = triggerTimes(cfg, parseCronTriggers(content))
-			if record := parseCronFingerprint(content); record != "" {
-				target := fingerprintTarget(cfg.ProjectDir)
-				result.HasFingerprint = true
-				current, err := BinaryFingerprint(target)
-				result.BinaryChanged = err != nil || current != record
-				if result.BinaryChanged {
-					result.Error = "任务指向的二进制已变化，请重新安装：qmc schedule install"
-				}
+	case *cronBackend:
+		content, err := b.store().List()
+		if err != nil {
+			result.Error = "读取 crontab 失败"
+			return result
+		}
+		_, _, result.Installed = cronBlockBounds(content)
+		if !result.Installed {
+			return result
+		}
+		result.Loaded = true
+		result.Triggers = parseCronTriggers(content)
+		if record := parseCronFingerprint(content); record != "" {
+			target := fingerprintTarget(cfg.ProjectDir)
+			result.HasFingerprint = true
+			current, err := BinaryFingerprint(target)
+			result.BinaryChanged = err != nil || current != record
+			if result.BinaryChanged {
+				result.Error = "任务指向的二进制已变化，请重新安装：qmc schedule install"
 			}
 		}
-	case "任务计划程序":
-		if backend, ok := newBackend(cfg).(*schtasksBackend); ok {
-			code, _ := backend.runner()("/Query", "/TN", taskLabel)
-			result.Installed = code == 0
-			result.Loaded = result.Installed
-			result.Triggers = triggerTimes(cfg, backend.readTriggers())
-			target := fingerprintTarget(cfg.ProjectDir)
-			if result.Installed && executableFile(target) {
-				if hasRecord, matches := checkBinaryFingerprint(tempFingerprintPath(), target); hasRecord {
-					result.HasFingerprint = true
-					result.BinaryChanged = !matches
-					if !matches {
-						result.Error = "任务指向的二进制已变化，请重新安装：qmc schedule install"
-					}
+	case *schtasksBackend:
+		code, _ := b.runner()("/Query", "/TN", taskLabel)
+		result.Installed = code == 0
+		result.Loaded = result.Installed
+		if !result.Installed {
+			return result
+		}
+		result.Triggers = b.readTriggers()
+		target := fingerprintTarget(cfg.ProjectDir)
+		if executableFile(target) {
+			if hasRecord, matches := checkBinaryFingerprint(tempFingerprintPath(), target); hasRecord {
+				result.HasFingerprint = true
+				result.BinaryChanged = !matches
+				if !matches {
+					result.Error = "任务指向的二进制已变化，请重新安装：qmc schedule install"
 				}
 			}
 		}
 	default:
 		result.Error = "未知定时任务后端"
 	}
-	if result.Error == "" && result.Installed && len(result.Triggers) == 0 {
-		result.Error = "未读到触发时刻"
+	if result.Error == "" && result.Installed {
+		switch {
+		case !result.Loaded:
+			result.Error = "定时任务未加载"
+		case len(result.Triggers) == 0:
+			result.Error = "未读到触发时刻"
+		}
 	}
 	return result
 }
