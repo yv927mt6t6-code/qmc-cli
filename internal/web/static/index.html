@@ -177,26 +177,23 @@ tbody tr:hover{background:#fafcfc}
 #reapply-kpis{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}
 #reapply-table table{table-layout:fixed}
 .directory :is(.department-tree,.section-table){max-height:max(300px,calc(100dvh - 240px));overflow:auto}
-#department-panel[hidden]+.section{grid-column:1/-1}
-#department-panel summary{cursor:pointer;flex-wrap:nowrap}
-#department-panel summary::-webkit-details-marker{display:none}
-#department-panel .section-desc{display:block;font-weight:400}
-#department-panel[open] .icon{transform:rotate(90deg)}
-#department-panel[open] #current-department,#department-panel:not([open]) :is(h2,.department-tree){display:none}
-#department-panel:not([open]) summary{min-height:44px;padding-block:10px;border:0;color:var(--primary)}
-#current-department{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.directory .section-head{padding-block:10px;row-gap:0}
+#department-panel .section-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 8px;width:100%;min-height:44px}
+#department-panel .section-desc{font-weight:400}
+#current-department{color:var(--primary);font-size:14px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .department-tree{padding:8px}
-.dept-row{display:grid;grid-template-columns:44px minmax(0,1fr);padding-left:min(calc(var(--depth)*14px),28%);align-items:center;border-radius:9px}
+/* 选中按钮覆盖整行，箭头在缩进后保留独立的点击区。 */
+.dept-row{--indent:min(calc(var(--depth)*14px),28%);display:grid;grid-template-columns:var(--indent) 44px minmax(0,1fr);align-items:center;border-radius:9px}
 .dept-row button{text-align:left;outline-offset:-3px}
-.dept-toggle{display:grid;place-items:center;min-height:44px}
+.dept-toggle{grid-area:1/2;z-index:1;display:grid;place-items:center;min-height:44px}
 .dept-toggle svg{stroke:currentColor;fill:none;stroke-width:2;width:16px;height:16px}
 .dept-toggle[aria-expanded=true] svg{transform:rotate(90deg)}
-.dept-select{grid-column:2;padding:10px 10px 10px 0;overflow-wrap:anywhere}
+.dept-select{grid-area:1/1/2/-1;padding:10px 10px 10px calc(var(--indent) + 44px);overflow-wrap:anywhere}
 .dept-label{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
 .dept-count{color:var(--muted);font-size:13px;white-space:nowrap}
 .dept-id{user-select:all;cursor:text}
-.directory .contacts-head{display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:0;padding-block:10px}
-#department-path{grid-column:1/-1}
+.directory .contacts-head{display:grid;grid-template-columns:minmax(0,1fr) auto}
+#department-path{grid-column:1/-1;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
 #contacts-list table{table-layout:fixed}
 #contacts-list th:first-child{width:60%}
 .phone{display:flex;align-items:center;flex-wrap:wrap;color:var(--muted);gap:0 6px}
@@ -220,7 +217,7 @@ tbody tr:hover{background:#fafcfc}
  :root{--pad:18px;--topbar-h:60px}
  .grid,.grid.directory{grid-template-columns:minmax(0,1fr)}
  .directory .department-tree{max-height:34dvh}
- .directory .contacts-head{padding-block:4px 8px}
+ .directory .section-head{padding-block:4px 8px}
  .bar-inner,main{width:calc(100% - 28px)}
  .bar-inner{gap:4px}
  .menu-toggle{margin-left:-10px}
@@ -245,6 +242,7 @@ tbody tr:hover{background:#fafcfc}
  .responsive td[data-label]::before{content:attr(data-label);color:var(--muted)}
 }
 @media(max-width:580px){
+ .directory.searching #department-panel{display:none}
  #config-search{width:100%}
  .config-table :is(table,tbody){display:block}
  .config-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
@@ -399,14 +397,13 @@ tbody tr:hover{background:#fafcfc}
  </div>
  <div id="contacts-message" role="status"></div>
  <div class="grid directory hidden" id="contacts-browser">
-  <details class="section" id="department-panel" open>
-   <summary class="section-head">
+  <div class="section" id="department-panel">
+   <div class="section-head">
     <h2 class="section-title"><span id="departments-title">部门树</span><span class="section-desc">人数：直属 / 含子部门</span></h2>
-    <span id="current-department"></span>
-    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
-   </summary>
+    <p id="current-department"></p>
+   </div>
    <ul class="department-tree" id="department-tree" aria-labelledby="departments-title"></ul>
-  </details>
+  </div>
   <div class="section">
    <div class="section-head contacts-head" aria-live="polite">
     <h2 class="section-title" id="contacts-title">联系人</h2>
@@ -941,6 +938,7 @@ function departmentMembers(people,department,recursive){
 let phoneView=0;
 const visiblePhones=new Set();
 let directoryRequest=0;
+let directoryView;
 const accountChannel=window.BroadcastChannel?new BroadcastChannel('qmc-account'):null;
 if(accountChannel)accountChannel.onmessage=()=>{
  hidePhones();
@@ -1011,13 +1009,16 @@ function renderMembers(people,department,scope){
  hidePhones();
  const query=$('contact-search').value.trim().toLowerCase();
  const recursive=$('contacts-recursive').checked;
- $('department-panel').hidden=Boolean(query);
+ $('contacts-browser').classList.toggle('searching',Boolean(query));
  $('contacts-recursive').disabled=Boolean(query);
  const members=query?people.filter(person=>
   [person.userName,person.contactName,person.id].some(value=>value?.toLowerCase().includes(query))
  ):departmentMembers(people,department,recursive);
  $('contacts-title').textContent=(query?'搜索结果':'联系人')+'（'+members.length+' 人）';
- $('department-path').textContent=query?'全部部门':`${department.path||department.name||'未命名部门'} [${department.id}]`;
+ const path=$('department-path');
+ path.textContent=query?'全部部门':`${department.path||department.name||'未命名部门'} [${department.id}]`;
+ path.title=path.textContent;
+ path.scrollLeft=0;
  const list=$('contacts-list');
  list.scrollTop=0;
  if(!members.length){
@@ -1034,12 +1035,15 @@ function renderMembers(people,department,scope){
  list.innerHTML=`<table aria-labelledby="contacts-title"><thead><tr><th scope="col">联系人</th><th scope="col">所属部门</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
  list.querySelectorAll('tbody tr').forEach((row,index)=>bindPhone(row,members[index],scope));
 }
-function renderDirectory({tree,people,counts,scope},previousID){
+function renderDirectory({tree,people,counts,scope}){
+ // 刷新只重建节点，切换账号或通讯录时才重置选择和折叠状态。
+ if(!directoryView||directoryView.scope!==scope)directoryView={scope,collapsed:new Set()};
+ const {collapsed}=directoryView;
  const departments=new Map();
  function branch(node,depth){
   departments.set(node.id,node);
   const name=escapeHTML(node.name||node.id);
-  const toggle=node.children.length?`<button type="button" class="dept-toggle" aria-label="展开或折叠 ${name}" aria-expanded="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></button>`:'';
+  const toggle=node.children.length?`<button type="button" class="dept-toggle" aria-label="展开或折叠 ${name}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></button>`:'';
   const children=node.children.length?`<ul>${node.children.map(child=>branch(child,depth+1)).join('')}</ul>`:'';
   return `<li><div class="dept-row" style="--depth:${depth}">${toggle}
    <button type="button" class="dept-select" data-dept="${escapeHTML(node.id)}" aria-controls="contacts-list">
@@ -1048,16 +1052,14 @@ function renderDirectory({tree,people,counts,scope},previousID){
    </button></div>${children}</li>`;
  }
  $('departments-title').textContent=`部门树（${counts.departments}）`;
- const panel=$('department-panel');
  const root=$('department-tree');
  root.innerHTML=tree.map(node=>branch(node,0)).join('');
  const buttons=root.querySelectorAll('.dept-select');
- const previous=departments.get(previousID);
- let selected=previous||tree[0];
- if(!previous)panel.open=true;
+ let selected;
  function select(department){
   $('contact-search').value='';
   selected=department;
+  directoryView.selectedID=selected.id;
   $('current-department').textContent='当前部门：'+(selected.name||selected.id);
   buttons.forEach(button=>{
    const active=button.dataset.dept===selected.id;
@@ -1066,24 +1068,25 @@ function renderDirectory({tree,people,counts,scope},previousID){
   });
   renderMembers(people,selected,scope);
  }
- root.querySelectorAll('.dept-toggle').forEach(button=>{
-  button.onclick=()=>{
-   const children=button.parentElement.nextElementSibling;
-   children.hidden=!children.hidden;
-   button.setAttribute('aria-expanded',String(!children.hidden));
-  };
- });
  buttons.forEach(button=>{
-  button.onclick=()=>{
-   select(departments.get(button.dataset.dept));
-   panel.open=false;
-   panel.querySelector('summary').focus({preventScroll:true});
-  };
+  const id=button.dataset.dept;
+  button.onclick=()=>select(departments.get(id));
+  const toggle=button.parentElement.querySelector('.dept-toggle');
+  if(!toggle)return;
+  const children=button.parentElement.nextElementSibling;
+  function setExpanded(expanded){
+   children.hidden=!expanded;
+   toggle.setAttribute('aria-expanded',String(expanded));
+   if(expanded)collapsed.delete(id);
+   else collapsed.add(id);
+  }
+  setExpanded(!collapsed.has(id));
+  toggle.onclick=()=>setExpanded(children.hidden);
  });
  $('contacts-recursive').onchange=()=>renderMembers(people,selected,scope);
  $('contact-search').oninput=()=>renderMembers(people,selected,scope);
  $('contact-search').disabled=false;
- select(selected);
+ select(departments.get(directoryView.selectedID)||tree[0]);
 }
 async function loadContacts(){
  const refresh=$('contacts-refresh');
@@ -1094,12 +1097,12 @@ async function loadContacts(){
  $('contact-search').oninput=null;
  refresh.disabled=true;
  loading('contacts',true);
- const previousID=$('department-tree').querySelector('[aria-current=true]')?.dataset.dept;
  $('contacts-browser').classList.add('hidden');
  $('contacts-recursive').onchange=null;
  $('department-tree').replaceChildren();
  $('current-department').textContent='';
  $('department-path').textContent='';
+ $('department-path').removeAttribute('title');
  $('contacts-list').replaceChildren();
  $('contacts-message').innerHTML=skeleton();
  $('contacts-message').classList.remove('hidden');
@@ -1110,7 +1113,7 @@ async function loadContacts(){
    message('contacts-message','warning','暂无部门数据','请先登录或在终端运行 qmc contacts --refresh，再重新读取本地数据。');
    return;
   }
-  renderDirectory(data,previousID);
+  renderDirectory(data);
   $('contacts-message').classList.add('hidden');
   $('contacts-browser').classList.remove('hidden');
  }catch(error){
