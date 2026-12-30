@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -65,8 +66,8 @@ func TestPeriodsAcrossBoundaries(t *testing.T) {
 func TestPeriodsRejectInvalidInput(t *testing.T) {
 	now := time.Date(2026, 12, 30, 8, 0, 0, 0, time.UTC)
 	for _, month := range []string{"2026-13", "2026-1", "2027-01", "abc"} {
-		if _, err := MonthPeriod(month, now); err == nil {
-			t.Errorf("MonthPeriod(%q) 该报错", month)
+		if _, err := MonthPeriod(month, now); err == nil || errors.Is(err, ErrFutureMonth) != (month == "2027-01") {
+			t.Errorf("MonthPeriod(%q) 应区分月份格式与未来月份，实际 %v", month, err)
 		}
 	}
 	for _, days := range []int{0, -1, 32} {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
@@ -42,13 +43,17 @@ func printCredentialProblem(cfg *config.Config, reason string) {
 // detail 说明为什么判定为「未登录」，为空时用默认说法。
 // .env 的位置是固定的，把路径一并打出来，省得用户猜该往哪放。
 func printNotLoggedIn(cfg *config.Config, detail string) {
+	printNotLoggedInTo(os.Stdout, cfg, detail)
+}
+
+func printNotLoggedInTo(out io.Writer, cfg *config.Config, detail string) {
 	if detail == "" {
 		detail = "配置里还没有考勤 token。"
 	}
-	fmt.Printf("未登录：%s\n", detail)
-	fmt.Printf("配置文件：%s\n", cfg.EnvFile)
-	fmt.Println("先登录一次：qmc login --user <你的手机号>")
-	fmt.Println("（密码建议用 --pass-stdin 从标准输入读，别写进命令行）")
+	fmt.Fprintf(out, "未登录：%s\n", detail)
+	fmt.Fprintf(out, "配置文件：%s\n", cfg.EnvFile)
+	fmt.Fprintln(out, "先登录一次：qmc login --user <你的手机号>")
+	fmt.Fprintln(out, "（密码建议用 --pass-stdin 从标准输入读，别写进命令行）")
 }
 
 // printFetchFailure 打印取状态失败的错误；一条凭据都没有时给登录指引。

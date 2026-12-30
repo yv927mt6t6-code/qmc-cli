@@ -27,6 +27,9 @@ const (
 	StatusUnverified Status = "待核实"  // 过去日期没有打卡也没有明确结论，或状态未知
 	StatusNone       Status = "无需打卡" // 当天没有需要打卡的场次
 	StatusFuture     Status = "未开始"  // 晚于今天的日期
+
+	// 仅用于按原始状态筛选场次，月历与报表仍将补卡归入正常。
+	StatusCorrected Status = "补卡（正常）"
 )
 
 // 方向以服务端场次代码为准。缺失、未知或与明确文案冲突时不能据此断言缺卡。

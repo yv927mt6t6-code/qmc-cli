@@ -10,6 +10,7 @@ import (
 
 	"qmc-attendance/internal/analysis"
 	"qmc-attendance/internal/api"
+	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/log"
 )
@@ -102,6 +103,47 @@ func analysisProblem(options Options, message string, code int) int {
 		fmt.Println(message)
 	}
 	return code
+}
+
+// RunSlots 只读一个月的月历。整月无法核对时，不能把查询结果报成零场次。
+func RunSlots(cfg *config.Config, options Options, state int) int {
+	now := CensusMonthOf()
+	period, err := analysis.MonthPeriod(options.Month, now)
+	if err != nil {
+		if errors.Is(err, analysis.ErrFutureMonth) {
+			fmt.Fprintln(os.Stderr, "--month", analysis.ErrFutureMonth)
+		} else {
+			fmt.Fprintln(os.Stderr, "--month 月份格式应为 YYYY-MM")
+		}
+		return 2
+	}
+	token, err := AuthEnsureToken(cfg, !options.NoProbe)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrNotLoggedIn):
+			printNotLoggedInTo(os.Stderr, cfg, "")
+		case errors.Is(err, auth.ErrWrongPassword):
+			fmt.Fprintf(os.Stderr, "%s。别连续重试，可能会锁账号。\n", auth.ErrWrongPassword)
+		default:
+			fmt.Fprintln(os.Stderr, "考勤身份验证失败，请检查登录状态")
+		}
+		return 1
+	}
+	days, missing := analysisDays(clientFor(cfg, token), period.Months, now)
+	if len(missing) != 0 {
+		fmt.Fprintln(os.Stderr, period.Label, "考勤月历查询失败或不完整，无法统计场次")
+		return 1
+	}
+	report, ok := analysis.FilterSlots(days, period.Clip(now), state)
+	if !ok {
+		fmt.Fprintln(os.Stderr, period.Label, "考勤场次信息不完整或存在冲突，无法统计场次")
+		return 1
+	}
+	if options.JSONOut {
+		return printJSONResult(options, report)
+	}
+	fmt.Println(analysis.FormatSlots(report))
+	return 0
 }
 
 // RunAnomalies 检查一段时间内的考勤异常，只在终端展示，不推送、不补卡。
