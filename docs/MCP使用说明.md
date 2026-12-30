@@ -274,7 +274,7 @@ qmc mcp-serve
 
 | 工具名 | 一句话用途 | 主要参数 | 是否只读 |
 |---|---|---|---|
-| `qmc_login` | 用手机号 + 密码登录，把考勤 token 写进 `.env` | `phone`、`password` | ❌ 会写 `.env`，还会顺手同步一次通讯录 |
+| `qmc_login` | 用手机号 + 密码登录，把考勤 token 写进 `.env` | `phone`、`password` | ❌ 会写 `.env`，还会顺手同步一次通讯录并自动维护本人联系人 ID |
 | `qmc_att_status` | 今天的签到记录、当前该打哪个场次、凭据是否可用 | 无 | ✅ 只读（会查询考勤；仅普通模式可能自动续期） |
 | `qmc_att_checkin` | 在考勤点签到 | `place`、`dry_run` | ❌ 会真的提交考勤记录，除非 `dry_run: true` |
 | `qmc_att_list` | 列出可签到的考勤点（名称、中心经纬度、允许半径） | 无 | ✅ 只读 |
@@ -2185,6 +2185,12 @@ token，也没有 `QMC_PHONE` / `QMC_PASSWORD` 可以拿去续期。下一步是
 会显示成 138\*\*\*\*0000，这次是你要的完整版，已经写进对话记录了。
 
 **号码缺失时**：普通模式下配置了 `QMC_OWN_CONTACT_ID` 且 `show_phone: true` 时，只为匹配结果中缺号的人查询详情，并将取得的号码写入本地 `contact_phones`。不为此全量刷新；查树、未命中、已有号码时不为补号登录。`--read-only` 下即使显式要求完整号码，也只读本地已有数据，不登录、不换票、不补号、不写库，并拒绝 `refresh: true`。
+
+**本人联系人 ID 自动写入**：`refresh: true` 走的登录链与 `qmc login` 相同，
+同步成功后同样会按登录手机号识别本人并维护 `QMC_OWN_CONTACT_ID`；
+MCP 的 `qmc_login` 工具也一样。识别不出来时不写不猜，已有不同值只提示、不覆盖，
+MCP 工具不提供覆盖参数（覆盖是 CLI 专属动作 `qmc contacts --refresh --overwrite-own-id`）。
+`--read-only` 模式不登录也不刷新，所以不会触发这一写回。
 
 ### 5.6 「通讯录是旧的，刷新一下」→ `refresh: true`
 
