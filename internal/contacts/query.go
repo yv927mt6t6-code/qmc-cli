@@ -41,7 +41,7 @@ func OpenReader(envFile string) (*Reader, error) {
 	if info.IsDir() {
 		return nil, fmt.Errorf("联系人数据库路径是目录: %s", path)
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	db, err := database(path, "ro")
 	if err != nil {
 		return nil, fmt.Errorf("打开联系人数据库失败: %w", err)
 	}
@@ -78,6 +78,7 @@ func (r *Reader) requireTables() error {
 
 // Person 是一个联系人的只读视图：基本信息加上他所属的部门（可能多个）。
 type Person struct {
+	revision    string
 	ContactID   string
 	UserName    string
 	ContactName string
@@ -173,11 +174,24 @@ type memberRow struct {
 
 // Load 把基础表和持久化手机号表读成一份快照。
 func (r *Reader) Load() (*Snapshot, error) {
+	return r.load(nil)
+}
+
+// LoadFor 核实已同步目录的账号与组织后再返回数据。
+func (r *Reader) LoadFor(cfg *config.Config) (*Snapshot, error) {
+	return r.load(cfg)
+}
+
+func (r *Reader) load(cfg *config.Config) (*Snapshot, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	revision, err := directoryRevision(tx, cfg)
+	if err != nil {
+		return nil, err
+	}
 	reader := snapshotReader{tx}
 	departments, err := reader.loadDepartments()
 	if err != nil {
@@ -196,6 +210,7 @@ func (r *Reader) Load() (*Snapshot, error) {
 		return nil, err
 	}
 	for index := range people {
+		people[index].revision = revision
 		if phone := phones[people[index].ContactID]; phone != "" && strings.TrimSpace(people[index].PhoneNumber) == "" {
 			people[index].PhoneNumber = phone
 		}

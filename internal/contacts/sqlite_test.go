@@ -319,6 +319,9 @@ func TestLatestPhoneSurvivesEmptyRefresh(test *testing.T) {
 		test.Fatal(err)
 	}
 	defer store.Close()
+	if err := store.ReplaceAll([]Contact{{ContactID: "example"}}, nil, nil); err != nil {
+		test.Fatal(err)
+	}
 	if err := store.SavePhoneNumber("example", "13800000001"); err != nil {
 		test.Fatal(err)
 	}
@@ -379,6 +382,21 @@ func TestFillMissingPhonesReusesAccountStore(t *testing.T) {
 	cfg := &config.Config{EnvFile: filepath.Join(t.TempDir(), ".env"), Phone: "account-a", OrgID: "org-a"}
 	path := cfg.ContactPath()
 	people := []Person{{ContactID: "known", PhoneNumber: "13800000001"}, {ContactID: "first"}, {ContactID: "other-org"}, {ContactID: "mismatch"}, {ContactID: "missing"}, {ContactID: "last"}}
+	seed, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = seed.ReplaceAll([]Contact{{ContactID: "first"}, {ContactID: "last"}}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	var rev string
+	if err = seed.db.QueryRow("SELECT revision FROM contact_revision").Scan(&rev); err != nil {
+		t.Fatal(err)
+	}
+	seed.Close()
+	for i := range people {
+		people[i].revision = rev
+	}
 	var store *Store
 	opens, logins := 0, 0
 	prepare := func(snapshot *config.Config) (FetchUserDetailFunc, error) {
@@ -401,7 +419,7 @@ func TestFillMissingPhonesReusesAccountStore(t *testing.T) {
 			return &UserDetail{UserID: id, OrgID: snapshot.OrgID, Phone: "13800000005"}, nil
 		}, nil
 	}
-	err := fillMissingPhones(cfg, people, prepare, func(file string) (*Store, error) {
+	err = fillMissingPhones(cfg, people, prepare, func(file string) (*Store, error) {
 		if file != path {
 			t.Fatal("跨账号开库")
 		}

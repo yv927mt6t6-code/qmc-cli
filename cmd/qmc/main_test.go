@@ -244,7 +244,7 @@ var documentedCommands = map[string][]string{
 	"att checkin":   {"at", "dry-run", "verbose"},
 	"att list":      {"json", "no-probe", "use", "verbose"},
 	"att history":   {"days", "json", "no-probe", "verbose"},
-	"contacts":      {"dept", "search", "lookup-phone", "recursive", "refresh", "json", "show-phone", "sync-phones", "status", "diff", "cache", "confirm-clear", "verbose"},
+	"contacts":      {"dept", "search", "lookup-phone", "recursive", "refresh", "overwrite-own-id", "json", "show-phone", "sync-phones", "status", "diff", "cache", "confirm-clear", "verbose"},
 	"att anomalies": {"month", "days", "json", "no-probe", "verbose"},
 	"att report":    {"month", "week", "year", "compare", "deduct", "json", "no-probe", "verbose"},
 	"att calendar":  {"month", "no-color", "json", "no-probe", "verbose"},

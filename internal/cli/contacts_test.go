@@ -291,6 +291,11 @@ func TestRunContactsRefreshPrintsCounts(t *testing.T) {
 		return contacts.SyncResult{ContactCount: 3, DepartmentCount: 4, MemberCount: 4}, nil
 	}
 	defer func() { syncContacts = original }()
+	originalWithSelf := syncContactsWithSelfID
+	syncContactsWithSelfID = func(cfg *config.Config, _ bool) (contacts.SyncResult, error) {
+		return syncContacts(cfg)
+	}
+	defer func() { syncContactsWithSelfID = originalWithSelf }()
 
 	var code int
 	output := captureStdout(t, func() { code = RunContacts(cfg, Options{Refresh: true}) })
@@ -341,6 +346,11 @@ func TestRunContactsRefreshFailureDoesNotQuery(t *testing.T) {
 		return contacts.SyncResult{}, errors.New("占位网络错误")
 	}
 	defer func() { syncContacts = original }()
+	originalWithSelf := syncContactsWithSelfID
+	syncContactsWithSelfID = func(cfg *config.Config, _ bool) (contacts.SyncResult, error) {
+		return syncContacts(cfg)
+	}
+	defer func() { syncContactsWithSelfID = originalWithSelf }()
 
 	var code int
 	output := captureStdout(t, func() { code = RunContacts(cfg, Options{Refresh: true}) })

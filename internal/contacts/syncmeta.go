@@ -18,7 +18,7 @@ const (
 
 // 最小化留存：只留够用的最近几轮，其余在每轮成功后顺手删掉。
 const (
-	// retainedRuns 保留的完整同步轮次：差异记录与号码墓碑都按它留。
+	// retainedRuns 保留的完整同步轮次：差异记录按它留。
 	retainedRuns = 5
 	// retainedSnapshots 保留的快照明细轮次：算相邻差异只需要上一轮和这一轮。
 	retainedSnapshots = 2
@@ -74,11 +74,8 @@ var syncMetaStatements = []string{
 		after_value TEXT NOT NULL DEFAULT '[]',
 		PRIMARY KEY (diff_id, seq)
 	)`,
-	`CREATE TABLE IF NOT EXISTS contact_phone_tombstones (
-		run_id INTEGER NOT NULL,
-		contact_id TEXT NOT NULL,
-		PRIMARY KEY (run_id, contact_id)
-	)`,
+	`CREATE TABLE IF NOT EXISTS contact_revision(id INTEGER PRIMARY KEY,revision TEXT NOT NULL)`,
+	`DROP TABLE IF EXISTS contact_phone_tombstones`,
 }
 
 // snapshotPerson 是快照里的一个人：只留 id、显示名与所属部门，不留号码。
@@ -178,8 +175,9 @@ func readSnapshot(ctx context.Context, tx executor, runID int64) (*snapshot, err
 		return nil, nil
 	}
 	result := &snapshot{RunID: runID}
-	var finished string
-	if err := tx.QueryRowContext(ctx, `SELECT finished_at FROM contact_sync_runs WHERE id = ?`, runID).Scan(&finished); err != nil {
+	var finished, org string
+	var nPeople, nTree, nLinks int
+	if err := tx.QueryRowContext(ctx, `SELECT finished_at,org_id,contact_count,department_count,member_count FROM contact_sync_runs WHERE id = ?`, runID).Scan(&finished, &org, &nPeople, &nTree, &nLinks); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -199,7 +197,10 @@ func readSnapshot(ctx context.Context, tx executor, runID int64) (*snapshot, err
 		if err := people.Scan(&person.ContactID, &person.DisplayName, &encoded); err != nil {
 			return nil, fmt.Errorf("读取快照人员失败: %w", err)
 		}
-		person.Departments = decodeMemberships(encoded)
+		person.Departments, err = decodeMemberships(encoded)
+		if err != nil {
+			return nil, err
+		}
 		result.People = append(result.People, person)
 	}
 	if err := people.Err(); err != nil {
@@ -222,10 +223,30 @@ func readSnapshot(ctx context.Context, tx executor, runID int64) (*snapshot, err
 	if err := departments.Err(); err != nil {
 		return nil, fmt.Errorf("读取快照部门失败: %w", err)
 	}
+	if len(result.People) != nPeople || len(result.Departments) != nTree {
+		return nil, nil
+	}
+	contacts := make([]Contact, 0, nPeople)
+	links := map[string][]Membership{}
+	for _, p := range result.People {
+		contacts = append(contacts, Contact{ContactID: p.ContactID})
+		links[p.ContactID] = p.Departments
+		nLinks -= len(p.Departments)
+	}
+	tree := make([]Department, 0, nTree)
+	for _, d := range result.Departments {
+		tree = append(tree, Department(d))
+	}
+	if nLinks != 0 || result.FinishedAt.IsZero() {
+		return nil, errIncomplete
+	}
+	if _, err := validateDirectory(Identity{Account: "snapshot", OrgID: safeLabel(org)}, contacts, tree, links); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 
-// pruneRetention 删掉留存窗口之外的轮次、快照、差异与墓碑。
+// pruneRetention 删掉留存窗口之外的轮次、快照、差异。
 func pruneRetention(ctx context.Context, tx executor, identity Identity) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM contact_sync_runs
 		WHERE account = ? AND org_id = ? AND status = ?
@@ -247,73 +268,32 @@ func pruneRetention(ctx context.Context, tx executor, identity Identity) error {
 		return fmt.Errorf("读取同步轮次失败: %w", err)
 	}
 
-	keepRuns := all
-	if len(keepRuns) > retainedRuns {
-		keepRuns = keepRuns[:retainedRuns]
-	}
-	keepSnapshots := all
-	if len(keepSnapshots) > retainedSnapshots {
-		keepSnapshots = keepSnapshots[:retainedSnapshots]
-	}
-	if err := deleteOutside(ctx, tx, `DELETE FROM contact_sync_runs WHERE account = ? AND org_id = ? AND id NOT IN (%s)`,
-		[]any{identity.Account, identity.OrgID}, keepRuns); err != nil {
-		return err
-	}
-	if err := deleteOutside(ctx, tx, `DELETE FROM contact_snapshot_people WHERE run_id NOT IN (%s)`, nil, keepSnapshots); err != nil {
-		return err
-	}
-	if err := deleteOutside(ctx, tx, `DELETE FROM contact_snapshot_departments WHERE run_id NOT IN (%s)`, nil, keepSnapshots); err != nil {
-		return err
-	}
-	if err := deleteOutside(ctx, tx, `DELETE FROM contact_phone_tombstones WHERE run_id NOT IN (%s)`, nil, keepRuns); err != nil {
-		return err
-	}
-	// 差异记录跟着留存的轮次走：删掉指向已删轮次的记录，连带它的明细。
-	rows, err = tx.QueryContext(ctx, `SELECT id FROM contact_diffs WHERE account = ? AND org_id = ?`,
-		identity.Account, identity.OrgID)
-	if err != nil {
-		return fmt.Errorf("读取差异记录失败: %w", err)
-	}
-	diffIDs := []int64{}
-	for rows.Next() {
-		var diffID int64
-		if err := rows.Scan(&diffID); err != nil {
-			rows.Close()
-			return fmt.Errorf("读取差异记录失败: %w", err)
+	for i, id := range all {
+		if i < retainedSnapshots {
+			continue
 		}
-		diffIDs = append(diffIDs, diffID)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("读取差异记录失败: %w", err)
-	}
-	if len(diffIDs) > retainedRuns {
-		for _, diffID := range diffIDs[:len(diffIDs)-retainedRuns] {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM contact_diff_items WHERE diff_id = ?`, diffID); err != nil {
-				return fmt.Errorf("清理差异明细失败: %w", err)
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM contact_diffs WHERE id = ?`, diffID); err != nil {
-				return fmt.Errorf("清理差异记录失败: %w", err)
-			}
+		if err := deleteRun(ctx, tx, id, i >= retainedRuns); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// deleteOutside 按「不在保留集合里」删行；保留集合为空就整表清空。
-func deleteOutside(ctx context.Context, tx executor, template string, prefix []any, keep []int64) error {
-	placeholders := make([]string, 0, len(keep))
-	args := append([]any{}, prefix...)
-	for _, runID := range keep {
-		placeholders = append(placeholders, "?")
-		args = append(args, runID)
+func deleteRun(ctx context.Context, tx executor, id int64, full bool) error {
+	queries := []string{
+		"DELETE FROM contact_snapshot_people WHERE run_id=?",
+		"DELETE FROM contact_snapshot_departments WHERE run_id=?",
 	}
-	query := fmt.Sprintf(template, strings.Join(placeholders, ", "))
-	if len(placeholders) == 0 {
-		query = strings.Replace(template, " NOT IN (%s)", "", 1)
+	if full {
+		queries = append(queries,
+			"DELETE FROM contact_diff_items WHERE diff_id IN (SELECT id FROM contact_diffs WHERE to_run_id=?)",
+			"DELETE FROM contact_diffs WHERE to_run_id=?",
+			"DELETE FROM contact_sync_runs WHERE id=?")
 	}
-	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-		return fmt.Errorf("清理历史同步数据失败: %w", err)
+	for _, query := range queries {
+		if _, err := tx.ExecContext(ctx, query, id); err != nil {
+			return fmt.Errorf("清理历史同步数据失败: %w", err)
+		}
 	}
 	return nil
 }
@@ -323,7 +303,7 @@ func formatTime(moment time.Time) string {
 	if moment.IsZero() {
 		return ""
 	}
-	return moment.UTC().Format(time.RFC3339)
+	return moment.UTC().Format(time.RFC3339Nano)
 }
 
 // parseTime 读回时刻；写坏了当零值（未知）处理。

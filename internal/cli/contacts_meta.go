@@ -3,8 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"os"
-	"strings"
 	"time"
 
 	"qmc-attendance/internal/config"
@@ -19,13 +17,8 @@ func contactsIdentity(cfg *config.Config) contacts.Identity {
 
 // RunContactsStatus 查当前账号的同步缓存状态。
 func RunContactsStatus(cfg *config.Config, options Options) int {
-	store, err := contacts.OpenStore(cfg.ContactPath())
-	if err != nil {
-		reportContactsProblem(options, fmt.Sprintf("打开联系人数据失败：%v", err))
-		return 1
-	}
-	defer store.Close()
-	status, err := store.ReadSyncStatus(contactsIdentity(cfg).Account, cfg.OrgID)
+	info, err := contacts.InspectCache(cfg, time.Now())
+	status := info.SyncStatus
 	if err != nil {
 		if errors.Is(err, contacts.ErrUnknownIdentity) {
 			reportContactsProblem(options, "通讯录身份不明（缺账号或组织），先登录一次")
@@ -58,13 +51,7 @@ func RunContactsStatus(cfg *config.Config, options Options) int {
 
 // RunContactsDiff 查最近一次完整同步与上一轮的差异。
 func RunContactsDiff(cfg *config.Config, options Options) int {
-	store, err := contacts.OpenStore(cfg.ContactPath())
-	if err != nil {
-		reportContactsProblem(options, fmt.Sprintf("打开联系人数据失败：%v", err))
-		return 1
-	}
-	defer store.Close()
-	diff, err := store.ReadLatestDiff(contactsIdentity(cfg).Account, cfg.OrgID)
+	diff, err := contacts.LoadLatestDiff(cfg)
 	if err != nil {
 		if errors.Is(err, contacts.ErrUnknownIdentity) {
 			reportContactsProblem(options, "通讯录身份不明（缺账号或组织），先登录一次")
@@ -96,73 +83,37 @@ func RunContactsDiff(cfg *config.Config, options Options) int {
 // 只有显式 --confirm-clear 才真删；其他账号、登录配置、考勤与调度一律不碰。
 func RunContactsCache(cfg *config.Config, options Options) int {
 	path := contacts.DataPath(cfg.ContactPath())
-	store, err := contacts.OpenStore(cfg.ContactPath())
-	if err != nil {
-		reportContactsProblem(options, fmt.Sprintf("打开联系人数据失败：%v", err))
-		return 1
-	}
-	defer store.Close()
-	status, statusErr := store.ReadSyncStatus(contactsIdentity(cfg).Account, cfg.OrgID)
-	var counts contactsCounts
-	if statusErr == nil {
-		counts = contactsCounts{Contacts: status.Contacts, Departments: status.Departments, Members: status.Members}
-	} else {
-		counts = contactsCounts{}
-	}
-	diff, diffErr := store.ReadLatestDiff(contactsIdentity(cfg).Account, cfg.OrgID)
-	contactCount, departmentCount, memberCount, countErr := store.Count()
-	if countErr == nil {
-		counts = contactsCounts{Contacts: contactCount, Departments: departmentCount, Members: memberCount}
-	}
-	phoneCount, phoneErr := cachedPhoneCount(cfg)
-	if phoneErr != nil {
-		reportContactsProblem(options, fmt.Sprintf("读取号码缓存失败：%v", phoneErr))
-		return 1
-	}
-	lastComplete, ageText := statusLine(status)
 	if !options.ContactsConfirmClear {
+		info, err := contacts.InspectCache(cfg, time.Now())
+		if err != nil {
+			reportContactsProblem(options, fmt.Sprintf("读取通讯录缓存失败：%v", err))
+			return 1
+		}
+		lastComplete, ageText := statusLine(info.SyncStatus)
 		if options.JSONOut {
 			printJSON(map[string]any{
-				"mode":            "cache_preview",
-				"dataPath":        path,
-				"contacts":        counts.Contacts,
-				"departments":     counts.Departments,
-				"members":         counts.Members,
-				"cachedPhones":    phoneCount,
-				"lastComplete":    lastComplete,
-				"cacheAgeSeconds": status.CacheAgeSeconds,
-				"willDelete":      true,
-				"identityAccount": contactsIdentity(cfg).Account,
-				"identityOrg":     cfg.OrgID,
-				"diffBaseline":    diffErr == nil && diff.Baseline,
-				"diffItems":       diff.Items,
+				"mode": "cache_preview", "dataPath": path,
+				"contacts": info.Contacts, "departments": info.Departments, "members": info.Members,
+				"cachedPhones": info.CachedPhones, "lastComplete": lastComplete, "cacheAgeSeconds": info.CacheAgeSeconds,
+				"known": info.IsKnown(), "lastPrunedPhones": info.LastPruned,
+				"willDelete": info.CanClear, "otherOrgs": info.OtherOrgCount, "identityAccount": cfg.AccountKey(), "identityOrg": cfg.OrgID,
+				"runs": info.Runs, "snapshots": info.Snapshots, "diffs": info.Diffs, "diffBaseline": info.Baseline,
+				"diffItems": []any{}, "diffItemCount": info.DiffItems,
 			})
 			return 0
 		}
-		fmt.Printf("预览：将删除当前账号的通讯录缓存（不碰其他账号、登录配置、考勤或调度）。\n")
-		fmt.Printf("数据文件：%s\n", path)
-		fmt.Printf("身份：账号摘要 %s、组织 %s\n", contactsIdentity(cfg).Account, cfg.OrgID)
+		fmt.Printf("预览：当前账号、当前组织的通讯录缓存，其他组织保留（共 %d 个组织）。\n数据文件：%s\n", info.OtherOrgCount, path)
 		fmt.Printf("最近一次成功完整同步：%s（缓存年龄 %s）\n", lastComplete, ageText)
-		fmt.Printf("影响范围：联系人 %d 人、部门 %d 个、人-部门关系 %d 条、号码 %d 个。\n",
-			counts.Contacts, counts.Departments, counts.Members, phoneCount)
-		if diffErr == nil {
-			if diff.Baseline {
-				fmt.Println("差异记录：首次同步已建基线，本轮删除后下次同步重新建基线。")
-			} else {
-				fmt.Printf("差异记录：将同时删除最近一次差异（%d 条明细）。\n", len(diff.Items))
-			}
+		fmt.Printf("影响范围：联系人 %d 人、部门 %d 个、人-部门关系 %d 条、号码 %d 个。\n", info.Contacts, info.Departments, info.Members, info.CachedPhones)
+		fmt.Printf("同步 %d 轮、快照 %d 份、差异 %d 份（%d 条明细）。\n", info.Runs, info.Snapshots, info.Diffs, info.DiffItems)
+		if info.CanClear {
+			fmt.Println("确认执行：加 --confirm-clear 重新运行。")
 		} else {
-			fmt.Println("差异记录：当前账号还没有差异记录。")
+			fmt.Println("没有可确认归属的缓存，无法清理。")
 		}
-		fmt.Println("确认执行：加 --confirm-clear 重新运行。")
 		return 0
 	}
-
-	if err := os.Remove(path); err != nil {
-		if os.IsNotExist(err) {
-			reportContactsProblem(options, "当前账号没有可清理的缓存文件。")
-			return 1
-		}
+	if err := contacts.ClearCache(cfg); err != nil {
 		reportContactsProblem(options, fmt.Sprintf("删除缓存失败：%v", err))
 		return 1
 	}
@@ -181,29 +132,6 @@ func RunContactsCache(cfg *config.Config, options Options) int {
 	fmt.Printf("已删除当前账号缓存：%s\n", path)
 	fmt.Println("其他账号、登录配置、考勤与调度未受影响。")
 	return 0
-}
-
-// cachedPhoneCount 只数当前账号库里的号码缓存。
-func cachedPhoneCount(cfg *config.Config) (int, error) {
-	reader, err := contacts.OpenReader(cfg.ContactPath())
-	if err != nil {
-		if errors.Is(err, contacts.ErrNoData) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	defer reader.Close()
-	snapshot, err := reader.Load()
-	if err != nil {
-		return 0, err
-	}
-	count := 0
-	for _, person := range snapshot.People {
-		if strings.TrimSpace(person.PhoneNumber) != "" {
-			count++
-		}
-	}
-	return count, nil
 }
 
 // statusLine 把同步状态翻译成展示文本；未知就明说「未知」。

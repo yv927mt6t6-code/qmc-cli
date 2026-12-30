@@ -92,49 +92,50 @@ func isKnownAttCommand(name string) bool {
 // 只给当前子命令注册它真正用得到的 flag，
 // 这样 `qmc att list --help` 里不会再冒出 `--at` 这种无关参数。
 type flagSet struct {
-	dryRun        *bool
-	noDelay       *bool
-	noProbe       *bool
-	printOnly     *bool
-	jsonOut       *bool
-	passStdin     *bool
-	verbose       *bool
-	phone         *string
-	user          *string
-	pass          *string
-	at            *string
-	scheduleAt    *string
-	scheduleForce *bool
-	use           *string
-	sets          *setValues
-	showSecrets   *bool
-	addr          *string
-	dept          *string
-	search        *string
-	lookupPhone   *string
-	recursive     *bool
-	refresh       *bool
-	showPhone     *bool
-	syncPhones    *bool
-	status        *bool
-	diff          *bool
-	cache         *bool
-	confirmClear  *bool
-	readOnly      *bool
-	month         *string
-	days          *int
-	noDetails     *bool
-	date          *string
-	shift         *string
-	shiftTime     *string
-	reason        *string
-	formModel     *string
-	fetchForm     *bool
-	preview       *bool
-	processCode   *string
-	nodeDtos      *string
-	confirm       *bool
-	submit        *bool
+	dryRun         *bool
+	noDelay        *bool
+	noProbe        *bool
+	printOnly      *bool
+	jsonOut        *bool
+	passStdin      *bool
+	verbose        *bool
+	phone          *string
+	user           *string
+	pass           *string
+	at             *string
+	scheduleAt     *string
+	scheduleForce  *bool
+	use            *string
+	sets           *setValues
+	showSecrets    *bool
+	addr           *string
+	dept           *string
+	search         *string
+	lookupPhone    *string
+	recursive      *bool
+	refresh        *bool
+	showPhone      *bool
+	overwriteOwnID *bool
+	syncPhones     *bool
+	status         *bool
+	diff           *bool
+	cache          *bool
+	confirmClear   *bool
+	readOnly       *bool
+	month          *string
+	days           *int
+	noDetails      *bool
+	date           *string
+	shift          *string
+	shiftTime      *string
+	reason         *string
+	formModel      *string
+	fetchForm      *bool
+	preview        *bool
+	processCode    *string
+	nodeDtos       *string
+	confirm        *bool
+	submit         *bool
 	// 以下是 qmc schedule 自动化管理用的开关。
 	scheduleDays     *int
 	scheduleLast     *bool
@@ -199,13 +200,14 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.lookupPhone = flags.String("lookup-phone", "", "按完整手机号精确反查联系人（与 --search、--dept 互斥）")
 		set.recursive = flags.Bool("recursive", false, "配合 --dept：把子部门的人也算进来")
 		set.refresh = flags.Bool("refresh", false, "先重新登录并整表重建联系人数据，再查询")
+		set.overwriteOwnID = flags.Bool("overwrite-own-id", false, "刷新时用识别出的本人 id 覆盖 .env 里不同的 QMC_OWN_CONTACT_ID（默认不覆盖）")
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.showPhone = flags.Bool("show-phone", false, "显示完整手机号（默认打码）")
 		set.syncPhones = flags.Bool("sync-phones", false, "批量补齐缺失手机号并保存到 contact_phones 表（每次请求间隔 2 秒）")
 		set.status = flags.Bool("status", false, "查看当前账号的同步时间、缓存年龄与缓存数量")
 		set.diff = flags.Bool("diff", false, "查看最近一次完整同步与上一轮的差异")
 		set.cache = flags.Bool("cache", false, "查看或清理当前账号缓存；与 --confirm-clear 一起用才真删")
-		set.confirmClear = flags.Bool("confirm-clear", false, "实际清理当前账号缓存（先跑 --cache --diff 预览影响范围）")
+		set.confirmClear = flags.Bool("confirm-clear", false, "实际清理当前账号缓存（先跑 contacts --cache 预览影响范围）")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "schedule":
@@ -407,6 +409,9 @@ func (s *flagSet) options() cli.Options {
 	if s.showPhone != nil {
 		options.ShowPhone = *s.showPhone
 	}
+	if s.overwriteOwnID != nil {
+		options.OverwriteOwnID = *s.overwriteOwnID
+	}
 	if s.syncPhones != nil {
 		options.SyncPhones = *s.syncPhones
 	}
@@ -526,4 +531,27 @@ func validReapplyArgs(args []string, flags *flag.FlagSet, options cli.Options) b
 		}
 	}
 	return true
+}
+
+func validContactFlags(args []string, flags *flag.FlagSet, options cli.Options) bool {
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		name, _, inline := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		f := flags.Lookup(name)
+		if f == nil || seen[name] {
+			return false
+		}
+		seen[name] = true
+		if options.ContactsConfirmClear {
+			switch name {
+			case "cache", "confirm-clear", "json", "verbose":
+			default:
+				return false
+			}
+		}
+		if _, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok && !inline {
+			i++
+		}
+	}
+	return !seen["confirm-clear"] || options.ContactsCache
 }

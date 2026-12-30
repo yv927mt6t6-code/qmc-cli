@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 
 	"qmc-attendance/internal/api"
 )
@@ -95,23 +96,55 @@ func FetchOrgUsers(ctx context.Context, poster sealedPoster, orgID string, phone
 	return parseContacts(data)
 }
 
+// OrgSelfUser is the login account itself inside the org-users response.
+// That response also drives the contact directory, and its data[].userId
+// values are the only directory-wide identifier list this tool sees.
+type OrgSelfUser struct {
+	UserID   string
+	UserName string
+}
+
+// FindSelfByPhone 在 org-users 的成员列表里按登录手机号精确找本人。
+// 手机号与 userId 都按服务端原样比较，不脱敏、不截断。命中必须唯一：
+// 零个或多个候选都返回 false，由调用方保持沉默，绝不猜一个 id。
+func FindSelfByPhone(people []Contact, phone string) (OrgSelfUser, bool) {
+	needle := strings.TrimSpace(phone)
+	if needle == "" {
+		return OrgSelfUser{}, false
+	}
+	matches := []OrgSelfUser{}
+	for _, person := range people {
+		if person.ContactID == "" || strings.TrimSpace(person.PhoneNumber) != needle {
+			continue
+		}
+		matches = append(matches, OrgSelfUser{UserID: person.ContactID, UserName: person.UserName})
+	}
+	if len(matches) != 1 {
+		return OrgSelfUser{}, false
+	}
+	return matches[0], true
+}
+
 // parseContacts accepts both the historical string-code wrapper and the
 // numeric-code wrapper to avoid guessing at one transient response shape.
 func parseContacts(data []byte) ([]Contact, error) {
 	var wrapper struct {
-		Code any              `json:"code"`
-		Data []map[string]any `json:"data"`
+		HasNext bool
+		Total   *int
+		Success *bool
+		Code    any              `json:"code"`
+		Data    []map[string]any `json:"data"`
 	}
 	if err := decodeDirectory(data, &wrapper); err != nil || wrapper.Data == nil {
 		return nil, fmt.Errorf("联系人响应解析失败")
 	}
-	if !successCode(wrapper.Code) {
+	if wrapper.Code == nil || !successCode(wrapper.Code) || wrapper.HasNext || wrapper.Success != nil && !*wrapper.Success || wrapper.Total != nil && len(wrapper.Data) != *wrapper.Total {
 		return nil, fmt.Errorf("联系人接口返回失败")
 	}
 	result := make([]Contact, 0, len(wrapper.Data))
 	for _, item := range wrapper.Data {
 		contact := Contact{
-			ContactID:   text(item["userId"]),
+			ContactID:   directoryID(item["userId"]),
 			UserName:    text(item["userName"]),
 			ContactName: text(item["contactName"]),
 			PhoneNumber: text(item["phoneNumber"]),
@@ -123,7 +156,7 @@ func parseContacts(data []byte) ([]Contact, error) {
 			EncryptFlag: truthy(item["encryptFlag"]),
 		}
 		if contact.ContactID == "" {
-			continue
+			return nil, fmt.Errorf("通讯录条目缺少有效标识")
 		}
 		result = append(result, contact)
 	}
@@ -142,49 +175,53 @@ func FetchChildDepartments(ctx context.Context, getter sealedGetter, parentID st
 		return nil, nil, fmt.Errorf("获取部门列表失败: %w", err)
 	}
 	var wrapper struct {
-		Code any `json:"code"`
-		Data *struct {
+		HasNext bool
+		Success *bool
+		Code    any `json:"code"`
+		Data    *struct {
+			HasNext        bool
 			DepartmentList []map[string]any `json:"departmentList"`
 			DepartUserList struct {
 				UserList []map[string]any `json:"userList"`
-				HasNext  bool             `json:"hasNext"`
+				Total    *int
+				HasNext  bool `json:"hasNext"`
 			} `json:"departUserList"`
 		} `json:"data"`
 	}
 	if err := decodeDirectory(data, &wrapper); err != nil {
 		return nil, nil, fmt.Errorf("部门响应解析失败")
 	}
-	if !successCode(wrapper.Code) {
+	if wrapper.Code == nil || !successCode(wrapper.Code) || wrapper.HasNext || wrapper.Success != nil && !*wrapper.Success {
 		return nil, nil, fmt.Errorf("部门接口返回失败")
 	}
 	if wrapper.Data == nil {
 		return nil, nil, fmt.Errorf("部门响应缺少数据")
 	}
-	if wrapper.Data.DepartUserList.HasNext {
+	if page := wrapper.Data.DepartUserList; wrapper.Data.HasNext || page.HasNext || page.UserList == nil || wrapper.Data.DepartmentList == nil || page.Total != nil && len(page.UserList) != *page.Total {
 		return nil, nil, fmt.Errorf("部门接口返回未完成的成员分页")
 	}
 	departments := make([]Department, 0, len(wrapper.Data.DepartmentList))
 	for _, item := range wrapper.Data.DepartmentList {
 		department := Department{
-			DepartmentID:   text(item["id"]),
+			DepartmentID:   directoryID(item["id"]),
 			ParentID:       parentID,
 			DepartmentName: text(item["departmentName"]),
 		}
 		if department.DepartmentID == "" {
-			continue
+			return nil, nil, fmt.Errorf("通讯录条目缺少有效标识")
 		}
 		departments = append(departments, department)
 	}
 	members := make([]DepartmentUser, 0, len(wrapper.Data.DepartUserList.UserList))
 	for _, item := range wrapper.Data.DepartUserList.UserList {
 		member := DepartmentUser{
-			UserID:         text(item["userId"]),
+			UserID:         directoryID(item["userId"]),
 			UserName:       text(item["userName"]),
 			DepartmentID:   parentID,
 			DepartmentName: text(item["departmentName"]),
 		}
 		if member.UserID == "" {
-			continue
+			return nil, nil, fmt.Errorf("通讯录条目缺少有效标识")
 		}
 		members = append(members, member)
 	}
@@ -262,4 +299,18 @@ func parseUserDetail(data []byte) (*UserDetail, error) {
 		OrgName:     d.OrgName,
 		EncryptFlag: d.EncryptFlag,
 	}, nil
+}
+
+func directoryID(v any) string {
+	switch id := v.(type) {
+	case string:
+		if strings.TrimSpace(id) == id {
+			return id
+		}
+	case json.Number:
+		if strings.Trim(id.String(), "0123456789") == "" {
+			return id.String()
+		}
+	}
+	return ""
 }

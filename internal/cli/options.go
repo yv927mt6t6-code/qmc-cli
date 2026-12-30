@@ -34,6 +34,7 @@ type Options struct {
 	Recursive            bool
 	Refresh              bool
 	ShowPhone            bool
+	OverwriteOwnID       bool
 	SyncPhones           bool
 	ContactsStatus       bool
 	ContactsDiff         bool

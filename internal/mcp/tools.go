@@ -533,7 +533,9 @@ func slotName(slot int) string {
 
 // contactSync 是 qmc_contacts 的 refresh 用到的同步函数。
 // 是变量：测试里换成假的，单元测试不许联网。
-var contactSync = auth.SyncContacts
+var contactSync = func(cfg *config.Config) (contacts.SyncResult, error) {
+	return auth.SyncContactsContext(context.Background(), cfg, false)
+}
 
 // toolContacts 查联系人数据：树、部门的人、关键字搜人。
 // 结果统一是 JSON，手机号默认打码。
