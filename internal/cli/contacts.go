@@ -41,6 +41,27 @@ func RunContacts(cfg *config.Config, options Options) int {
 	case options.SyncPhones && (options.Dept != "" || options.Search != "" || options.LookupPhone != "" || options.Refresh):
 		reportContactsProblem(options, "参数错误：--sync-phones 单独运行，补齐本地已有联系人缺失的手机号。")
 		return 2
+	case options.ContactsStatus && (options.Dept != "" || options.Search != "" || options.LookupPhone != "" || options.Refresh || options.SyncPhones || options.ContactsDiff || options.ContactsCache || options.ContactsConfirmClear):
+		reportContactsProblem(options, "参数错误：--status 单独运行，查看当前账号的同步缓存状态。")
+		return 2
+	case options.ContactsDiff && (options.Dept != "" || options.Search != "" || options.LookupPhone != "" || options.Refresh || options.SyncPhones || options.ContactsStatus || options.ContactsCache || options.ContactsConfirmClear):
+		reportContactsProblem(options, "参数错误：--diff 单独运行，查看最近一次完整同步差异。")
+		return 2
+	case (options.ContactsCache || options.ContactsConfirmClear) && (options.Dept != "" || options.Search != "" || options.LookupPhone != "" || options.Refresh || options.SyncPhones || options.ContactsStatus || options.ContactsDiff):
+		reportContactsProblem(options, "参数错误：--cache 或 --confirm-clear 单独运行；先 --cache 预览，确认后加 --confirm-clear。")
+		return 2
+	case options.ContactsConfirmClear && !options.ContactsCache:
+		reportContactsProblem(options, "参数错误：--confirm-clear 要配合 --cache 用，先预览再确认。")
+		return 2
+	}
+
+	switch {
+	case options.ContactsStatus:
+		return RunContactsStatus(cfg, options)
+	case options.ContactsDiff:
+		return RunContactsDiff(cfg, options)
+	case options.ContactsCache || options.ContactsConfirmClear:
+		return RunContactsCache(cfg, options)
 	}
 
 	if options.SyncPhones {

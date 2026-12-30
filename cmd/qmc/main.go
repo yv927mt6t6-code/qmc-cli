@@ -314,6 +314,9 @@ func usageTo(writer io.Writer) {
   qmc att list        列出可签到的考勤点
   qmc contacts         看联系人部门树（--dept 看某个部门，--search 搜人，--lookup-phone 按手机号精确反查）
   qmc contacts --sync-phones  批量补齐缺失手机号（每次请求间隔 2 秒）
+  qmc contacts --status       查同步时间、缓存年龄与缓存数量
+  qmc contacts --diff         查最近一次完整同步差异
+  qmc contacts --cache        预览当前账号缓存清理（加 --confirm-clear 真删）
 
 补卡申请：
   qmc att request --date 2026-01 --dry-run               联网查缺卡和逐条预检，默认不提交
