@@ -274,3 +274,65 @@ func TestPauseExpiresAndResumeNarrows(t *testing.T) {
 		t.Fatal("空库关闭不应报错")
 	}
 }
+
+func TestConcurrentPauseAndResume(t *testing.T) {
+	a, dir := openTestStore(t)
+	b, err := Open(filepath.Join(dir, ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	day := fixedNow.Format(time.DateOnly)
+	for round := 0; round < 12; round++ {
+		for _, resume := range []bool{false, true} {
+			start := make(chan struct{})
+			done := make(chan error, 2)
+			for i, s := range []*Store{a, b} {
+				go func() {
+					<-start
+					if resume {
+						_, err := s.Resume("account", day, day, []int{ShiftOnDuty, ShiftOffDuty}[i], day)
+						done <- err
+					} else {
+						_, _, err := s.AddPause("account", PauseRule{From: day, To: day, CreatedAt: fixedNow}, day)
+						done <- err
+					}
+				}()
+			}
+			close(start)
+			for range 2 {
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			}
+			rules, err := a.ListPauses("account", day)
+			if err != nil || resume && len(rules) != 0 || !resume && (len(rules) != 1 || rules[0].Shift != ShiftAll) {
+				t.Fatalf("第 %d 轮 resume=%v 规则 %+v %v", round, resume, rules, err)
+			}
+		}
+	}
+}
+
+func TestPauseMigrationDeduplicatesScope(t *testing.T) {
+	s, dir := openTestStore(t)
+	_, err := s.db.Exec(`DROP INDEX pause_scope;PRAGMA user_version=0;
+ INSERT INTO pauses(account,from_day,to_day,created_at) VALUES
+ ('a','2026-12-30','2026-12-30',''),('a','2026-12-30','2026-12-30',''),('b','2026-12-30','2026-12-30','')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	migrated, err := Open(filepath.Join(dir, ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrated.Close()
+	for _, account := range []string{"a", "b"} {
+		rules, err := migrated.ListPauses(account, "2026-12-30")
+		if err != nil || len(rules) != 1 {
+			t.Fatalf("%v %v", rules, err)
+		}
+	}
+}

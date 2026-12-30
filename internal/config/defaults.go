@@ -38,3 +38,11 @@ const (
 	DefaultOnDutyTime  = "08:30"
 	DefaultOffDutyTime = "17:30"
 )
+
+// 命令行的查询天数与搜索范围。
+const (
+	DefaultRunHistoryDays = 7
+	MaxRunHistoryDays     = 90
+	MaxNextDays           = 31
+	MaxAnalysisDays       = 31
+)

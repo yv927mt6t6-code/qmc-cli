@@ -2,10 +2,12 @@ package schedule
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/flow"
 	"qmc-attendance/internal/runstore"
 	"qmc-attendance/internal/workday"
 )
@@ -42,14 +44,17 @@ type nextDay struct {
 
 // nextReport 是 qmc schedule next 的 JSON 形态。
 type nextReport struct {
-	AsOf      string    `json:"as_of"`
-	Backend   string    `json:"backend"`
-	Installed bool      `json:"installed"`
-	PlanKnown bool      `json:"plan_known"`
-	Triggers  []string  `json:"triggers"`
-	Note      string    `json:"note"`
-	Next      *nextPlan `json:"next"`
-	Days      []nextDay `json:"days"`
+	AsOf         string    `json:"as_of"`
+	Backend      string    `json:"backend"`
+	Installed    bool      `json:"installed"`
+	PauseUnknown bool      `json:"pause_unknown"`
+	Loaded       bool      `json:"loaded"`
+	Stale        bool      `json:"stale"`
+	PlanKnown    bool      `json:"plan_known"`
+	Triggers     []string  `json:"triggers"`
+	Note         string    `json:"note"`
+	Next         *nextPlan `json:"next"`
+	Days         []nextDay `json:"days"`
 }
 
 var (
@@ -71,17 +76,6 @@ func defaultDayType(cfg *config.Config, date time.Time) (bool, string) {
 	return true, "工作日（本地判断，未配置 TIANAPI_KEY）"
 }
 
-// triggerShift 按顺序把触发时刻对应到场次：第一个上班，第二个下班。
-func triggerShift(index int) string {
-	switch index {
-	case 0:
-		return "上班"
-	case 1:
-		return "下班"
-	}
-	return ""
-}
-
 var weekdayNames = []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 
 // runNext 预览接下来的定时计划：以本机实际安装的触发时刻为准，叠加工作日与暂停规则。
@@ -94,9 +88,18 @@ func runNext(cfg *config.Config, options Options) int {
 		AsOf: now.Format(time.RFC3339), Backend: inspection.Backend, Installed: inspection.Installed,
 		Triggers: InspectionTriggers(inspection), Days: []nextDay{},
 	}
-	report.PlanKnown = inspection.Installed && len(report.Triggers) > 0
+	sort.Strings(report.Triggers)
+	report.Loaded, report.Stale = inspection.Loaded, inspection.Stale
+	report.PlanKnown = inspection.Installed && inspection.Loaded && !inspection.Stale && inspection.Error == "" && len(report.Triggers) > 0
 	if !report.PlanKnown {
 		report.Note = "定时任务未安装或读不到触发时刻，无法预览计划。"
+		if report.Stale {
+			report.Note = "定时任务目标已失效，无法预览计划。"
+		} else if report.Installed && !report.Loaded {
+			report.Note = "定时任务未加载，无法预览计划。"
+		} else if inspection.Error != "" && report.Installed {
+			report.Note = "定时任务体检异常，无法预览计划。"
+		}
 		if inspection.Error != "" {
 			report.Note += inspection.Error + "。"
 		}
@@ -106,57 +109,68 @@ func runNext(cfg *config.Config, options Options) int {
 			"还要经过工作日、场次、是否已打卡与暂停规则的判断。"
 	}
 	var rules []runstore.PauseRule
-	pauseUnknown := false
-	if store, err := runstore.Open(cfg.EnvFile); err != nil {
-		report.Note += " 暂停规则读取失败，暂停状态未知。"
-		pauseUnknown = true
-	} else {
-		if rules, err = store.ListPauses(cfg.AccountKey(), today.Format(time.DateOnly)); err != nil {
+	if report.PlanKnown {
+		if store, err := runstore.Open(cfg.EnvFile); err != nil {
 			report.Note += " 暂停规则读取失败，暂停状态未知。"
-			pauseUnknown = true
+			report.PauseUnknown = true
+		} else {
+			if rules, err = store.ListPauses(cfg.AccountKey(), today.Format(time.DateOnly)); err != nil {
+				report.Note += " 暂停规则读取失败，暂停状态未知。"
+				report.PauseUnknown = true
+			}
+			_ = store.Close()
 		}
-		_ = store.Close()
 	}
 	// 「下一次」总是从今天往后找到为止（最多 31 天）；
 	// 带 --days N 时另外逐日列出 N 天的安排。
-	for index := 0; index < 31; index++ {
-		if !report.PlanKnown {
+	for index := 0; index < config.MaxNextDays; index++ {
+		if !report.PlanKnown || report.PauseUnknown && index >= options.Days {
 			break
 		}
 		date := today.AddDate(0, 0, index)
 		isWorkday, dayType := nextDayType(cfg, date)
 		day := nextDay{Date: date.Format(time.DateOnly), Weekday: weekdayNames[date.Weekday()],
 			Workday: isWorkday, DayType: dayType, Runs: []nextRun{}}
-		if report.PlanKnown {
-			for position, trigger := range report.Triggers {
-				run := nextRun{Time: trigger, Shift: triggerShift(position),
-					Past: index == 0 && trigger <= now.Format("15:04"), PauseRules: []int64{}}
-				run.Unknown = pauseUnknown
-				for _, rule := range runstore.MatchingPauses(rules, day.Date, position+1) {
-					run.Paused = true
-					run.PauseRules = append(run.PauseRules, rule.ID)
-				}
-				if report.Next == nil && isWorkday && !run.Past && !run.Paused {
-					report.Next = &nextPlan{Date: day.Date, Time: run.Time, Shift: run.Shift}
-				}
-				day.Runs = append(day.Runs, run)
+		for _, trigger := range report.Triggers {
+			at, err := time.ParseInLocation("15:04", trigger, now.Location())
+			if err != nil {
+				report.Note = "触发时刻无效。"
+				report.PlanKnown = false
+				report.Next = nil
+				break
 			}
+			slot := flow.SlotAt(cfg, at)
+			run := nextRun{Time: trigger, Shift: runstore.ShiftText(slot),
+				Past: index == 0 && trigger <= now.Format("15:04"), PauseRules: []int64{}}
+			run.Unknown = report.PauseUnknown
+			for _, rule := range runstore.MatchingPauses(rules, day.Date, slot) {
+				run.Paused = true
+				run.PauseRules = append(run.PauseRules, rule.ID)
+			}
+			if report.Next == nil && !run.Unknown && isWorkday && !run.Past && !run.Paused {
+				report.Next = &nextPlan{Date: day.Date, Time: run.Time, Shift: run.Shift}
+			}
+			day.Runs = append(day.Runs, run)
 		}
 		if options.Days > 0 && index < options.Days {
 			report.Days = append(report.Days, day)
-		} else if report.Next != nil && index >= max(options.Days, 1) {
+		}
+		if report.Next != nil && index+1 >= options.Days {
 			break
 		}
 	}
+	exit := 0
+	if !report.PlanKnown || report.PauseUnknown {
+		exit = 1
+	}
 	if options.JSON {
-		automationJSON(report)
+		if err := automationJSON(report); err != nil {
+			return 1
+		}
 	} else {
 		printNextText(report, options.Days)
 	}
-	if !report.PlanKnown {
-		return 1
-	}
-	return 0
+	return exit
 }
 
 func printNextText(report nextReport, requested int) {
@@ -164,7 +178,9 @@ func printNextText(report nextReport, requested int) {
 		fmt.Println(report.Note)
 		return
 	}
-	if report.Next == nil {
+	if report.PauseUnknown {
+		fmt.Println("无法确认下一次计划。")
+	} else if report.Next == nil {
 		fmt.Println("预览范围内没有会执行的触发时刻（都落在非工作日或已暂停）。")
 	} else {
 		fmt.Printf("下一次计划：%s（%s）%s 唤醒，%s卡\n", report.Next.Date, weekdayOf(report.Next.Date), report.Next.Time, report.Next.Shift)
@@ -181,7 +197,7 @@ func printNextText(report nextReport, requested int) {
 				state := "计划执行"
 				switch {
 				case run.Past:
-					state = "已触发"
+					state = "时间已过"
 				case run.Unknown:
 					state = "暂停状态未知"
 				case run.Paused:

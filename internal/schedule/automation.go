@@ -56,28 +56,28 @@ func validateAutomation(action string, options Options) int {
 		if usesDates {
 			return reject("qmc schedule history 只接受 --days / --last / --failed / --json")
 		}
-		if options.Days < 0 || options.Days > 90 {
+		if options.Days < 0 || options.DaysSet && options.Days == 0 || options.Days > config.MaxRunHistoryDays {
 			return reject("--days 应为 1-90")
 		}
 	case "next":
 		if usesDates || options.Last || options.Failed {
 			return reject("qmc schedule next 只接受 --days / --json")
 		}
-		if options.Days < 0 || options.Days > 31 {
+		if options.Days < 0 || options.DaysSet && options.Days == 0 || options.Days > config.MaxNextDays {
 			return reject("--days 应为 1-31")
 		}
 	case "pause", "resume":
 		if action == "resume" && strings.TrimSpace(options.Reason) != "" {
 			return reject("--reason 只用于 qmc schedule pause")
 		}
-		if options.Days != 0 || options.JSON || options.Last || options.Failed {
+		if options.DaysSet || options.Days != 0 || options.JSON || options.Last || options.Failed {
 			return reject("qmc schedule " + action + " 只接受 --today / --tomorrow / --from / --to / --shift" + map[bool]string{true: " / --reason", false: ""}[action == "pause"])
 		}
 		if _, err := resolvePauseRange(options); err != nil {
 			return reject(err.Error())
 		}
 	case "rules":
-		if usesDates || options.Days != 0 || options.Last || options.Failed {
+		if usesDates || options.DaysSet || options.Days != 0 || options.Last || options.Failed {
 			return reject("qmc schedule rules 只接受 --json")
 		}
 	}
@@ -125,11 +125,13 @@ func accountLabel(cfg *config.Config) string {
 }
 
 // automationJSON 以缩进 JSON 输出结果。
-func automationJSON(value any) {
+func automationJSON(value any) error {
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(value); err != nil {
-		fmt.Printf("%v\n", value)
+	err := encoder.Encode(value)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "JSON 写出失败:", err)
 	}
+	return err
 }

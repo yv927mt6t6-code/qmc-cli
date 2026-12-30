@@ -22,6 +22,7 @@ func historyReportOf(t *testing.T, output string) map[string]any {
 // 参数真的传到 schedule 包、输出与退出码符合预期，并且只动隔离目录里的 runs.data。
 func TestRunScheduleAutomationFlagTransport(t *testing.T) {
 	emptyEnv(t)
+	t.Setenv("QMC_PHONE", "account-a")
 
 	stdout, stderr := captureBoth(t, func() { run([]string{"schedule", "history", "--json"}) })
 	report := historyReportOf(t, stdout)
@@ -91,16 +92,20 @@ func TestRunScheduleAutomationFlagTransport(t *testing.T) {
 // 不提交、不通知；规则库对演练同样生效。
 func TestRunAutoCompatEntryRecordsRun(t *testing.T) {
 	emptyEnv(t)
+	t.Setenv("QMC_PHONE", "account-a")
 	var code int
 	var stdout string
+	if run([]string{"schedule", "pause", "--today"}) != 0 {
+		t.Fatal("pause")
+	}
 	captureBoth(t, func() { code = run([]string{"auto", "--dry-run", "--no-delay"}) })
-	// 空配置没有凭据：演练走到「未登录」以失败收尾，但绝不提交。
-	if code != 1 {
+	// 全天暂停与星期、时区和截止时刻无关。
+	if code != 0 {
 		t.Fatalf("兼容入口演练退出码 %d", code)
 	}
 	runs := historyReportOf(t, stdoutOf(t, []string{"schedule", "history", "--last", "--json"}))["runs"].([]any)
-	if len(runs) != 1 || runs[0].(map[string]any)["status"] != "failed" || runs[0].(map[string]any)["version"] != "dev" {
-		t.Fatalf("兼容入口应记下未登录的执行：%v", runs)
+	if len(runs) != 1 || runs[0].(map[string]any)["status"] != "skipped" || runs[0].(map[string]any)["version"] != "dev" {
+		t.Fatalf("兼容入口应记下暂停的执行：%v", runs)
 	}
 	captureBoth(t, func() { code = run([]string{"schedule", "pause", "--today"}) })
 	if code != 0 {
