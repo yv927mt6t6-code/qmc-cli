@@ -125,12 +125,20 @@ func run(args []string) int {
 	log.VerboseEnabled = set.verboseEnabled()
 
 	options := set.options()
+	// 标准库不区分「没给」与「给了零值」，这里补一个标记，
+	// 让 --days 0 不会被当成省略了 --days。
+	flags.Visit(func(item *flag.Flag) {
+		if item.Name == "days" {
+			options.DaysSet = true
+		}
+	})
 	remaining := positional
 	if command == "att request" && (len(remaining) != 0 || !validReapplyArgs(input, flags, options)) {
 		fmt.Fprintln(os.Stderr, "补卡参数错误：检查重复参数、日期及月度与单日选项，未提交")
 		return 2
 	}
-	if (command == "att auto" || command == "att checkin" || command == "notify-test" || command == "mcp-serve") && len(remaining) > 0 {
+	if (command == "att auto" || command == "att checkin" || command == "att anomalies" || command == "att report" ||
+		command == "att calendar" || command == "att export" || command == "notify-test" || command == "mcp-serve") && len(remaining) > 0 {
 		fmt.Fprintln(os.Stderr, "参数错误：该命令不接受位置参数")
 		return 2
 	}
@@ -184,6 +192,18 @@ func run(args []string) int {
 
 	case "att request":
 		return cli.RunReapply(cfg, options)
+
+	case "att anomalies":
+		return cli.RunAnomalies(cfg, options)
+
+	case "att report":
+		return cli.RunReport(cfg, options)
+
+	case "att calendar":
+		return cli.RunCalendar(cfg, options)
+
+	case "att export":
+		return cli.RunExport(cfg, options)
 
 	case "contacts":
 		return cli.RunContacts(cfg, options)
@@ -286,6 +306,10 @@ func usageTo(writer io.Writer) {
   qmc doctor          检查凭据还能不能用
   qmc att             看个人月度考勤统计（--month 2026-12 指定月份，省略为当前月）
   qmc att history     按日看最近考勤记录（--days 7，--json 结构化输出）
+  qmc att anomalies   检查缺卡等异常，只在终端提醒（--month 2026-12 或 --days 7，不推送、不补卡）
+  qmc att report      时段考勤报表：应出勤、缺卡、跨度与超长天数（默认当月，--week / --year / --compare）
+  qmc att calendar    月历（带状态图例，--no-color，--json）
+  qmc att export      导出逐场次考勤记录（--format csv|json，只含考勤必需字段）
   qmc att status      查今天的签到记录
   qmc att list        列出可签到的考勤点
   qmc contacts         看联系人部门树（--dept 看某个部门，--search 搜人，--lookup-phone 按手机号精确反查）
@@ -332,6 +356,10 @@ func attUsageTo(writer io.Writer) {
   qmc att list       列出可签到的考勤点
   qmc att checkin    在指定考勤点手动签到
   qmc att history    按日看最近考勤记录（--days 7）
+  qmc att anomalies  检查缺卡等异常并提醒（--month 或 --days；不推送、不补卡）
+  qmc att report     时段考勤报表（默认当月；--week、--year、--compare、--deduct）
+  qmc att calendar   月历与状态图例（--month、--no-color、--json）
+  qmc att export     导出 CSV / JSON（--month、--days、--week、--year、--format）
   qmc att request    补卡申请（月度联网预检与申请、单日离线演练）
 
 用法：

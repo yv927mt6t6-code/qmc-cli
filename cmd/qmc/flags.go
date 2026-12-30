@@ -21,10 +21,10 @@ var knownCommands = []string{
 	"web-serve",
 }
 
-// attCommands 是 qmc att 下的子命令，顺序按用途排。
+// attCommands 是 qmc att 下的子命令，顺序按用途排（后半是本地考勤分析）。
 // 这五条原来是顶层命令（auto / status / list / checkin / reapply），现在统一挂在 att 下面；
 // 不带子命令的裸 qmc att 仍然是个人月度考勤统计。
-var attCommands = []string{"auto", "status", "list", "checkin", "history", "request"}
+var attCommands = []string{"auto", "status", "list", "checkin", "history", "request", "anomalies", "report", "calendar", "export"}
 
 // movedCommands 记着搬进 qmc att 的老命令：老入口不再执行业务，
 // 只告诉用户该敲哪条新命令（参数原样照抄）。
@@ -141,6 +141,13 @@ type flagSet struct {
 	scheduleTo       *string
 	scheduleShift    *string
 	scheduleReason   *string
+	// 以下是考勤分析（anomalies / report / calendar / export）用的开关。
+	week    *string
+	year    *string
+	compare *bool
+	deduct  *int
+	noColor *bool
+	format  *string
 }
 
 // newFlagSet 按子命令注册 flag。
@@ -218,6 +225,39 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 	case "att history":
 		set.days = flags.Int("days", 7, "回看最近几天，1-31")
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "att anomalies":
+		set.month = flags.String("month", "", "检查哪个月（YYYY-MM；省略且没有 --days 时为当前月）")
+		set.days = flags.Int("days", 0, "检查截至今天的最近几天，1-31（与 --month 互斥）")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "att report":
+		set.month = flags.String("month", "", "统计哪个月（YYYY-MM；省略时为当前月）")
+		set.week = flags.String("week", "", "统计这个日期所在的周一到周日（YYYY-MM-DD）")
+		set.year = flags.String("year", "", "统计哪一年（YYYY）")
+		set.compare = flags.Bool("compare", false, "同时对比上一个同类型区间（上月 / 上周 / 去年）")
+		set.deduct = flags.Int("deduct", 0, "净时长估算：每个有效配对日扣除的休息分钟数（不小于 0，默认不扣）")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "att calendar":
+		set.month = flags.String("month", "", "看哪个月的月历（YYYY-MM，省略为当前月）")
+		set.noColor = flags.Bool("no-color", false, "月历不使用颜色")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "att export":
+		set.month = flags.String("month", "", "导出哪个月（YYYY-MM；省略时为当前月）")
+		set.days = flags.Int("days", 0, "导出截至今天的最近几天，1-31")
+		set.week = flags.String("week", "", "导出这个日期所在的周一到周日（YYYY-MM-DD）")
+		set.year = flags.String("year", "", "导出哪一年（YYYY）")
+		set.format = flags.String("format", "csv", "导出格式：csv 或 json")
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
@@ -407,6 +447,24 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.submit != nil {
 		options.Submit = *s.submit
+	}
+	if s.week != nil {
+		options.Week = *s.week
+	}
+	if s.year != nil {
+		options.Year = *s.year
+	}
+	if s.compare != nil {
+		options.Compare = *s.compare
+	}
+	if s.deduct != nil {
+		options.Deduct = *s.deduct
+	}
+	if s.noColor != nil {
+		options.NoColor = *s.noColor
+	}
+	if s.format != nil {
+		options.Format = *s.format
 	}
 	return options
 }
