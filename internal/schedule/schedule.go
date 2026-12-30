@@ -69,6 +69,7 @@ type Options struct {
 	Force bool
 	// 以下是自动化管理用的参数（history / next / pause / resume / rules）。
 	Days     int
+	DaysSet  bool
 	JSON     bool
 	Last     bool
 	Failed   bool
@@ -111,7 +112,7 @@ func Command(cfg *config.Config, action string, options Options) int {
 		return runAutomation(cfg, action, options)
 	}
 	// 旧的五个子命令不认自动化的参数，给了就是敲错了。
-	if options.Days != 0 || options.JSON || options.Last || options.Failed || options.Today || options.Tomorrow ||
+	if options.DaysSet || options.Days != 0 || options.JSON || options.Last || options.Failed || options.Today || options.Tomorrow ||
 		strings.TrimSpace(options.From) != "" || strings.TrimSpace(options.To) != "" ||
 		strings.TrimSpace(options.Shift) != "" || strings.TrimSpace(options.Reason) != "" {
 		fmt.Println("--days / --json / --last / --failed / --today / --tomorrow / --from / --to / --shift / --reason 只用于 qmc schedule history、next、pause、resume、rules")

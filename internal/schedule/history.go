@@ -11,9 +11,6 @@ import (
 // HistoryUsage 是 qmc schedule history 的用法。
 const HistoryUsage = "用法：qmc schedule history [--days N] [--last] [--failed] [--json]（默认最近 7 天）"
 
-// historyDaysDefault 是不写 --days 时回看的天数。
-const historyDaysDefault = 7
-
 // historyNote 说明记录的边界：只记本机自动签到，不倒推旧数据，不是服务端考勤记录。
 const historyNote = "只记录本机 qmc att auto / qmc auto 的执行，保存在 .env 旁的 runs.data；" +
 	"升级前的执行不会倒推，没有记录不等于当时未启动。服务端考勤记录请用 qmc att history。"
@@ -55,7 +52,7 @@ type historyReport struct {
 func runHistory(cfg *config.Config, options Options) int {
 	days := options.Days
 	if days == 0 {
-		days = historyDaysDefault
+		days = config.DefaultRunHistoryDays
 	}
 	now := automationNow()
 	store, code := openAutomationStore(cfg, options)
@@ -88,7 +85,9 @@ func runHistory(cfg *config.Config, options Options) int {
 		})
 	}
 	if options.JSON {
-		automationJSON(report)
+		if err := automationJSON(report); err != nil {
+			return 1
+		}
 		return 0
 	}
 	printHistoryText(report)
@@ -143,6 +142,9 @@ func printHistoryText(report historyReport) {
 		fmt.Println()
 		switch run.Status {
 		case runstore.StatusSuccess, runstore.StatusUnconfirmed, runstore.StatusFailed:
+			if run.Status != runstore.StatusSuccess && run.Reason != "" {
+				fmt.Printf("     原因 %s\n", run.Reason)
+			}
 			fmt.Printf("     提交 %s · 复查 %s · 通知 %s\n", orDash(run.Submit), orDash(run.Review), orDash(run.Notify))
 		default:
 			fmt.Printf("     原因 %s · 通知 %s\n", orDash(run.Reason), orDash(run.Notify))

@@ -134,9 +134,9 @@ func TestReapplyPreviewDoesNotRenewToken(t *testing.T) {
 		t.Fatal("token 失效时不应创建月度客户端")
 		return nil
 	}
-	server.loginForToken = func(context.Context, *config.Config) (string, error) {
+	server.loginForToken = func(context.Context, *config.Config) (string, string, error) {
 		t.Fatal("月度预检不应自动登录或续期")
-		return "", nil
+		return "", "", nil
 	}
 	code, body := postJSONToMux(t, server.Handler(), "/api/reapply-preview", `{"month":"2026-11","reason":"示例理由"}`)
 	if code != http.StatusUnauthorized || !strings.Contains(body, "未登录") {

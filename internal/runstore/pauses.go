@@ -75,38 +75,54 @@ func ValidatePauseReason(reason string) error {
 // AddPause 新增一条暂停规则；已有完全相同的规则时不重复写入（created 为 false）。
 // 写入前顺手清掉已经到期的规则。
 func (s *Store) AddPause(account string, rule PauseRule, today string) (id int64, created bool, err error) {
-	if err := s.prunePauses(account, today); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return 0, false, err
 	}
-	rule.Reason = strings.TrimSpace(rule.Reason)
-	var existing int64
-	err = s.db.QueryRow(`SELECT id FROM pauses WHERE account = ? AND from_day = ? AND to_day = ? AND shift = ?`,
-		account, rule.From, rule.To, rule.Shift).Scan(&existing)
-	if err == nil {
-		return existing, false, nil
+	defer tx.Rollback()
+	if err = prunePauses(tx, account, today); err != nil {
+		return 0, false, err
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, false, fmt.Errorf("读取暂停规则失败: %w", err)
-	}
-	result, err := s.db.Exec(`INSERT INTO pauses (account, from_day, to_day, shift, reason, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, account, rule.From, rule.To, rule.Shift, rule.Reason, formatTime(rule.CreatedAt))
+	result, err := tx.Exec(`INSERT INTO pauses (account,from_day,to_day,shift,reason,created_at)
+        VALUES(?,?,?,?,?,?) ON CONFLICT(account,from_day,to_day,shift) DO NOTHING`,
+		account, rule.From, rule.To, rule.Shift, strings.TrimSpace(rule.Reason), formatTime(rule.CreatedAt))
 	if err != nil {
 		return 0, false, fmt.Errorf("写入暂停规则失败: %w", err)
 	}
-	id, err = result.LastInsertId()
+	changed, err := result.RowsAffected()
 	if err != nil {
-		return 0, false, fmt.Errorf("读取暂停规则编号失败: %w", err)
+		return 0, false, err
 	}
-	return id, true, nil
+	if err = tx.QueryRow("SELECT id FROM pauses WHERE account=? AND from_day=? AND to_day=? AND shift=?", account, rule.From, rule.To, rule.Shift).Scan(&id); err != nil {
+		return 0, false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, false, err
+	}
+	return id, changed == 1, nil
 }
 
 // ListPauses 返回账号尚未到期的暂停规则，按开始日期排序。
 // 到期（结束日期早于 today）的规则顺手删掉，所以不需要手动清理。
 func (s *Store) ListPauses(account, today string) ([]PauseRule, error) {
-	if err := s.prunePauses(account, today); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT id, from_day, to_day, shift, reason, created_at
+	defer tx.Rollback()
+	rules, err := listPauses(tx, account, today)
+	if err != nil {
+		return nil, err
+	}
+	return rules, tx.Commit()
+}
+
+// 先执行写语句取得写锁，随后读取和拆分的规则不会在事务中途失效。
+func listPauses(tx *sql.Tx, account, today string) ([]PauseRule, error) {
+	if err := prunePauses(tx, account, today); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(`SELECT id, from_day, to_day, shift, reason, created_at
 		FROM pauses WHERE account = ? ORDER BY from_day, shift, id`, account)
 	if err != nil {
 		return nil, fmt.Errorf("读取暂停规则失败: %w", err)
@@ -148,15 +164,15 @@ func MatchingPauses(rules []PauseRule, date string, shift int) []PauseRule {
 //
 // today 用来顺手清理已到期的规则。
 func (s *Store) Resume(account, from, to string, shift int, today string) (int, error) {
-	rules, err := s.ListPauses(account, today)
-	if err != nil {
-		return 0, err
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, fmt.Errorf("开启事务失败: %w", err)
 	}
 	defer tx.Rollback()
+	rules, err := listPauses(tx, account, today)
+	if err != nil {
+		return 0, err
+	}
 	removed := 0
 	for _, rule := range rules {
 		if rule.From > to || rule.To < from {
@@ -195,7 +211,7 @@ func (s *Store) Resume(account, from, to string, shift int, today string) (int, 
 				continue
 			}
 			if _, err := tx.Exec(`INSERT INTO pauses (account, from_day, to_day, shift, reason, created_at)
-				VALUES (?, ?, ?, ?, ?, ?)`, account, piece.from, piece.to, piece.shift, rule.Reason, formatTime(rule.CreatedAt)); err != nil {
+				VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(account,from_day,to_day,shift) DO NOTHING`, account, piece.from, piece.to, piece.shift, rule.Reason, formatTime(rule.CreatedAt)); err != nil {
 				return 0, fmt.Errorf("收窄暂停规则失败: %w", err)
 			}
 		}
@@ -214,8 +230,8 @@ type pausePiece struct {
 }
 
 // prunePauses 删除结束日期早于 today 的规则：到期自动失效。
-func (s *Store) prunePauses(account, today string) error {
-	if _, err := s.db.Exec(`DELETE FROM pauses WHERE account = ? AND to_day < ?`, account, today); err != nil {
+func prunePauses(tx *sql.Tx, account, today string) error {
+	if _, err := tx.Exec(`DELETE FROM pauses WHERE account = ? AND to_day < ?`, account, today); err != nil {
 		return fmt.Errorf("清理到期暂停规则失败: %w", err)
 	}
 	return nil

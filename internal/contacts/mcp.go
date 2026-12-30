@@ -69,7 +69,7 @@ func QueryMCP(cfg *config.Config, params QueryParams, sync SyncFunc) (map[string
 		return nil, fmt.Errorf("打开联系人数据失败: %w", err)
 	}
 	defer reader.Close()
-	snapshot, err := reader.Load()
+	snapshot, err := reader.LoadFor(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("读取联系人数据失败: %w", err)
 	}

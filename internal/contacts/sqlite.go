@@ -2,8 +2,11 @@ package contacts
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -21,32 +24,34 @@ type FetchUserDetailFunc func(contactID string) (*UserDetail, error)
 
 // Store persists contacts and department tree in a SQLite file.
 type Store struct {
-	db *sql.DB
+	db  *sql.DB
+	now func() time.Time
 }
 
 // OpenStore opens (or creates) the contacts.data SQLite database next to envFile.
 func OpenStore(envFile string) (*Store, error) {
+	return openStore(context.Background(), envFile)
+}
+
+func database(path, mode string) (*sql.DB, error) {
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=" + mode + "&_pragma=busy_timeout(5000)"}
+	return sql.Open("sqlite", uri.String())
+}
+
+func openStore(ctx context.Context, envFile string) (*Store, error) {
 	dir := filepath.Dir(envFile)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("创建联系人数据库目录失败: %w", err)
 	}
 	path := filepath.Join(dir, "contacts.data")
-	db, err := sql.Open("sqlite", path)
+	db, err := database(path, "rwc")
 	if err != nil {
 		return nil, fmt.Errorf("打开联系人数据库失败: %w", err)
 	}
-	store := &Store{db: db}
-	if err := store.migrate(); err != nil {
-		_ = db.Close()
+	store := &Store{db: db, now: time.Now}
+	if err := store.migrate(ctx); err != nil {
+		db.Close()
 		return nil, fmt.Errorf("初始化联系人数据库失败: %w", err)
-	}
-	if err := store.migratePhoneLookupTable(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	if err := store.migrateSyncMeta(); err != nil {
-		_ = db.Close()
-		return nil, err
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		_ = db.Close()
@@ -72,87 +77,8 @@ func (s *Store) ReplaceAll(contacts []Contact, departments []Department, members
 		return fmt.Errorf("开启联系人事务失败: %w", err)
 	}
 	defer tx.Rollback()
-	if err = execute(tx, `DELETE FROM contact_members`); err != nil {
+	if err := replaceAllTx(ctx, tx, contacts, departments, memberships); err != nil {
 		return err
-	}
-	if err = execute(tx, `DELETE FROM contacts`); err != nil {
-		return err
-	}
-	if err = execute(tx, `DELETE FROM departments`); err != nil {
-		return err
-	}
-
-	insertContact, err := tx.PrepareContext(ctx, `INSERT INTO contacts (
-		contact_id, user_name, contact_name, phone_number, head_photo,
-		relation, source, mute, pinned, encrypt_flag, synced_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("准备联系人插入失败: %w", err)
-	}
-	defer insertContact.Close()
-	now := time.Now().UTC()
-	known := make(map[string]bool, len(contacts))
-	for _, item := range contacts {
-		known[item.ContactID] = true
-		if _, err = insertContact.ExecContext(ctx, item.ContactID, item.UserName, item.ContactName,
-			item.PhoneNumber, item.HeadPhoto, item.Relation, item.Source, item.Mute, item.Pinned,
-			item.EncryptFlag, now); err != nil {
-			return fmt.Errorf("写入联系人失败: %w", err)
-		}
-	}
-
-	if _, err = tx.ExecContext(ctx, `INSERT INTO contact_phones (user_id, phone_number, resolved_at)
-SELECT contact_id, phone_number, ? FROM contacts WHERE TRIM(phone_number) != ''
-ON CONFLICT(user_id) DO UPDATE SET phone_number=excluded.phone_number, resolved_at=excluded.resolved_at`, now); err != nil {
-		return fmt.Errorf("更新联系人手机号失败: %w", err)
-	}
-
-	insertDepartment, err := tx.PrepareContext(ctx, `INSERT INTO departments (
-		department_id, parent_id, department_name
-	) VALUES (?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("准备部门插入失败: %w", err)
-	}
-	defer insertDepartment.Close()
-	for _, item := range departments {
-		if _, err = insertDepartment.ExecContext(ctx, item.DepartmentID, item.ParentID, item.DepartmentName); err != nil {
-			return fmt.Errorf("写入部门失败: %w", err)
-		}
-	}
-
-	insertMember, err := tx.PrepareContext(ctx, `INSERT INTO contact_members (
-		contact_id, department_id, department_name
-	) VALUES (?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("准备部门关系插入失败: %w", err)
-	}
-	defer insertMember.Close()
-	// 一个人可以属于多个部门，所以一个 contact_id 对应一组部门关系。
-	// 同一对 (contact_id, department_id) 只写一行；contacts 里没有的
-	// contact_id 一律不写，contact_members 不会出现悬空外键。
-	contactIDs := make([]string, 0, len(memberships))
-	for contactID := range memberships {
-		contactIDs = append(contactIDs, contactID)
-	}
-	sort.Strings(contactIDs)
-	written := make(map[string]bool, len(contactIDs))
-	for _, contactID := range contactIDs {
-		if !known[contactID] {
-			continue
-		}
-		for _, membership := range memberships[contactID] {
-			if membership.DepartmentID == "" {
-				continue
-			}
-			pair := contactID + "\x00" + membership.DepartmentID
-			if written[pair] {
-				continue
-			}
-			written[pair] = true
-			if _, err = insertMember.ExecContext(ctx, contactID, membership.DepartmentID, membership.DepartmentName); err != nil {
-				return fmt.Errorf("写入部门关系失败: %w", err)
-			}
-		}
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("提交联系人事务失败: %w", err)
@@ -175,15 +101,22 @@ func (s *Store) Count() (int, int, int, error) {
 	return contactCount, departmentCount, memberCount, nil
 }
 
-func execute(tx *sql.Tx, statement string) error {
-	_, err := tx.Exec(statement)
+func (s *Store) migrate(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("清空联系人表失败: %w", err)
+		return err
 	}
-	return nil
-}
-
-func (s *Store) migrate() error {
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > 1 {
+		return errors.New("通讯录版本过新")
+	}
+	if version == 1 {
+		return nil
+	}
 	statements := []string{
 		`CREATE TABLE IF NOT EXISTS contacts (
 			contact_id VARCHAR PRIMARY KEY,
@@ -214,12 +147,20 @@ func (s *Store) migrate() error {
 			resolved_at TIMESTAMPTZ
 		)`,
 	}
-	for _, statement := range statements {
-		if _, err := s.db.Exec(statement); err != nil {
-			return fmt.Errorf("创建联系人表失败: %w", err)
+	for _, statement := range append(statements, syncMetaStatements...) {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return err
 		}
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `INSERT INTO contact_phones(user_id,phone_number,resolved_at)
+        SELECT contact_id,phone_number,? FROM contacts WHERE TRIM(phone_number)!=''
+        ON CONFLICT(user_id) DO NOTHING`, formatTime(s.now())); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "PRAGMA user_version=1"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetConfirmedSync 用一个事务完成本轮同步的全部落库：
@@ -229,40 +170,50 @@ func (s *Store) migrate() error {
 //  3. 清掉本轮确认移出人员的号码；
 //  4. 整表重建联系人、部门与关系（保留仍在通讯录人员的号码）；
 //  5. 记本轮同步、写基线快照、算与上一轮的差异；
-//  6. 按最小留存清理历史轮次、快照、差异与墓碑。
+//  6. 按最小留存清理历史轮次、快照、差异。
 //
 // 任何一步失败都整体回滚：contacts.data 里不会出现「换了人却没清号」
 // 或「写了基线却没写联系人」的半成品状态。
 func (s *Store) SetConfirmedSync(identity Identity, contacts []Contact, departments []Department,
 	memberships map[string][]Membership, startedAt time.Time) (Diff, SyncResult, error) {
+	return s.SetConfirmedSyncContext(context.Background(), identity, contacts, departments, memberships, startedAt)
+}
+
+var errStale = errors.New("通讯录已更新或清理，请重新查询")
+
+func (s *Store) SetConfirmedSyncContext(ctx context.Context, identity Identity, contacts []Contact, departments []Department,
+	memberships map[string][]Membership, startedAt time.Time) (Diff, SyncResult, error) {
 	result := SyncResult{}
 	diff := Diff{}
-	if identity.OrgID == "" {
-		orgID := orgIDOf(departments)
-		if orgID == "" {
-			return diff, result, ErrUnknownIdentity
-		}
-		identity.OrgID = orgID
+	identity, err := validateDirectory(identity, contacts, departments, memberships)
+	if err != nil {
+		return diff, result, err
 	}
-	if !identity.Known() {
-		return diff, result, ErrUnknownIdentity
-	}
-	// 异常空结果：整份通讯录一个人都没有，多半是分页没取完或接口坏了。
-	// 它不是「通讯录真的空了」，所以不能覆盖上一轮可信基线，也不建基线。
-	if len(contacts) == 0 {
-		return diff, result, ErrEmptyDirectory
-	}
-
-	ctx := context.Background()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return diff, result, fmt.Errorf("开启同步事务失败: %w", err)
 	}
 	defer tx.Rollback()
-	finishedAt := time.Now().UTC()
-
-	if err = pruneLeftPhones(ctx, tx, contacts); err != nil {
+	var last, account, org string
+	err = tx.QueryRowContext(ctx, "SELECT started_at,account,org_id FROM contact_sync_runs ORDER BY id DESC LIMIT 1").Scan(&last, &account, &org)
+	if err != nil && err != sql.ErrNoRows {
 		return diff, result, err
+	}
+	if account != "" && account != identity.Account {
+		return diff, result, ErrUnknownIdentity
+	}
+	if startedAt.Before(parseTime(last)) {
+		return diff, result, errStale
+	}
+	// 老库没有轮次，必须从原树核实号码归属。组织切换时原子更换当前目录。
+	oldRoot, err := currentRoot(ctx, tx)
+	if err != nil {
+		return diff, result, err
+	}
+	if oldRoot != identity.OrgID || org != "" && org != identity.OrgID {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM contact_phones"); err != nil {
+			return diff, result, err
+		}
 	}
 	if err = replaceAllTx(ctx, tx, contacts, departments, memberships); err != nil {
 		return diff, result, err
@@ -271,8 +222,16 @@ func (s *Store) SetConfirmedSync(identity Identity, contacts []Contact, departme
 	if err != nil {
 		return diff, result, err
 	}
-	runID, err := writeRun(ctx, tx, identity, startedAt, finishedAt,
-		contactCount, departmentCount, memberCount, 0)
+	removed, err := tx.ExecContext(ctx, `DELETE FROM contact_phones WHERE NOT EXISTS (SELECT 1 FROM contacts WHERE contact_id=user_id)`)
+	if err != nil {
+		return diff, result, err
+	}
+	pruned, err := removed.RowsAffected()
+	if err != nil {
+		return diff, result, err
+	}
+	runID, err := writeRun(ctx, tx, identity, startedAt, time.Time{},
+		contactCount, departmentCount, memberCount, int(pruned))
 	if err != nil {
 		return diff, result, err
 	}
@@ -285,11 +244,21 @@ func (s *Store) SetConfirmedSync(identity Identity, contacts []Contact, departme
 	if err != nil {
 		return diff, result, err
 	}
-	diff, err = writeDiff(ctx, tx, identity, previousRun, runID, finishedAt, people, tree)
+	diff, err = writeDiff(ctx, tx, identity, previousRun, runID, people, tree)
 	if err != nil {
 		return diff, result, err
 	}
 	if err = pruneRetention(ctx, tx, identity); err != nil {
+		return diff, result, err
+	}
+	diff.FinishedAt = formatTime(s.now())
+	if _, err = tx.ExecContext(ctx, "UPDATE contact_sync_runs SET finished_at=? WHERE id=?", diff.FinishedAt, runID); err != nil {
+		return diff, result, err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE contact_diffs SET created_at=? WHERE to_run_id=?", diff.FinishedAt, runID); err != nil {
+		return diff, result, err
+	}
+	if err = ctx.Err(); err != nil {
 		return diff, result, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -299,47 +268,23 @@ func (s *Store) SetConfirmedSync(identity Identity, contacts []Contact, departme
 	return diff, result, nil
 }
 
-// pruneLeftPhones 清掉本轮确认移出人员的号码；仍在通讯录的人不动。
-func pruneLeftPhones(ctx context.Context, tx executor, contacts []Contact) error {
-	rows, err := tx.QueryContext(ctx, `SELECT user_id FROM contact_phones`)
-	if err != nil {
-		return fmt.Errorf("读取手机号缓存失败: %w", err)
+func currentRoot(ctx context.Context, tx executor) (string, error) {
+	var count int
+	var root string
+	err := tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(min(department_id),'') FROM departments WHERE COALESCE(parent_id,'')=''`).Scan(&count, &root)
+	if count != 1 {
+		return "", err
 	}
-	defer rows.Close()
-	left := []string{}
-	for rows.Next() {
-		var contactID string
-		if err := rows.Scan(&contactID); err != nil {
-			return fmt.Errorf("读取手机号缓存失败: %w", err)
-		}
-		left = append(left, contactID)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("读取手机号缓存失败: %w", err)
-	}
-	rows.Close()
-	if len(left) == 0 {
-		return nil
-	}
-	current := make(map[string]bool, len(contacts))
-	for _, contact := range contacts {
-		current[contact.ContactID] = true
-	}
-	for _, contactID := range left {
-		if current[contactID] {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM contact_phones WHERE user_id = ?`, contactID); err != nil {
-			return fmt.Errorf("清理移出人员手机号失败: %w", err)
-		}
-	}
-	return nil
+	return root, err
 }
 
 // replaceAllTx 在一个事务里整表重建联系人、部门与关系，
 // 保留仍在通讯录人员的已缓存号码。
 func replaceAllTx(ctx context.Context, tx executor, contacts []Contact, departments []Department,
 	memberships map[string][]Membership) error {
+	if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO contact_revision(id,revision) VALUES(1,?)", rand.Text()); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM contact_members`); err != nil {
 		return fmt.Errorf("清空联系人关系失败: %w", err)
 	}
@@ -444,10 +389,14 @@ func snapshotPeopleOf(contacts []Contact, memberships map[string][]Membership) [
 		if name == "" {
 			name = contact.ContactID
 		}
+		links := make([]Membership, 0, len(memberships[contact.ContactID]))
+		for _, m := range memberships[contact.ContactID] {
+			links = append(links, Membership{DepartmentID: safeLabel(m.DepartmentID), DepartmentName: safeLabel(m.DepartmentName)})
+		}
 		people = append(people, snapshotPerson{
-			ContactID:   contact.ContactID,
-			DisplayName: name,
-			Departments: memberships[contact.ContactID],
+			ContactID:   safeLabel(contact.ContactID),
+			DisplayName: safeLabel(name),
+			Departments: links,
 		})
 	}
 	sort.SliceStable(people, func(left, right int) bool {
@@ -464,36 +413,15 @@ func snapshotDepartmentsOf(departments []Department) []snapshotDepartment {
 	tree := make([]snapshotDepartment, 0, len(departments))
 	for _, department := range departments {
 		tree = append(tree, snapshotDepartment{
-			DepartmentID:   department.DepartmentID,
-			ParentID:       department.ParentID,
-			DepartmentName: department.DepartmentName,
+			DepartmentID:   safeLabel(department.DepartmentID),
+			ParentID:       safeLabel(department.ParentID),
+			DepartmentName: safeLabel(department.DepartmentName),
 		})
 	}
 	sort.SliceStable(tree, func(left, right int) bool {
 		return tree[left].DepartmentID < tree[right].DepartmentID
 	})
 	return tree
-}
-
-func (s *Store) migratePhoneLookupTable() error {
-	if _, err := s.db.Exec(`INSERT INTO contact_phones (user_id, phone_number, resolved_at)
-		SELECT contact_id, phone_number, ?
-		FROM contacts
-		WHERE phone_number IS NOT NULL AND phone_number != ''
-		ON CONFLICT(user_id) DO NOTHING`, time.Now().UTC()); err != nil {
-		return fmt.Errorf("迁移联系人手机号失败: %w", err)
-	}
-	return nil
-}
-
-// migrateSyncMeta 建同步元数据的表；老库直接补表，不动已有数据。
-func (s *Store) migrateSyncMeta() error {
-	for _, statement := range syncMetaStatements {
-		if _, err := s.db.Exec(statement); err != nil {
-			return fmt.Errorf("创建同步元数据表失败: %w", err)
-		}
-	}
-	return nil
 }
 
 // DataPath returns the database path derived from an env file.
@@ -507,15 +435,89 @@ func (s *Store) SavePhoneNumber(contactID, phone string) error {
 	if contactID == "" || phone == "" {
 		return nil
 	}
-	_, err := s.db.Exec(`INSERT INTO contact_phones (user_id, phone_number, resolved_at)
-		VALUES (?, ?, ?)
-		ON CONFLICT(user_id) DO UPDATE SET
-			phone_number = excluded.phone_number,
-			resolved_at = excluded.resolved_at`, contactID, phone, time.Now().UTC())
+	return s.savePhone(contactID, phone, "")
+}
+
+func (s *Store) savePhone(id, phone, revision string) error {
+	query := `INSERT INTO contact_phones(user_id,phone_number,resolved_at)
+        SELECT contact_id,?,? FROM contacts WHERE contact_id=?`
+	args := []any{phone, formatTime(time.Now()), id}
+	if revision != "" {
+		query += " AND EXISTS (SELECT 1 FROM contact_revision WHERE id=1 AND revision=?)"
+		args = append(args, revision)
+	}
+	result, err := s.db.Exec(query+" ON CONFLICT(user_id) DO UPDATE SET phone_number=excluded.phone_number,resolved_at=excluded.resolved_at", args...)
 	if err != nil {
 		return fmt.Errorf("保存手机号失败: %w", err)
 	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errStale
+	}
 	return nil
+}
+
+func directoryRevision(tx *sql.Tx, cfg *config.Config) (string, error) {
+	if cfg != nil {
+		meta, err := tableExists(tx, "contact_sync_runs")
+		if err != nil {
+			return "", err
+		}
+		if meta {
+			var account, org string
+			err = tx.QueryRow("SELECT account,org_id FROM contact_sync_runs ORDER BY id DESC LIMIT 1").Scan(&account, &org)
+			if err != nil && err != sql.ErrNoRows {
+				return "", err
+			}
+			if err == nil && (!cfg.HasAccount() || account != cfg.AccountKey() || org != cfg.OrgID) {
+				return "", ErrUnknownIdentity
+			}
+		}
+	}
+	exists, err := tableExists(tx, "contact_revision")
+	if err != nil || !exists {
+		return "", err
+	}
+	var rev string
+	err = tx.QueryRow("SELECT revision FROM contact_revision WHERE id=1").Scan(&rev)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return rev, err
+}
+
+func openExisting(file string) (*Store, error) {
+	db, err := database(DataPath(file), "rw")
+	if err != nil {
+		return nil, err
+	}
+	return &Store{db: db, now: time.Now}, nil
+}
+
+// 详情请求期间不持有锁或数据库连接。只对请求前读到的那一版目录写回。
+func (p Person) ResolvePhoneNumber(detail *UserDetail, cfg *config.Config) (string, error) {
+	phone, err := detailPhone(detail, p.ContactID, cfg.OrgID)
+	if err != nil || phone == "" {
+		return phone, err
+	}
+	if p.revision == "" {
+		return phone, errStale
+	}
+	file := cfg.ContactPath()
+	lock, err := cacheLock(file)
+	if err != nil {
+		return phone, err
+	}
+	defer lock.Close()
+	store, err := openExisting(file)
+	if err != nil {
+		return phone, err
+	}
+	defer store.Close()
+	return phone, store.savePhone(p.ContactID, phone, p.revision)
 }
 
 func detailPhone(detail *UserDetail, contactID, orgID string) (string, error) {
@@ -539,7 +541,12 @@ func ResolvePhoneNumber(detail *UserDetail, contactID string, envFile string) (s
 	if err != nil || phone == "" {
 		return phone, err
 	}
-	store, err := OpenStore(envFile)
+	lock, err := cacheLock(envFile)
+	if err != nil {
+		return phone, err
+	}
+	defer lock.Close()
+	store, err := openExisting(envFile)
 	if err != nil {
 		return phone, fmt.Errorf("打开联系人数据库失败: %w", err)
 	}
@@ -564,11 +571,12 @@ func PreparePhoneBackfill(cfg *config.Config, delay time.Duration, prepare func(
 		return nil, err
 	}
 	defer reader.Close()
-	snapshot, err := reader.Load()
+	snapshot, err := reader.LoadFor(cfg)
 	if err != nil {
 		return nil, err
 	}
 	people := snapshot.PeopleWithoutKnownPhone()
+	original := cfg.Clone()
 	return func() (int, int, error) {
 		if len(people) == 0 {
 			return 0, 0, nil
@@ -580,11 +588,6 @@ func PreparePhoneBackfill(cfg *config.Config, delay time.Duration, prepare func(
 		if err != nil {
 			return 0, 0, err
 		}
-		store, err := OpenStore(path)
-		if err != nil {
-			return 0, 0, err
-		}
-		defer store.Close()
 		saved, failed := 0, 0
 		for index, person := range people {
 			if index > 0 {
@@ -603,7 +606,7 @@ func PreparePhoneBackfill(cfg *config.Config, delay time.Duration, prepare func(
 			if phone == "" {
 				continue
 			}
-			if err := store.SavePhoneNumber(person.ContactID, phone); err != nil {
+			if _, err := person.ResolvePhoneNumber(current, original); err != nil {
 				failed++
 			} else {
 				saved++
@@ -616,7 +619,7 @@ func PreparePhoneBackfill(cfg *config.Config, delay time.Duration, prepare func(
 type DetailFactory func(*config.Config) (FetchUserDetailFunc, error)
 
 func FillMissingPhones(cfg *config.Config, people []Person, prepare DetailFactory) error {
-	return fillMissingPhones(cfg, people, prepare, OpenStore)
+	return fillMissingPhones(cfg, people, prepare, openExisting)
 }
 
 // 一次查询固定使用同一账号和组织。拿到第一个有效号码才开库，缓存不可用仍返回查询结果。
@@ -626,8 +629,7 @@ func fillMissingPhones(cfg *config.Config, people []Person, prepare DetailFactor
 	}
 	path, orgID := cfg.ContactPath(), cfg.OrgID
 	var fetch FetchUserDetailFunc
-	var store *Store
-	opened := false
+	var pending []Person
 	for index, person := range people {
 		if person.PhoneNumber != "" || person.ContactID == "" {
 			continue
@@ -648,16 +650,24 @@ func fillMissingPhones(cfg *config.Config, people []Person, prepare DetailFactor
 			continue
 		}
 		people[index].PhoneNumber = phone
-		if !opened {
-			opened = true
-			store, err = open(path)
-			if err != nil {
-				continue
-			}
-			defer store.Close()
-		}
-		if store != nil {
-			_ = store.SavePhoneNumber(person.ContactID, phone)
+		pending = append(pending, people[index])
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	lock, err := cacheLock(path)
+	if err != nil {
+		return nil
+	}
+	defer lock.Close()
+	store, err := open(path)
+	if err != nil {
+		return nil
+	}
+	defer store.Close()
+	for _, p := range pending {
+		if p.revision != "" {
+			_ = store.savePhone(p.ContactID, p.PhoneNumber, p.revision)
 		}
 	}
 	return nil

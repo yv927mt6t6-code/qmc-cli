@@ -133,6 +133,14 @@ func run(args []string) int {
 		}
 	})
 	remaining := positional
+	if command == "schedule" && len(remaining) != 1 {
+		fmt.Println(schedule.Usage)
+		return 2
+	}
+	if command == "contacts" && (len(remaining) != 0 || !validContactFlags(input, flags, options)) {
+		fmt.Fprintln(os.Stderr, "参数错误：通讯录不接受位置或重复参数，清理请先用 contacts --cache 预览。")
+		return 2
+	}
 	if command == "att request" && (len(remaining) != 0 || !validReapplyArgs(input, flags, options)) {
 		fmt.Fprintln(os.Stderr, "补卡参数错误：检查重复参数、日期及月度与单日选项，未提交")
 		return 2
@@ -224,7 +232,7 @@ func run(args []string) int {
 		}
 		return schedule.Command(cfg, action, schedule.Options{
 			At: options.ScheduleAt, Force: options.ScheduleForce,
-			Days: options.Days, JSON: options.JSONOut, Last: options.ScheduleLast, Failed: options.ScheduleFailed,
+			Days: options.Days, DaysSet: options.DaysSet, JSON: options.JSONOut, Last: options.ScheduleLast, Failed: options.ScheduleFailed,
 			Today: options.ScheduleToday, Tomorrow: options.ScheduleTomorrow,
 			From: options.ScheduleFrom, To: options.ScheduleTo, Shift: options.ScheduleShift, Reason: options.ScheduleReason,
 		})

@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +14,7 @@ import (
 	"qmc-attendance/internal/analysis"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/log"
 )
 
 // analysisNode 造一个需打卡的场次节点，标识与文案都是虚构的。
@@ -303,7 +307,7 @@ func TestRunCalendarTextAndJSON(t *testing.T) {
 		}
 	})
 	if strings.Contains(output, "\x1b") || !strings.Contains(output, "考勤月历（2026-03，截至 2026-03-05）") ||
-		!strings.Contains(output, "图例：") || !strings.Contains(output, "03正 04缺 05正 06") {
+		!strings.Contains(output, "图例：") || !strings.Contains(output, "03正  04缺  05正") {
 		t.Fatalf("月历文本错误：\n%s", output)
 	}
 	t.Logf("月历示例：\n%s", output)
@@ -377,5 +381,52 @@ func TestRunExportCSVAndJSON(t *testing.T) {
 	if result.Label != "2026-03" || result.Start != "2026-03-01" || result.End != "2026-03-05" ||
 		!result.DataComplete || len(result.Items) != 8 || result.Items[0].Shift != "上班" {
 		t.Fatalf("JSON 导出错误：%+v", result)
+	}
+}
+
+// 导出的认证日志必须留在标准错误：标准输出只装格式化数据。
+func TestExportKeepsAuthLogOffStdout(t *testing.T) {
+	originalClock := CensusMonthOf
+	CensusMonthOf = func() time.Time { return analysisNow }
+	t.Cleanup(func() { CensusMonthOf = originalClock })
+	saved := AttendanceHistoryOf
+	AttendanceHistoryOf = func(*api.AttendanceClient, string) ([]any, error) {
+		return reportFixture(t, analysisNow)["2026-03"], nil
+	}
+	t.Cleanup(func() { AttendanceHistoryOf = saved })
+	t.Setenv("QMC_LOG_DIR", t.TempDir())
+	originalToken := AuthEnsureToken
+	AuthEnsureToken = func(*config.Config, bool) (string, error) {
+		log.Info("token 检查：示例续期日志")
+		return "fake-token", nil
+	}
+	t.Cleanup(func() { AuthEnsureToken = originalToken })
+	cfg := &config.Config{Token: "example.invalid"}
+	var stdout, stderr bytes.Buffer
+	log.SetOutput(&stderr)
+	t.Cleanup(func() { log.SetOutput(nil) })
+	old := os.Stdout
+	oldErr := os.Stderr
+	reader, writer, _ := os.Pipe()
+	collected := make(chan string, 1)
+	errCollected := make(chan string, 1)
+	go func() { data, _ := io.ReadAll(reader); collected <- string(data) }()
+	errorReader, errorWriter, _ := os.Pipe()
+	go func() { data, _ := io.ReadAll(errorReader); errCollected <- string(data) }()
+	os.Stdout = writer
+	os.Stderr = errorWriter
+	code := RunExport(cfg, Options{Format: "json", Month: "2026-03", JSONOut: true, NoProbe: true})
+	os.Stdout = old
+	os.Stderr = oldErr
+	_ = writer.Close()
+	_ = errorWriter.Close()
+	stdout.WriteString(<-collected)
+	stderr.WriteString(<-errCollected)
+	var report analysis.Export
+	if code != 0 || json.NewDecoder(&stdout).Decode(&report) != nil || len(report.Items) != 8 {
+		t.Fatalf("导出解析失败 code=%d %q", code, stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "token 检查") {
+		t.Fatalf("认证日志应在标准错误 %q", stderr.String())
 	}
 }

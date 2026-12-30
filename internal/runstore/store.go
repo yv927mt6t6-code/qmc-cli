@@ -61,7 +61,12 @@ func (s *Store) migrate() error {
 	if _, err := s.db.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`
 CREATE TABLE IF NOT EXISTS runs (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	account TEXT NOT NULL,
@@ -91,5 +96,21 @@ CREATE TABLE IF NOT EXISTS pauses (
 );
 CREATE INDEX IF NOT EXISTS pauses_account ON pauses(account, from_day);
 `)
-	return err
+	if err != nil {
+		return err
+	}
+	var version int
+	if err = tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version == 0 {
+		if _, err = tx.Exec(`DELETE FROM pauses WHERE id NOT IN (
+            SELECT min(id) FROM pauses GROUP BY account,from_day,to_day,shift
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS pause_scope ON pauses(account,from_day,to_day,shift);
+        PRAGMA user_version=1;`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

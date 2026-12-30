@@ -258,6 +258,9 @@ func (c *Config) writeEnv(original string) error {
 	if closeErr != nil {
 		return closeErr
 	}
+	if err := os.Chmod(temp.Name(), 0o600); err != nil {
+		return err
+	}
 	return os.Rename(temp.Name(), c.EnvFile)
 }
 

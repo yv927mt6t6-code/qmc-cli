@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,12 @@ import (
 
 // syncContacts 是个变量：测试里换成假的，单元测试不许联网。
 var syncContacts = auth.SyncContacts
+
+// syncContactsWithSelfID 整表重建并按覆盖要求维护 QMC_OWN_CONTACT_ID。
+// 是变量：测试里换成假的，单元测试不许联网也不许写真实配置。
+var syncContactsWithSelfID = func(cfg *config.Config, overwrite bool) (contacts.SyncResult, error) {
+	return auth.SyncContactsContext(context.Background(), cfg, overwrite)
+}
 
 // RunContacts 查联系人数据：默认看部门树概览，
 // --dept 看某个部门的人，--search 按关键字搜人。
@@ -40,6 +47,9 @@ func RunContacts(cfg *config.Config, options Options) int {
 		return 2
 	case options.SyncPhones && (options.Dept != "" || options.Search != "" || options.LookupPhone != "" || options.Refresh):
 		reportContactsProblem(options, "参数错误：--sync-phones 单独运行，补齐本地已有联系人缺失的手机号。")
+		return 2
+	case options.OverwriteOwnID && !options.Refresh:
+		reportContactsProblem(options, "参数错误：--overwrite-own-id 要配合 --refresh 用，只在整表重建后重新识别本人 id。")
 		return 2
 	case options.ContactsStatus && (options.Dept != "" || options.Search != "" || options.LookupPhone != "" || options.Refresh || options.SyncPhones || options.ContactsDiff || options.ContactsCache || options.ContactsConfirmClear):
 		reportContactsProblem(options, "参数错误：--status 单独运行，查看当前账号的同步缓存状态。")
@@ -84,7 +94,7 @@ func RunContacts(cfg *config.Config, options Options) int {
 
 	var refreshed *contacts.SyncResult
 	if options.Refresh {
-		result, err := syncContacts(cfg)
+		result, err := syncContactsWithSelfID(cfg, options.OverwriteOwnID)
 		if err != nil {
 			// 刷新失败就到此为止：不能拿旧数据冒充新数据。
 			reportContactsProblem(options, fmt.Sprintf("刷新联系人失败：%v", err))
@@ -108,7 +118,7 @@ func RunContacts(cfg *config.Config, options Options) int {
 	}
 	defer reader.Close()
 
-	snapshot, err := reader.Load()
+	snapshot, err := reader.LoadFor(cfg)
 	if err != nil {
 		reportContactsProblem(options, fmt.Sprintf("读取联系人数据失败：%v", err))
 		return 1

@@ -22,6 +22,7 @@ import (
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/flow"
+	"qmc-attendance/internal/log"
 	"qmc-attendance/internal/notify"
 	"qmc-attendance/internal/schedule"
 )
@@ -56,7 +57,8 @@ type Server struct {
 	client         func(*config.Config) flow.CheckinClient
 	stateFor       func(context.Context, *config.Config) (map[string]any, error)
 	sendResult     func(*config.Config, notify.Message) bool
-	loginForToken  func(context.Context, *config.Config) (string, error)
+	loginForToken  func(context.Context, *config.Config) (string, string, error)
+	loginSelfWrite func(context.Context, *config.Config, string, bool) error
 	prepareDetails func(context.Context, *config.Config) (contacts.FetchUserDetailFunc, error)
 	directory      directoryScope
 	monthlyClient  func(cfg *config.Config, token string) flow.MonthlyClient
@@ -71,7 +73,11 @@ func NewServer(cfg *config.Config, version string) *Server {
 		client: func(cfg *config.Config) flow.CheckinClient {
 			return api.NewAttendanceClient(cfg.Referer, cfg.Token, flow.APITimeout)
 		},
-		loginForToken:  auth.LoginForTokenContext,
+		loginForToken: auth.LoginForTokenAndTicketContext,
+		loginSelfWrite: func(ctx context.Context, cfg *config.Config, ticket string, overwrite bool) error {
+			_, err := auth.LoginSelfWriter(ctx, cfg, ticket, overwrite)
+			return err
+		},
 		prepareDetails: auth.NewContactDetailsContext,
 		monthlyClient: func(cfg *config.Config, token string) flow.MonthlyClient {
 			return api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
@@ -379,13 +385,20 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	candidate := current.Clone().ForLogin(user, request.Password)
-	loginToken, loginErr := s.loginForToken(r.Context(), &candidate)
+	loginTicket, loginToken, loginErr := s.loginForToken(r.Context(), &candidate)
 	if r.Context().Err() != nil {
 		return
 	}
 	if loginToken == "" || (loginErr != nil && !auth.ContactSyncFailed(loginToken, loginErr)) {
 		writeError(w, http.StatusUnauthorized, "登录失败：账号或密码不对，或服务不可用")
 		return
+	}
+	// 同步成功才认本人并写回；识别失败保持沉默，写回失败只记日志，
+	// 两者都不阻塞登录响应，也不回显凭据。
+	if loginErr == nil && s.loginSelfWrite != nil {
+		if writeErr := s.loginSelfWrite(r.Context(), &candidate, loginTicket, false); writeErr != nil {
+			log.Verbose(fmt.Sprintf("网页登录维护本人联系人 id：%v", writeErr))
+		}
 	}
 	if err := s.saveLogin(&candidate, loginToken); err != nil {
 		writeError(w, http.StatusInternalServerError, "登录成功，但保存 token 失败")
@@ -613,7 +626,7 @@ func (s *Server) ensureToken(ctx context.Context, cfg *config.Config) (*config.C
 	}
 	// 登录会回填组织信息，成功落盘后才能发布到其他请求。
 	candidate := cfg.Clone()
-	newToken, err := s.loginForToken(ctx, candidate)
+	_, newToken, err := s.loginForToken(ctx, candidate)
 	if ctx.Err() != nil {
 		return cfg, false, "请求已取消"
 	}

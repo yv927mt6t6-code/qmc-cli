@@ -56,9 +56,6 @@ func TestContactsStatusReportsCounts(t *testing.T) {
 	cfg := seedSyncedContacts(t, filepath.Join(t.TempDir(), ".env"), "account-a")
 	var code int
 	stdout := captureStdout(t, func() { code = RunContacts(cfg, Options{ContactsStatus: true}) })
-	if code == 0 {
-		t.Skipf("老库没有元数据时按无同步处理: %d", code)
-	}
 	if code != 0 {
 		t.Fatalf("该返回 0，实际 %d（%q）", code, stdout)
 	}
@@ -86,9 +83,7 @@ func TestContactsStatusUnknownTime(t *testing.T) {
 	if code == 0 && strings.Contains(stdout, "最近一次成功完整同步：未知") && strings.Contains(stdout, "缓存年龄：未知") {
 		return
 	}
-	if code != 1 || !strings.Contains(stdout, "还没有成功完整同步") {
-		t.Errorf("时间未知要明说：%q", stdout)
-	}
+	t.Fatalf("时间未知要明说：%d %q", code, stdout)
 }
 
 // TestContactsDiffBaseline 首次同步只建基线，不推断任何变化。

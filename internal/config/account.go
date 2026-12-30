@@ -65,9 +65,33 @@ func (c *Config) ForLogin(phone, password string) Config {
 	candidate := *c
 	if strings.TrimSpace(phone) != strings.TrimSpace(c.Phone) {
 		candidate.Token, candidate.OwnContactID, candidate.OrgID, candidate.OrgName = "", "", "", ""
+		// 候选是独立副本：身份字段连同落盘意图一起清掉，
+		// 后续写盘时不会把旧账号的 id 带回新账号。
+		if candidate.pending != nil {
+			candidate.pending = maps.Clone(candidate.pending)
+			for _, key := range identityKeys {
+				delete(candidate.pending, key)
+			}
+		}
+		if candidate.fileValues != nil {
+			candidate.fileValues = maps.Clone(candidate.fileValues)
+			for _, key := range identityKeys {
+				delete(candidate.fileValues, key)
+			}
+		}
+		if candidate.values != nil {
+			candidate.values = maps.Clone(candidate.values)
+			for _, key := range identityKeys {
+				delete(candidate.values, key)
+			}
+		}
 	}
 	candidate.Phone, candidate.Password = strings.TrimSpace(phone), password
 	return candidate
+}
+
+func (c *Config) HasAccount() bool {
+	return strings.TrimSpace(c.Phone) != "" || strings.TrimSpace(c.Token) != ""
 }
 
 // AccountKey 返回当前账号的摘要（手机号优先，其次 token），用作本地库的隔离键。

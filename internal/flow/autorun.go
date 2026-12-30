@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -18,7 +19,7 @@ func openRunStore(cfg *config.Config) (*runstore.Store, error) {
 }
 
 // autoRun 跟踪一次自动签到：先写启动记录，过程中记下等待与结果，结束时收尾。
-// 记录库里只有版本号、进程号、结果摘要，不落手机号、token 与考勤内容。
+// 执行记录只存运行元数据与结果类别摘要：不落手机号、token、考勤内容或暂停理由原文。
 // 所有方法都允许接收者为 nil（演练时记录库打不开就退化为不记录）。
 type autoRun struct {
 	store   *runstore.Store
@@ -97,14 +98,6 @@ func (r *autoRun) mark(outcome string, slot int, reason string) {
 	r.record.Outcome, r.record.Slot, r.record.Reason = outcome, slot, reason
 }
 
-// detail 记下失败的补充说明（单行、截断）。
-func (r *autoRun) detail(text string) {
-	if r == nil {
-		return
-	}
-	r.record.Detail = runstore.TrimDetail(text, 200)
-}
-
 // setNotify 记下通知是否发出去。
 func (r *autoRun) setNotify(sent bool) {
 	if r == nil {
@@ -134,10 +127,19 @@ func (r *autoRun) logStoreError(err error) {
 	log.Verbose(fmt.Sprintf("本地记录库写入失败: %v", err))
 }
 
-// slotAt 按时刻判断这是哪一场：上午算上班卡，其余算下班卡，与 DecideSlot 的口径一致。
-func slotAt(cfg *config.Config, now time.Time) int {
+// SlotAt 按时刻判断这是哪一场：上午算上班卡，其余算下班卡，与 DecideSlot 的口径一致。
+func SlotAt(cfg *config.Config, now time.Time) int {
 	if now.Hour() < cfg.MorningSlotEndHour {
 		return api.ShiftOnDuty
 	}
 	return api.ShiftOffDuty
+}
+
+// 凭据锁与考勤身份锁采用相同的收尾分类。锁已被占用说明另一进程正在处理。
+func (r *autoRun) lockFailure(slot int, err error) {
+	if errors.Is(err, ErrConcurrentCheckin) {
+		r.mark(runstore.StatusSkipped, slot, "同一账号正在签到，本次跳过")
+		return
+	}
+	r.mark(runstore.StatusFailed, slot, "无法获取本机签到锁，本次未提交")
 }

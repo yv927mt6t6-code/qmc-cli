@@ -11,8 +11,8 @@
 
 目前这个命令行客户端落地的主要能力是**考勤签到**：登录、查状态、列考勤点、
 在指定考勤点签到、装定时任务、管配置、推通知。登录成功后还会调用 App
-联系人接口做**全量同步**，把联系人和只读部门树存进 `.env` 同目录的
-SQLite 文件 `contacts.data`；同步失败不影响登录结果，但 CLI / 网页面板会明确报错。
+联系人接口做**全量同步**，把联系人和只读部门树存进配置目录的
+`accounts/<账号摘要>/contacts.data`（匿名兼容路径仍是 `.env` 同目录）；同步失败不影响登录结果，但 CLI / 网页面板会明确报错。
 `qmc contacts` 默认只查本地数据：部门树、按部门看人、按关键字搜人。
 显式加 `--show-phone` 时，会按需查询并缓存结果中缺失的手机号。
 `--status` / `--diff` / `--cache` 三个参数查同步状态、相邻完整同步差异与当前账号缓存清理，
@@ -299,11 +299,11 @@ qmc schedule rules                # 看生效中的暂停规则
 qmc schedule resume --today      # 提前恢复
 ```
 
-这几条只读写 `.env` 旁边的本地库 `runs.data`，不改系统定时任务、不联网，
+这几条只读写 `.env` 旁边的本地库 `runs.data`，不改系统定时任务，不联网（`next` 配了 `TIANAPI_KEY` 时按天查工作日，失败退回周一至周五），
 规则按账号隔离、到期自动失效。暂停期间任务照常唤醒，但程序会跳过这一场并通知「跳过」，
 手动 `qmc att checkin` 不受影响；程序在启动时和随机等待结束、提交前都会重新读规则。
 执行记录从本版本起开始写，不倒推旧数据；没有记录不等于当时没启动，
-核对打卡结果请以 `qmc att history` 为准。详见 [`docs/定时任务.md`](docs/定时任务.md)。
+核对打卡结果请以 `qmc att history` 为准。手工替换 `QMC_ATTENDANCE_TOKEN` 属于换身份，会让按账号隔离的记录与规则指向新摘要；需要保留时请先解除旧规则并迁移记录。详见 [`docs/定时任务.md`](docs/定时任务.md)。
 
 > Linux 上用 systemd timer 时，`systemctl --user` 需要一个用户会话总线。
 > 服务器或容器里没登录过，先 `loginctl enable-linger <用户名>`。
@@ -357,7 +357,8 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc contacts --dept <部门名> --recursive` | 连子部门的人一起列 |
 | `qmc contacts --search <关键字>` | 按姓名、手机号、用户 id 搜人，结果带所属部门（一人可多部门） |
 | `qmc contacts --lookup-phone <手机号>` | 按完整手机号精确反查联系人（与 `--search`、`--dept` 互斥） |
-| `qmc contacts --refresh` | 先重新登录并整表重建联系人数据，再查询（`.env` 里要有账号密码） |
+| `qmc contacts --refresh` | 先重新登录并整表重建联系人数据，再查询（`.env` 里要有账号密码；顺带自动维护本人联系人 ID） |
+| `qmc contacts --refresh --overwrite-own-id` | 刷新后用识别出的本人 id 覆盖 `.env` 里不同的 `QMC_OWN_CONTACT_ID`（默认不覆盖） |
 | `qmc contacts --show-phone` | 显示完整手机号，按需补号并缓存（默认打码成 `138****0000`） |
 | `qmc contacts --status` | 查当前账号同步时间、缓存年龄与缓存数量 |
 | `qmc contacts --diff` | 查最近一次完整同步差异（首次同步只建基线） |
@@ -563,7 +564,7 @@ webhook 地址通常包含 `access_token`，它和签名密钥等同于密码：
 
 | 分组 | 配置项 |
 | --- | --- |
-| 账号与登录 | `QMC_PHONE`、`QMC_PASSWORD`、`QMC_ATTENDANCE_TOKEN`、`QMC_ORG_ID`、`QMC_ORG_NAME`、`QMC_ATTENDANCE_REFERER` |
+| 账号与登录 | `QMC_PHONE`、`QMC_PASSWORD`、`QMC_ATTENDANCE_TOKEN`、`QMC_ORG_ID`、`QMC_ORG_NAME`、`QMC_OWN_CONTACT_ID`、`QMC_ATTENDANCE_REFERER` |
 | 签到点与坐标 | `QMC_PLACE_NAME`、`QMC_LOCATION_JITTER`、`QMC_LOCATION_JITTER_RATIO` |
 | 日志 | `QMC_LOG_DIR`（默认 `~/.com.qmc.cli`） |
 | 通知 | `NOTIFY_CHANNEL`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`、`FEISHU_WEBHOOK_URL`、`FEISHU_SECRET`、`DINGTALK_WEBHOOK_URL`、`DINGTALK_SECRET`、`TIANAPI_KEY` |
@@ -610,6 +611,10 @@ qmc web-serve --addr 127.0.0.1:18080
 可按姓名或联系人 ID 在本地搜索全部部门。点眼睛显示单人号码，再点隐藏。
 缺号时点「获取」才会查询该人的授权详情，成功后按账号缓存，页面仍显示脱敏号码。
 号码操作需配置当前账号、组织和本人联系人 ID（`QMC_OWN_CONTACT_ID`），获取还需登录密码。
+本人联系人 ID 一般不用手填：登录成功且通讯录完整同步后，程序会按登录手机号在
+通讯录里唯一命中本人并自动写进 `.env`；无法唯一识别时不写不猜，手工配置的旧值保持可用。
+已有相同值不重复写，已有不同值只提示、不覆盖；确认要覆盖用
+`qmc contacts --refresh --overwrite-own-id`。
 
 打卡先预检且不发通知；预检响应固定包含
 `result.userName` / `placeName` / `slotLabel` / `detail` / `lng` / `lat` / `offsetM`，

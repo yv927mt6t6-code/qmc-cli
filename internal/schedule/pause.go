@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -45,12 +46,15 @@ func resolvePauseRange(options Options) (pauseScope, error) {
 	if options.To != "" && options.From == "" {
 		return scope, fmt.Errorf("--to 要和 --from 一起用")
 	}
+	today := automationNow()
 	from, to := "", ""
 	switch {
 	case options.Today && !options.Tomorrow && options.From == "":
-		from, to = "today", "today"
+		from = today.Format(time.DateOnly)
+		to = from
 	case options.Tomorrow && !options.Today && options.From == "":
-		from, to = "tomorrow", "tomorrow"
+		from = today.AddDate(0, 0, 1).Format(time.DateOnly)
+		to = from
 	case !options.Today && !options.Tomorrow && options.From != "":
 		from = options.From
 		to = options.To
@@ -59,14 +63,6 @@ func resolvePauseRange(options Options) (pauseScope, error) {
 		}
 	default:
 		return scope, fmt.Errorf("需要且只能指定一个范围：--today、--tomorrow 或 --from YYYY-MM-DD（可配 --to）")
-	}
-	today := automationNow()
-	if from == "today" {
-		from, to = today.Format(time.DateOnly), today.Format(time.DateOnly)
-	}
-	if from == "tomorrow" {
-		tomorrow := today.AddDate(0, 0, 1).Format(time.DateOnly)
-		from, to = tomorrow, tomorrow
 	}
 	for _, value := range []string{from, to} {
 		if _, err := time.Parse(time.DateOnly, value); err != nil {
@@ -99,6 +95,13 @@ func runPause(cfg *config.Config, action string, options Options) int {
 		fmt.Println(err.Error())
 		fmt.Println(PauseUsage)
 		return 2
+	}
+	if !cfg.HasAccount() {
+		printAutomationProblem(options, "未登录：无法确认暂停规则归属，请先运行 qmc login")
+		return 1
+	}
+	if strings.TrimSpace(cfg.Phone) == "" {
+		fmt.Fprintln(os.Stderr, "仅有 token，规则只适用于当前 token，手动更换后需重新设置。")
 	}
 	store, code := openAutomationStore(cfg, options)
 	if store == nil {
@@ -167,7 +170,9 @@ func runRules(cfg *config.Config, options Options) int {
 		})
 	}
 	if options.JSON {
-		automationJSON(report)
+		if err := automationJSON(report); err != nil {
+			return 1
+		}
 		return 0
 	}
 	if len(rules) == 0 {

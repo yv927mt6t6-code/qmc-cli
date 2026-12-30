@@ -11,6 +11,7 @@ import (
 	"qmc-attendance/internal/analysis"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
+	"qmc-attendance/internal/log"
 )
 
 // analysisPeriod 把区间参数解析成一个统计区间；几个区间参数互斥，都不给时取当月。
@@ -86,7 +87,14 @@ func analysisToken(cfg *config.Config, options Options) (string, int, bool) {
 	return token, 0, true
 }
 
-// analysisProblem 打印问题说明并返回退出码；JSON 模式写标准错误。
+// printJSONResult 输出机器结果：写出失败按普通错误返回非零，不再回退到 Go 值打印。
+func printJSONResult(options Options, value any) int {
+	if err := printJSON(value); err != nil {
+		return analysisProblem(options, "JSON 写出失败", 1)
+	}
+	return 0
+}
+
 func analysisProblem(options Options, message string, code int) int {
 	if options.JSONOut || options.Format == "json" {
 		fmt.Fprintln(os.Stderr, message)
@@ -121,8 +129,7 @@ func RunAnomalies(cfg *config.Config, options Options) int {
 	result.MissingMonths = missingWithin(period.Months, missing)
 	result.DataComplete = len(result.MissingMonths) == 0
 	if options.JSONOut {
-		printJSON(result)
-		return 0
+		return printJSONResult(options, result)
 	}
 	fmt.Println(analysis.FormatAnomalies(result))
 	return 0
@@ -169,8 +176,7 @@ func RunReport(cfg *config.Config, options Options) int {
 		}
 	}
 	if options.JSONOut {
-		printJSON(stats)
-		return 0
+		return printJSONResult(options, stats)
 	}
 	fmt.Println(analysis.FormatStats(stats))
 	return 0
@@ -193,8 +199,7 @@ func RunCalendar(cfg *config.Config, options Options) int {
 	}
 	calendar := analysis.BuildCalendar(days, month, now)
 	if options.JSONOut {
-		printJSON(calendar)
-		return 0
+		return printJSONResult(options, calendar)
 	}
 	fmt.Println(analysis.RenderCalendar(calendar, calendarColor(options)))
 	return 0
@@ -207,6 +212,11 @@ func calendarColor(options Options) bool {
 
 // RunExport 导出逐场次考勤记录（CSV 或 JSON），只含考勤必需字段。
 func RunExport(cfg *config.Config, options Options) int {
+	if strings.EqualFold(strings.TrimSpace(options.Format), "json") {
+		// --format json 的标准输出只装 JSON：过程日志一律走标准错误。
+		log.SetOutput(os.Stderr)
+		defer log.SetOutput(nil)
+	}
 	now := CensusMonthOf()
 	format := strings.ToLower(strings.TrimSpace(options.Format))
 	if format == "" {
@@ -231,8 +241,7 @@ func RunExport(cfg *config.Config, options Options) int {
 	result := analysis.NewExport(period, missingWithin(period.Months, missing), now)
 	result.Items = analysis.ExportRecords(days, period, now)
 	if format == "json" {
-		printJSON(result)
-		return 0
+		return printJSONResult(options, result)
 	}
 	if len(result.MissingMonths) > 0 {
 		fmt.Fprintf(os.Stderr, "注意：%s 没有拿到完整明细，导出只含拿到的数据\n", strings.Join(result.MissingMonths, "、"))

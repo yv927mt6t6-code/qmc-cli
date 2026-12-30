@@ -238,7 +238,7 @@ func printCheckinDetail(record api.CheckinRecord, lng, lat, offset float64) {
 
 // fetchState 拿到今天的签到状态（含 userInfo）。
 func fetchState(cfg *config.Config, options Options) (string, map[string]any, error) {
-	token, err := auth.EnsureToken(cfg, !options.NoProbe)
+	token, err := AuthEnsureToken(cfg, !options.NoProbe)
 	if err != nil {
 		return "", nil, err
 	}

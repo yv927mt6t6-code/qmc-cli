@@ -23,7 +23,7 @@ func readDirectory(writer http.ResponseWriter, cfg *config.Config) *contacts.Sna
 		return nil
 	}
 	defer reader.Close()
-	snapshot, err := reader.Load()
+	snapshot, err := reader.LoadFor(cfg)
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, "读取本地通讯录失败")
 		return nil
@@ -131,7 +131,7 @@ func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if phone == "" {
-		phone = s.fetchPhone(w, r, cfg, req)
+		phone = s.fetchPhone(w, r, cfg, req, person)
 		if phone == "" {
 			return
 		}
@@ -139,7 +139,7 @@ func (s *Server) handlePhone(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"phone": contacts.MaskPhone(phone)})
 }
 
-func (s *Server) fetchPhone(w http.ResponseWriter, r *http.Request, cfg *config.Config, req phoneRequest) string {
+func (s *Server) fetchPhone(w http.ResponseWriter, r *http.Request, cfg *config.Config, req phoneRequest, original contacts.Person) string {
 	fetch, err := s.prepareDetails(r.Context(), cfg.Clone())
 	if err != nil || fetch == nil {
 		writeError(w, http.StatusUnauthorized, "无法获取手机号，请检查登录账号和密码")
@@ -202,7 +202,7 @@ func (s *Server) fetchPhone(w http.ResponseWriter, r *http.Request, cfg *config.
 		return ""
 	}
 	detail.Phone = phone
-	if _, err := contacts.ResolvePhoneNumber(detail, req.ID, cfg.ContactPath()); err != nil {
+	if _, err := original.ResolvePhoneNumber(detail, cfg); err != nil {
 		writeError(w, http.StatusInternalServerError, "手机号缓存失败，请重试")
 		return ""
 	}

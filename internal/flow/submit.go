@@ -13,12 +13,13 @@ import (
 var ErrUnconfirmed = errors.New("签到结果无法确认，已停止重试，请先查询今日记录")
 
 type submission struct {
-	slot    int
-	before  map[string]any
-	started time.Time
-	opened  time.Time
-	now     func() time.Time
-	sleep   func(time.Duration)
+	slot       int
+	before     map[string]any
+	started    time.Time
+	opened     time.Time
+	now        func() time.Time
+	sleep      func(time.Duration)
+	beforePost func(time.Time) error
 }
 
 func (attempt submission) review(ctx context.Context, client CheckinClient, uncertain bool) (map[string]any, bool) {
@@ -81,6 +82,11 @@ func (attempt submission) submit(ctx context.Context, client CheckinClient, pick
 			attempt.opened = attempt.started
 		}
 		attempt.started = submitted
+		if attempt.beforePost != nil {
+			if err := attempt.beforePost(submitted); err != nil {
+				return nil, err
+			}
+		}
 		_, err := client.SubmitClock(ctx, lng, lat, "0", "", "")
 		if err == nil {
 			after, _ := attempt.review(ctx, client, false)
@@ -93,7 +99,7 @@ func (attempt submission) submit(ctx context.Context, client CheckinClient, pick
 			return nil, fmt.Errorf("%w：%w", ErrUnconfirmed, err)
 		}
 		lastError = err
-		log.Info(fmt.Sprintf("提交签到失败（第 %d/%d 次）: %v", number, attempts, err))
+		log.Info(fmt.Sprintf("提交签到被拒绝（第 %d/%d 次）", number, attempts))
 		if number == attempts {
 			break
 		}
@@ -112,6 +118,12 @@ func (attempt submission) submit(ctx context.Context, client CheckinClient, pick
 		}
 		if attempt.sleep != nil {
 			attempt.sleep(delay)
+		} else {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(delay):
+			}
 		}
 	}
 	return nil, fmt.Errorf("提交签到连续 %d 次失败: %w", attempts, lastError)

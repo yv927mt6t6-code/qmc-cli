@@ -1,10 +1,12 @@
 package contacts
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // 差异的类型：人员、部门归属与部门结构。
@@ -23,10 +25,22 @@ var diffKindText = map[string]string{
 	DiffDepartments: "组织结构变化",
 }
 
-// membershipRef 是差异记录里的一条部门归属：只存 id 与名字。
-type membershipRef struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+// 归属和部门树采用同一格式，只有结构差异需要父节点。
+type membershipRef = departmentRef
+
+// 兼容手机号充当显示名或标识的目录。摘要保留可比较性，不复制原号码。
+func safeLabel(text string) string {
+	digits := 0
+	for _, r := range text {
+		if unicode.IsDigit(r) {
+			digits++
+		}
+	}
+	if digits >= 7 && (digits <= 15 || digits != len(text)) {
+		digest := sha256.Sum256([]byte(text))
+		return fmt.Sprintf("已隐藏-%x", digest[:6])
+	}
+	return text
 }
 
 // departmentRef 是差异记录里的一个部门节点：只存 id、父 id 与名字。
@@ -55,35 +69,24 @@ func departmentRefs(list []snapshotDepartment) []departmentRef {
 }
 
 // decodeMemberships 读回一条人员的部门归属。
-func decodeMemberships(text string) []Membership {
-	refs := []membershipRef{}
-	if text == "" || text == "[]" {
-		return nil
-	}
-	if err := json.Unmarshal([]byte(text), &refs); err != nil {
-		return nil
+func decodeMemberships(text string) ([]Membership, error) {
+	var refs []membershipRef
+	if err := json.Unmarshal([]byte(text), &refs); err != nil || refs == nil {
+		return nil, errIncomplete
 	}
 	result := make([]Membership, 0, len(refs))
 	for _, ref := range refs {
 		result = append(result, Membership{DepartmentID: ref.ID, DepartmentName: ref.Name})
 	}
-	return result
+	return result, nil
 }
 
-// decodeDepartments 读回一份部门树。
-func decodeDepartments(text string) []snapshotDepartment {
-	refs := []departmentRef{}
-	if text == "" || text == "[]" {
-		return nil
+func treeText(nodes []departmentRef) string {
+	names := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		names = append(names, fmt.Sprintf("%s[%s，父级 %s]", node.Name, node.ID, node.ParentID))
 	}
-	if err := json.Unmarshal([]byte(text), &refs); err != nil {
-		return nil
-	}
-	result := make([]snapshotDepartment, 0, len(refs))
-	for _, ref := range refs {
-		result = append(result, snapshotDepartment{DepartmentID: ref.ID, ParentID: ref.ParentID, DepartmentName: ref.Name})
-	}
-	return result
+	return strings.Join(names, "、")
 }
 
 // DiffItem 是一条差异：新旧两边都只写 id、名字与部门归属，不含手机号。
@@ -114,7 +117,7 @@ func (item DiffItem) Text() string {
 		return fmt.Sprintf("%s：%s（%s → %s）", kind, subject,
 			membershipText(item.Before), membershipText(item.After))
 	case DiffDepartments:
-		return fmt.Sprintf("%s：部门数量 %d → %d", kind, len(item.Before), len(item.After))
+		return fmt.Sprintf("%s：部门数量 %d → %d，%s → %s", kind, len(item.Before), len(item.After), treeText(item.Before), treeText(item.After))
 	default:
 		return kind
 	}
@@ -206,8 +209,8 @@ func compareSnapshots(previous, current *snapshot) []DiffItem {
 		items = append(items, DiffItem{
 			Kind:      DiffDepartments,
 			SubjectID: "org-tree",
-			Before:    []membershipRef{},
-			After:     []membershipRef{},
+			Before:    departmentRefs(previous.Departments),
+			After:     departmentRefs(current.Departments),
 		})
 	}
 	sortDiffItems(items)
@@ -237,7 +240,7 @@ func membershipChanged(before, after []Membership) bool {
 		return true
 	}
 	for id, name := range afterSet {
-		if beforeSet[id] != name {
+		if old, ok := beforeSet[id]; !ok || old != name {
 			return true
 		}
 	}

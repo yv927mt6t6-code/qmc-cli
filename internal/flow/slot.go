@@ -66,10 +66,9 @@ func SlotWindows(state map[string]any) map[int][]ClockWindow {
 // DecideSlot 判断现在该不该签到、打哪个场次。
 func DecideSlot(cfg *config.Config, state map[string]any, now time.Time) (slot int, reason string, shouldRun bool) {
 	done := api.ClockedShifts(api.ParseCheckinRecords(state))
-	slot = api.ShiftOffDuty
+	slot = SlotAt(cfg, now)
 	label := "下班卡"
-	if now.Hour() < cfg.MorningSlotEndHour {
-		slot = api.ShiftOnDuty
+	if slot == api.ShiftOnDuty {
 		label = "上班卡"
 	}
 	windows := SlotWindows(state)

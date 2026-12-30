@@ -1,13 +1,16 @@
 package flow
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/notify"
 	"qmc-attendance/internal/runstore"
@@ -69,11 +72,11 @@ func (env *pauseEnv) services(t *testing.T) autoServices {
 	}
 	return autoServices{
 		now:       func() time.Time { return env.now },
-		waitUntil: func(time.Time) {},
-		workday:   func(*config.Config) (bool, string) { return true, "工作日（示例）" },
-		warmup:    func(*config.Config, float64) (string, string) { return "", "" },
-		token:     func(*config.Config, bool) (string, error) { return "example", nil },
-		client:    func(*config.Config, string) CheckinClient { return env.client },
+		waitUntil: func(time.Time) {}, retrySleep: func(time.Duration) {},
+		workday: func(*config.Config) (bool, string) { return true, "工作日（示例）" },
+		warmup:  func(*config.Config, float64) (string, string) { return "", "" },
+		token:   func(*config.Config, bool) (string, error) { return "example", nil },
+		client:  func(*config.Config, string) CheckinClient { return env.client },
 		notify: func(_ *config.Config, message notify.Message) bool {
 			env.sent = append(env.sent, message)
 			return true
@@ -144,6 +147,10 @@ func TestAutoRechecksPauseAfterWait(t *testing.T) {
 	cfg := &config.Config{Phone: "13800000000", MorningSlotEndHour: 12, MorningDeadline: "08:30",
 		MorningStart: "08:18", MorningEnd: "08:25", WindowLead: 600, RandomStart: true}
 	services := env.services(t)
+	services.token = func(*config.Config, bool) (string, error) {
+		t.Fatal("等待后暂停应拦在登录前")
+		return "", nil
+	}
 	waited := false
 	// 等待时新增暂停规则：相当于另一个进程执行了 qmc schedule pause。
 	services.waitUntil = func(target time.Time) {
@@ -225,7 +232,7 @@ func TestAutoRecordsOutcomes(t *testing.T) {
 				return reviewState(1, "", ""), nil
 			}
 		case "failed":
-			env.client = &changingStateClient{fakeCheckinClient: fakeCheckinClient{submitErr: errors.New("示例提交失败")}}
+			env.client = &changingStateClient{fakeCheckinClient: fakeCheckinClient{submitErr: &api.SubmitRejected{Message: "示例提交失败 13800000001 示例园区"}}}
 			env.client.query = func(int) (map[string]any, error) {
 				return reviewState(1, "", ""), nil
 			}
@@ -236,9 +243,13 @@ func TestAutoRecordsOutcomes(t *testing.T) {
 			t.Fatalf("%s: 应记下一条执行记录：%+v", mode, runs)
 		}
 		run := runs[0]
+		raw, readErr := os.ReadFile(filepath.Join(filepath.Dir(env.path), "runs.data"))
+		if readErr != nil || bytes.Contains(raw, []byte("13800000001")) || bytes.Contains(raw, []byte("示例园区")) || run.Detail != "" {
+			t.Fatalf("持久化了原始考勤信息或读取失败 %v", readErr)
+		}
 		wantStatus, wantCode, wantSubmit, wantReview := runstore.StatusSuccess, 0, "已提交", ""
 		if mode == "success" {
-			wantReview = "复查已确认（" + now.Format(time.TimeOnly) + "）"
+			wantReview = "复查已确认"
 		}
 		switch mode {
 		case "unconfirmed":
@@ -273,5 +284,111 @@ func TestManualCheckinIgnoresPauseRules(t *testing.T) {
 	result, err := Checkin(context.Background(), env.config(), "", state, options)
 	if err != nil || client.submits != 1 {
 		t.Fatalf("手动签到不应受暂停规则影响：%v %v", result, err)
+	}
+}
+
+type rejectingClient struct {
+	*changingStateClient
+	onPost func()
+}
+
+func (c *rejectingClient) SubmitClock(context.Context, float64, float64, string, string, string) (map[string]any, error) {
+	c.submits++
+	c.onPost()
+	return nil, &api.SubmitRejected{Message: "示例拒绝"}
+}
+
+func TestAutoChecksPauseBeforeRetry(t *testing.T) {
+	for _, broken := range []bool{false, true} {
+		env := &pauseEnv{now: time.Date(2026, 12, 30, 8, 20, 0, 0, time.UTC)}
+		cfg := env.config()
+		services := env.services(t)
+		client := &rejectingClient{env.client, func() {
+			if broken {
+				if err := env.store.Close(); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			other, err := runstore.Open(env.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Close()
+			day := env.now.Format(time.DateOnly)
+			if _, _, err := other.AddPause(cfg.AccountKey(), runstore.PauseRule{From: day, To: day}, day); err != nil {
+				t.Fatal(err)
+			}
+		}}
+		services.client = func(*config.Config, string) CheckinClient { return client }
+		waits := 0
+		services.retrySleep = func(d time.Duration) {
+			if d <= 0 {
+				t.Fatal("缺少退避")
+			}
+			waits++
+		}
+		code := runAuto(cfg, AutoOptions{NoDelay: true}, services)
+		if client.submits != 1 || waits != 1 || len(env.sent) != 1 {
+			t.Fatalf("重试未拦截，提交 %d 等待 %d 通知 %v", client.submits, waits, env.sent)
+		}
+		if broken {
+			if code != 1 || !strings.Contains(notify.RenderPlain(env.sent[0]), "无法确认暂停") {
+				t.Fatal("读取失败必须停下")
+			}
+		} else if runs := env.runs(t); code != 0 || len(runs) != 1 || runs[0].Outcome != runstore.StatusSkipped || !strings.Contains(runs[0].Reason, "暂停") {
+			t.Fatalf("暂停未收尾 %+v", runs)
+		}
+	}
+}
+
+func TestAutoUncertainPostNeverRetries(t *testing.T) {
+	for _, postErr := range []error{context.DeadlineExceeded, errors.New("响应损坏")} {
+		for _, confirmed := range []bool{false, true} {
+			env := &pauseEnv{now: time.Date(2026, 12, 30, 8, 20, 0, 0, time.UTC)}
+			services := env.services(t)
+			env.client.submitErr = postErr
+			if !confirmed {
+				env.client.query = func(int) (map[string]any, error) { return reviewState(1, "", ""), nil }
+			}
+			code := runAuto(env.config(), AutoOptions{NoDelay: true}, services)
+			runs := env.runs(t)
+			if code != 0 || env.client.submits != 1 || len(runs) != 1 || len(env.sent) != 1 {
+				t.Fatalf("code=%d 提交=%d 记录=%v", code, env.client.submits, runs)
+			}
+			r := runs[0]
+			if confirmed {
+				if r.Outcome != runstore.StatusSuccess {
+					t.Fatal(r)
+				}
+				continue
+			}
+			if r.Outcome != runstore.StatusUnconfirmed || r.Submit != "受理状态未知" || r.Review != "复查未确认" || !strings.Contains(notify.RenderPlain(env.sent[0]), "qmc att status") {
+				t.Fatalf("应先核实 %+v %v", r, env.sent)
+			}
+		}
+	}
+}
+
+func TestAutoRecordsBusyLocks(t *testing.T) {
+	for _, identity := range []bool{false, true} {
+		env := &pauseEnv{now: time.Date(2026, 12, 30, 8, 20, 0, 0, time.UTC)}
+		cfg := env.config()
+		var unlock func()
+		var err error
+		if identity {
+			unlock, err = lockAttendance(cfg, reviewState(1, "", ""))
+		} else {
+			unlock, err = BeginCheckin(cfg, false)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := runAuto(cfg, AutoOptions{NoDelay: true}, env.services(t))
+		unlock()
+		runs := env.runs(t)
+		if code != 1 || env.client.submits != 0 || len(runs) != 1 || runs[0].Outcome != runstore.StatusSkipped || runs[0].Reason == "" || runs[0].Slot != api.ShiftOnDuty || runs[0].EndedAt.IsZero() {
+			t.Fatalf("冲突记录错误 %+v", runs)
+		}
 	}
 }

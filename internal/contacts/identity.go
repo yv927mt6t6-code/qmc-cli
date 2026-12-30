@@ -50,3 +50,61 @@ func orgIDOf(departments []Department) string {
 	}
 	return roots[0]
 }
+
+var errIncomplete = errors.New("通讯录成员或部门关系不完整，保留原缓存")
+
+// 身份、成员和树必须能相互核对，绝不静默丢弃缺损的成员。
+func validateDirectory(id Identity, people []Contact, tree []Department, links map[string][]Membership) (Identity, error) {
+	if len(people) == 0 {
+		return id, ErrEmptyDirectory
+	}
+	root := orgIDOf(tree)
+	if id.OrgID == "" {
+		id.OrgID = root
+	}
+	if !id.Known() || id.OrgID != root {
+		return id, ErrUnknownIdentity
+	}
+	parents := make(map[string]string, len(tree))
+	for _, d := range tree {
+		if _, ok := parents[d.DepartmentID]; ok || strings.TrimSpace(d.DepartmentID) == "" {
+			return id, errIncomplete
+		}
+		parents[d.DepartmentID] = d.ParentID
+	}
+	connected := map[string]bool{root: true}
+	for node := range parents {
+		path := map[string]bool{}
+		for !connected[node] {
+			parent, ok := parents[node]
+			if !ok || path[node] {
+				return id, errIncomplete
+			}
+			path[node] = true
+			node = parent
+		}
+		for n := range path {
+			connected[n] = true
+		}
+	}
+	known := make(map[string]bool, len(people))
+	for _, p := range people {
+		if strings.TrimSpace(p.ContactID) == "" || known[p.ContactID] {
+			return id, errIncomplete
+		}
+		known[p.ContactID] = true
+	}
+	for person, ms := range links {
+		if !known[person] {
+			return id, errIncomplete
+		}
+		seen := map[string]bool{}
+		for _, m := range ms {
+			if !connected[m.DepartmentID] || seen[m.DepartmentID] {
+				return id, errIncomplete
+			}
+			seen[m.DepartmentID] = true
+		}
+	}
+	return id, nil
+}

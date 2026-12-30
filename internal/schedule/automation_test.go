@@ -34,6 +34,7 @@ func newAutomationFixture(t *testing.T) *automationFixture {
 	fakeHome(t)
 	fixture := &automationFixture{t: t, project: project, dayTypes: map[string]bool{}}
 	fixture.cfg = testConfig(project)
+	fixture.cfg.MorningSlotEndHour = config.DefaultMorningSlotEndHour
 	fixture.cfg.Phone = "13800000000"
 	store, err := runstore.Open(fixture.cfg.EnvFile)
 	if err != nil {
@@ -267,6 +268,7 @@ func TestSchedulePauseResumeAndRules(t *testing.T) {
 		{"pause", Options{Today: true, Reason: "两行\n理由"}, "只能写一行"},
 		{"pause", Options{Today: true, Days: 3}, "只接受"},
 		{"pause", Options{Today: true, JSON: true}, "只接受"},
+		{"pause", Options{Today: true, DaysSet: true}, "只接受"},
 		{"pause", Options{Today: true, At: "08:15,19:20"}, "--at 只用于"},
 		{"pause", Options{Today: true, Force: true}, "--force 只用于"},
 		{"resume", Options{Today: true, Reason: "x"}, "--reason 只用于"},
@@ -331,9 +333,9 @@ func TestScheduleNextUsesInstalledTriggers(t *testing.T) {
 		t.Fatalf("next 默认输出不对：%d\n%s", code, output)
 	}
 
-	// --days 3 逐日：12-30 今天已触发、12-31 正常、01-01 周五正常、01-02 周六调休。
+	// --days 3 逐日：12-30 今天时间已过、12-31 正常、01-01 周五正常、01-02 周六调休。
 	code, output = fixture.run("next", Options{Days: 4})
-	for _, want := range []string{"2026-12-30 周三", "已触发", "2026-12-31 周四", "2027-01-01 周五", "2027-01-02 周六", "调休", "计划执行"} {
+	for _, want := range []string{"2026-12-30 周三", "时间已过", "2026-12-31 周四", "2027-01-01 周五", "2027-01-02 周六", "调休", "计划执行"} {
 		if code != 0 || !strings.Contains(output, want) {
 			t.Errorf("next --days 输出缺少 %q：%d\n%s", want, code, output)
 		}
@@ -365,11 +367,14 @@ func TestScheduleNextUsesInstalledTriggers(t *testing.T) {
 		len(report.Days) != 2 || len(report.Days[1].Runs) != 2 || !report.Days[1].Runs[0].Paused || report.Days[1].Runs[1].Paused || !report.Days[0].Runs[0].Past {
 		t.Errorf("next JSON 不对：%+v", report)
 	}
-	// --days 0 是默认（只看下一次），不报错；--days 1 仍逐日列出。
+	// 未指定天数只看下一次。显式零值属于参数错误。
 	if code, _ = fixture.run("next", Options{Days: 0}); code != 0 {
-		t.Errorf("--days 0 等同默认：%d", code)
+		t.Errorf("默认计划：%d", code)
 	}
 
+	if code, _ = fixture.run("next", Options{DaysSet: true}); code != 2 {
+		t.Fatal("显式零天数")
+	}
 	// 规则库读不出来时暂停状态标为未知，不猜「没暂停」。
 	if err := os.Remove(filepath.Join(fixture.project, "runs.data")); err != nil {
 		t.Fatal(err)
@@ -378,7 +383,7 @@ func TestScheduleNextUsesInstalledTriggers(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, output = fixture.run("next", Options{Days: 1})
-	if code != 0 || !strings.Contains(output, "暂停状态未知") || !strings.Contains(output, "暂停规则读取失败") {
+	if code != 1 || !strings.Contains(output, "暂停状态未知") || !strings.Contains(output, "暂停规则读取失败") {
 		t.Errorf("规则读不出来须标未知：%d\n%s", code, output)
 	}
 }
@@ -407,5 +412,43 @@ func TestLegacyScheduleActionsKeepTheirContract(t *testing.T) {
 	// 未知的子命令同样只给用法。
 	if code, _ = fixture.run("pausee", Options{Today: true}); code != 2 {
 		t.Errorf("未知子命令退出码：%d", code)
+	}
+}
+
+func TestNextAvailabilityAndSlotByTime(t *testing.T) {
+	f := newAutomationFixture(t)
+	read := func(code int) nextReport {
+		t.Helper()
+		got, out := f.run("next", Options{JSON: true, Days: 2})
+		var r nextReport
+		if got != code || json.Unmarshal([]byte(out), &r) != nil {
+			t.Fatalf("code=%d %s", got, out)
+		}
+		return r
+	}
+	for _, failure := range []Inspection{{Installed: true}, {Installed: true, Loaded: true, Stale: true}, {Installed: true, Loaded: true, Error: "示例体检失败"}} {
+		failure.Triggers = f.inspect.Triggers
+		f.inspect = failure
+		if r := read(1); r.Next != nil || r.PlanKnown || len(r.Triggers) == 0 || f.queries != 0 {
+			t.Fatalf("不可运行的计划 %+v", r)
+		}
+	}
+	f.inspect = Inspection{Installed: true, Loaded: true, Triggers: []clock.Clock{{Hour: 19, Minute: 20}}}
+	if code, out := f.run("pause", Options{Tomorrow: true, Shift: "下班"}); code != 0 {
+		t.Fatal(out)
+	}
+	r := read(0)
+	if r.Next == nil || r.Next.Date != "2027-01-01" || r.Next.Shift != "下班" || !r.Days[1].Runs[0].Paused || f.queries != 3 {
+		t.Fatalf("单晚场 %+v 查询 %d 次", r, f.queries)
+	}
+	f.inspect.Triggers = []clock.Clock{{Hour: 10}, {Hour: 8}}
+	f.queries = 0
+	r = read(0)
+	if r.Next == nil || r.Next.Time != "08:00" || r.Days[1].Runs[1].Shift != "上班" || f.queries != 2 {
+		t.Fatalf("乱序同场 %+v 查询 %d 次", r, f.queries)
+	}
+	f.cfg.EnvFile = ""
+	if r = read(1); !r.PauseUnknown || r.Next != nil || !r.Days[1].Runs[0].Unknown {
+		t.Fatalf("暂停未知 %+v", r)
 	}
 }

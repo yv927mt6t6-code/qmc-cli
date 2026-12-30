@@ -163,7 +163,14 @@ func TestSetConfirmedSyncRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := []Contact{{ContactID: "u-3", UserName: "王五"}}
-	if _, _, err := store.SetConfirmedSync(Identity{Account: "account-a"}, next, nil, nil, testStart); err != nil {
+	if _, err := store.db.Exec(`CREATE TRIGGER fail_diff BEFORE INSERT ON contact_diffs BEGIN SELECT RAISE(ABORT,'test rollback'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.SetConfirmedSync(Identity{Account: "account-a"}, next, departments, nil, testStart); err != nil && strings.Contains(err.Error(), "test rollback") {
+		var phones int
+		if err := store.db.QueryRow("SELECT count(*) FROM contact_phones").Scan(&phones); err != nil || phones != 2 {
+			t.Fatalf("清号未回滚：%d %v", phones, err)
+		}
 		var count int
 		if err := store.db.QueryRow(`SELECT count(*) FROM contact_sync_runs WHERE account = 'account-a' AND org_id = 'org-example'`).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("写失败不得多写基线: %d %v", count, err)

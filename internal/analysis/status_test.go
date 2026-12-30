@@ -16,18 +16,18 @@ func TestClassifyNeverInfersMissing(t *testing.T) {
 		date   string
 		want   Status
 	}{
-		{"过去日期服务端标记缺卡", api.HistoryRecord{ClockState: api.ClockMissingCard, NormalTime: "08:30"}, "2026-03-04", StatusMissing},
-		{"今天已过正常时间且标记缺卡", api.HistoryRecord{ClockState: api.ClockMissingCard, NormalTime: "08:30"}, "2026-03-05", StatusMissing},
-		{"今天未到正常时间不算缺卡", api.HistoryRecord{ClockState: api.ClockMissingCard, NormalTime: "18:00"}, "2026-03-05", StatusNotYet},
-		{"今天正常时间缺失不推断", api.HistoryRecord{ClockState: api.ClockMissingCard}, "2026-03-05", StatusUnverified},
-		{"未来日期不算缺卡", api.HistoryRecord{ClockState: api.ClockMissingCard, NormalTime: "08:30"}, "2026-03-06", StatusNotYet},
-		{"过去日期没有打卡也没有结论", api.HistoryRecord{ClockState: api.ClockNotClockedIn, NormalTime: "18:00"}, "2026-03-04", StatusUnverified},
-		{"今天已过正常时间仍未打卡", api.HistoryRecord{ClockState: api.ClockNotClockedIn, NormalTime: "08:30"}, "2026-03-05", StatusNotClocked},
-		{"今天未到正常时间", api.HistoryRecord{ClockState: api.ClockNotClockedIn, NormalTime: "18:00"}, "2026-03-05", StatusNotYet},
-		{"未来日期未打卡", api.HistoryRecord{ClockState: api.ClockNotClockedIn, NormalTime: "18:00"}, "2026-03-06", StatusNotYet},
-		{"补卡算正常", api.HistoryRecord{ClockState: api.ClockCorrection}, "2026-03-04", StatusNormal},
-		{"未知状态码待核实", api.HistoryRecord{ClockState: 99}, "2026-03-04", StatusUnverified},
-		{"外勤待生效", api.HistoryRecord{ClockState: api.ClockToBeEffective}, "2026-03-04", StatusPending},
+		{"过去日期服务端标记缺卡", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: api.ClockMissingCard, NormalTime: "08:30"}, "2026-03-04", StatusMissing},
+		{"今天已过正常时间且标记缺卡", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: api.ClockMissingCard, NormalTime: "08:30"}, "2026-03-05", StatusMissing},
+		{"今天未到正常时间不算缺卡", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: api.ClockMissingCard, NormalTime: "18:00"}, "2026-03-05", StatusNotYet},
+		{"今天正常时间缺失不推断", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: api.ClockMissingCard}, "2026-03-05", StatusUnverified},
+		{"未来日期不算缺卡", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: api.ClockMissingCard, NormalTime: "08:30"}, "2026-03-06", StatusNotYet},
+		{"过去日期没有打卡也没有结论", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: api.ClockNotClockedIn, NormalTime: "18:00"}, "2026-03-04", StatusUnverified},
+		{"今天已过正常时间仍未打卡", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: api.ClockNotClockedIn, NormalTime: "08:30"}, "2026-03-05", StatusNotClocked},
+		{"今天未到正常时间", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: api.ClockNotClockedIn, NormalTime: "18:00"}, "2026-03-05", StatusNotYet},
+		{"未来日期未打卡", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: api.ClockNotClockedIn, NormalTime: "18:00"}, "2026-03-06", StatusNotYet},
+		{"补卡算正常", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: api.ClockCorrection}, "2026-03-04", StatusNormal},
+		{"未知状态码待核实", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: 99}, "2026-03-04", StatusUnverified},
+		{"外勤待生效", api.HistoryRecord{ShiftType: api.ShiftOnDuty, ClockState: api.ClockToBeEffective}, "2026-03-04", StatusPending},
 	}
 	for _, item := range cases {
 		if got := Classify(item.record, item.date, now); got != item.want {
