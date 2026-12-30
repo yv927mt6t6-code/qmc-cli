@@ -29,9 +29,10 @@ func TestAutoDryRunAllBranches(test *testing.T) {
 			}
 			sent, warmed := 0, 0
 			services := autoServices{
-				now:     func() time.Time { return now },
-				workday: func(*config.Config) (bool, string) { return branch != "holiday", "示例" },
-				warmup:  func(*config.Config, float64) (string, string) { warmed++; return "", "" },
+				now:       func() time.Time { return now },
+				workday:   func(*config.Config) (bool, string) { return branch != "holiday", "示例" },
+				warmup:    func(*config.Config, float64) (string, string) { warmed++; return "", "" },
+				openStore: testRunStore(test),
 				token: func(*config.Config, bool) (string, error) {
 					if branch == "token" {
 						return "", errors.New("未登录")
@@ -141,9 +142,10 @@ func TestAutoWaitAndRecheckUnderLock(t *testing.T) {
 					release()
 					now, waited = target, true
 				},
-				workday: func(*config.Config) (bool, string) { return true, "示例" },
-				token:   func(*config.Config, bool) (string, error) { return "example", nil },
-				client:  func(*config.Config, string) CheckinClient { return client },
+				openStore: testRunStore(t),
+				workday:   func(*config.Config) (bool, string) { return true, "示例" },
+				token:     func(*config.Config, bool) (string, error) { return "example", nil },
+				client:    func(*config.Config, string) CheckinClient { return client },
 				notify: func(*config.Config, notify.Message) bool {
 					release, err := BeginCheckin(cfg, false)
 					if err != nil {

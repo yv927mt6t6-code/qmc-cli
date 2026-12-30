@@ -11,6 +11,7 @@ import (
 	"qmc-attendance/internal/geo"
 	"qmc-attendance/internal/log"
 	"qmc-attendance/internal/notify"
+	"qmc-attendance/internal/runstore"
 	"qmc-attendance/internal/workday"
 	"strings"
 	"time"
@@ -30,6 +31,8 @@ type AutoOptions struct {
 	DryRun  bool
 	NoDelay bool
 	NoProbe bool
+	// Version 是构建时注入的版本号，记进执行记录。
+	Version string
 }
 
 type autoServices struct {
@@ -40,6 +43,7 @@ type autoServices struct {
 	token     func(*config.Config, bool) (string, error)
 	client    func(*config.Config, string) CheckinClient
 	notify    func(*config.Config, notify.Message) bool
+	openStore func(*config.Config) (*runstore.Store, error)
 }
 
 // RunAuto 是 qmc att auto 的主流程。
@@ -49,27 +53,73 @@ func RunAuto(cfg *config.Config, options AutoOptions) int {
 		workday: workday.Check, warmup: auth.WarmupToken, token: auth.EnsureToken,
 		client: func(cfg *config.Config, token string) CheckinClient {
 			return api.NewAttendanceClient(cfg.Referer, token, APITimeout)
-		}, notify: notify.SendResult,
+		}, notify: notify.SendResult, openStore: openRunStore,
 	})
 }
 
 func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int {
+	if services.openStore == nil {
+		services.openStore = openRunStore
+	}
+	bootAt := services.now()
+	// 启动时先登记一条执行记录；记录库打不开时演练照常继续（它不提交），
+	// 真实签到则不能确认今天有没有暂停，宁可停下也不静默提交。
+	run, storeErr := openAutoRun(cfg, options, bootAt, services)
+	if storeErr != nil {
+		log.Info(fmt.Sprintf("⚠️ 本地记录库不可用：%v", storeErr))
+		if !options.DryRun {
+			services.notify(cfg, notify.BuildResultMessage(notify.ResultOptions{
+				Title: "❌ 量子密信签到失败", Reason: "无法打开本地记录库，不能确认是否已暂停，本次未提交", Error: storeErr.Error()}))
+			return 1
+		}
+	}
+	if run != nil {
+		defer run.close()
+	}
 	// 后注册的签到锁先释放，慢通知不会延长账号和考勤身份的互斥时间。
 	var pending *notify.ResultOptions
 	defer func() {
 		if pending != nil && !options.DryRun {
-			services.notify(cfg, notify.BuildResultMessage(*pending))
+			run.setNotify(services.notify(cfg, notify.BuildResultMessage(*pending)))
 		}
+		run.finish()
 	}()
+	// 执行前与随机等待后各查一次暂停规则：等待期间新加的暂停同样生效。
+	checkPause := func(at time.Time, slot int) int {
+		reason, err := run.paused(at, slot)
+		if err != nil {
+			log.Info(fmt.Sprintf("❌ 无法确认暂停规则，本次不提交: %v", err))
+			run.mark(runstore.StatusFailed, slot, "无法确认暂停规则，本次未提交")
+			run.detail(err.Error())
+			pending = &notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: "无法确认暂停规则，本次未提交", Error: err.Error()}
+			return 1
+		}
+		if reason == "" {
+			return 0
+		}
+		log.Info(fmt.Sprintf("⏸️ 已暂停自动签到（%s），本次跳过", reason))
+		run.mark(runstore.StatusSkipped, slot, "已暂停自动签到（"+reason+"）")
+		pending = &notify.ResultOptions{Title: "⏸️ 量子密信签到跳过", Reason: "已暂停自动签到（" + reason + "）"}
+		return -1
+	}
+	// checkPause 返回 0 表示没有暂停，继续；-1 表示因暂停跳过；1 表示规则读不出来，停下。
+	if code := checkPause(bootAt, slotAt(cfg, bootAt)); code != 0 {
+		if code < 0 {
+			return 0
+		}
+		return 1
+	}
 	log.Info(strings.Repeat("=", 50))
 	log.Info("量子密信命令行工具")
 
 	windowDesc := ""
 	var runStart time.Time
+	plan := workday.RandomStartPlan{}
 	if !options.NoDelay {
 		now := services.now()
-		plan := workday.Plan(cfg, now)
+		plan = workday.Plan(cfg, now)
 		windowDesc = plan.Description
+		run.plan(plan.Target, plan.Delay)
 		if plan.Description != "" {
 			log.Info(fmt.Sprintf("🎲 签到时刻区间：%s", plan.Description))
 		}
@@ -98,6 +148,7 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 	isWorkday, dayType := services.workday(cfg)
 	if !isWorkday {
 		log.Info(fmt.Sprintf("🌴 非工作日（%s），本次跳过", dayType))
+		run.mark(runstore.StatusSkipped, 0, "非工作日（"+dayType+"）")
 		if options.DryRun {
 			return 0
 		}
@@ -130,6 +181,7 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 		if now.After(deadline) {
 			reason := fmt.Sprintf("已过上班卡截止时间 %02d:%02d（当前 %s），本次跳过", limit.Hour, limit.Minute, now.Format("15:04"))
 			log.Info(fmt.Sprintf("⏰ %s", reason))
+			run.mark(runstore.StatusSkipped, api.ShiftOnDuty, reason)
 			pending = &notify.ResultOptions{Title: "⏰ 量子密信签到跳过", Reason: reason, DayType: dayType}
 			return 0
 		}
@@ -143,6 +195,8 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 			reason = "未登录：先跑 qmc login 登录，再重试"
 		}
 		log.Info(fmt.Sprintf("❌ %s: %v", reason, err))
+		run.mark(runstore.StatusFailed, slotAt(cfg, services.now()), reason)
+		run.detail(err.Error())
 		pending = &notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: reason, Error: err.Error(), DayType: dayType}
 		return 1
 	}
@@ -156,6 +210,7 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 		unlock, lockErr := lockAttendance(cfg, initial)
 		if lockErr != nil {
 			log.Info(lockErr.Error())
+			run.mark(runstore.StatusFailed, 0, lockErr.Error())
 			return 1
 		}
 		defer unlock()
@@ -166,6 +221,8 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 	}
 	if err != nil {
 		log.Info(fmt.Sprintf("❌ 查询今日签到状态失败: %v", err))
+		run.mark(runstore.StatusFailed, slotAt(cfg, bootAt), "查询今日签到状态失败")
+		run.detail(err.Error())
 		pending = &notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: "查询今日签到状态失败", Error: err.Error(), DayType: dayType}
 		return 1
 	}
@@ -177,6 +234,7 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 	}
 	log.Info(fmt.Sprintf("场次判断: %s", reason))
 	if !shouldRun {
+		run.mark(runstore.StatusSkipped, slot, reason)
 		pending = &notify.ResultOptions{Title: "ℹ️ 量子密信签到跳过", Reason: reason, State: state, Token: token, DayType: dayType}
 		return 0
 	}
@@ -184,6 +242,8 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 	picked, err := client.PickVerifiedLocation(ctx, state, cfg.JitterRatio, cfg.PlaceName, cfg.LocationJitter, LocationTries, slot)
 	if err != nil {
 		log.Info(fmt.Sprintf("❌ %v", err))
+		run.mark(runstore.StatusFailed, slot, "选不出考勤点")
+		run.detail(err.Error())
 		pending = &notify.ResultOptions{Title: "❌ 量子密信签到失败", Reason: "选不出考勤点", Error: err.Error(), DayType: dayType}
 		return 1
 	}
@@ -209,12 +269,23 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 
 	if options.DryRun {
 		log.Info("--dry-run：跳过提交和通知")
+		run.mark(runstore.StatusSkipped, slot, "--dry-run 演练，未提交")
 		return 0
+	}
+	// 随机等待、取点都结束了，真正提交前再查一次暂停规则。
+	if code := checkPause(services.now(), slot); code != 0 {
+		if code < 0 {
+			return 0
+		}
+		return 1
 	}
 
 	finalState, err := (submission{slot: slot, before: state, started: started, now: services.now}).submit(ctx, client, picked)
 	if err != nil {
 		log.Info(fmt.Sprintf("❌ 签到失败: %v", err))
+		run.mark(runstore.StatusFailed, slot, "签到提交失败")
+		run.detail(err.Error())
+		run.record.Submit = "提交失败"
 		failure := resultOptions("❌ 量子密信签到失败")
 		failure.Error = err.Error()
 		pending = &failure
@@ -229,12 +300,21 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 	// 用户先用 qmc att status 核实，再决定是否手动补打。
 	if finalState == nil {
 		log.Info("⚠️ 签到结果未确认，已按提交收尾，请先用 qmc att status 核实")
+		run.mark(runstore.StatusUnconfirmed, slot, "提交结果未确认，已按提交收尾")
+		run.record.Submit = "已提交"
+		run.record.Review = "复查未确认"
 		unconfirmed := resultOptions(fmt.Sprintf("⚠️ 量子密信%s签到已提交（结果未确认）", label))
 		unconfirmed.Reason = "提交结果未确认，已按提交收尾；请先用 qmc att status 核实，再决定是否手动补打"
 		pending = &unconfirmed
 		return 0
 	}
 	log.Info("✅ 签到成功")
+	run.mark(runstore.StatusSuccess, slot, "签到成功")
+	run.record.Submit = "已提交"
+	run.record.Review = "复查已确认"
+	if record, ok := api.RecordForSlot(finalState, slot); ok && record.ClockTime != "" {
+		run.record.Review = "复查已确认（" + record.ClockTime + "）"
+	}
 	success := resultOptions(fmt.Sprintf("✅ 量子密信%s签到成功", label))
 	success.State = finalState
 	pending = &success
