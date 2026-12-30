@@ -112,14 +112,20 @@ func LoginForToken(cfg *config.Config) (string, error) {
 }
 
 func LoginForTokenContext(ctx context.Context, cfg *config.Config) (string, error) {
-	_, token, _, err := loginAndSyncContacts(ctx, cfg)
+	_, token, _, err := loginAndSyncContacts(ctx, cfg, false)
 	return token, err
 }
 
 // LoginForTokenAndTicket 用账号密码登录，换考勤 token 的同时把 CAS 票据也带回来。
 // 票据要留给密信那套加密接口（组织 id 从那里取），只在内存里现取现用。
 func LoginForTokenAndTicket(cfg *config.Config) (string, string, error) {
-	ticket, token, _, err := loginAndSyncContacts(context.Background(), cfg)
+	return LoginForTokenAndTicketContext(context.Background(), cfg)
+}
+
+// LoginForTokenAndTicketContext 带上下文：网页登录用它拿同一登录链里的
+// 考勤 token 与 CAS 票据，票据现取现用，留给密信接口（认本人要靠它）。
+func LoginForTokenAndTicketContext(ctx context.Context, cfg *config.Config) (string, string, error) {
+	ticket, token, _, err := loginAndSyncContacts(ctx, cfg, false)
 	return ticket, token, err
 }
 
@@ -129,7 +135,13 @@ func LoginForTokenAndTicket(cfg *config.Config) (string, string, error) {
 // 不再重复拉一遍接口。同步失败时返回错误，调用方必须报错退出，
 // 不能拿旧数据冒充新数据。
 func SyncContacts(cfg *config.Config) (contacts.SyncResult, error) {
-	_, token, result, err := loginAndSyncContacts(context.Background(), cfg)
+	return SyncContactsContext(context.Background(), cfg, false)
+}
+
+// SyncContactsContext 带上下文的一版刷新：CLI、MCP 与网页都走它。
+// selfOverwrite 为真时，登录链识别出的本人 id 才允许覆盖 .env 里的不同旧值。
+func SyncContactsContext(ctx context.Context, cfg *config.Config, selfOverwrite bool) (contacts.SyncResult, error) {
+	_, token, result, err := loginAndSyncContacts(ctx, cfg, selfOverwrite)
 	if token != "" {
 		// 顺手把刚换到的考勤 token 写回 .env，免得刷新完还留着旧 token。
 		// 写不进去不影响联系人数据，只记一行详细日志。
@@ -159,8 +171,9 @@ func LoginForContactDetails(ctx context.Context, cfg *config.Config) (string, er
 
 // loginAndSyncContacts 是「登录 + 顺手同步联系人」这条链的唯一实现：
 // 登录换票据与考勤 token，用票据取组织信息，再用票据全量重建联系人。
-// 联系人同步失败不影响登录，错误里带着「登录已成功」。
-func loginAndSyncContacts(ctx context.Context, cfg *config.Config) (string, string, contacts.SyncResult, error) {
+// 联系人同步失败不影响登录，错误里带着「登录已成功」。同步也成功时用
+// 同一张票据认本人，按 selfOverwrite 维护 QMC_OWN_CONTACT_ID。
+func loginAndSyncContacts(ctx context.Context, cfg *config.Config, selfOverwrite bool) (string, string, contacts.SyncResult, error) {
 	ticket, token, err := loginCredentials(ctx, cfg)
 	if err != nil {
 		return "", "", contacts.SyncResult{}, err
@@ -178,11 +191,16 @@ func loginAndSyncContacts(ctx context.Context, cfg *config.Config) (string, stri
 		return "", "", contacts.SyncResult{}, ctx.Err()
 	}
 	result, syncErr := contactsSync(ctx, cfg, ticket)
-	if ctx.Err() != nil {
+	if syncErr != nil && ctx.Err() != nil {
 		return "", "", contacts.SyncResult{}, ctx.Err()
 	}
 	if syncErr != nil {
 		return ticket, token, result, fmt.Errorf("%w（登录已成功）", syncErr)
+	}
+	// 登录成功且通讯录完整同步成功后才认本人：写回失败不推翻登录结果，
+	// 识别失败保持沉默，宁可让用户手工配置，也不猜一个 id 覆盖配置。
+	if _, selfErr := LoginSelfWriter(ctx, cfg, ticket, selfOverwrite); selfErr != nil && !errors.Is(selfErr, ErrSelfUnknown) {
+		log.Verbose(fmt.Sprintf("自动写入本人联系人 id 失败：%v", selfErr))
 	}
 	return ticket, token, result, nil
 }

@@ -44,6 +44,36 @@ func TestAccountSwitch(test *testing.T) {
 	}
 }
 
+// 换账号的候选不能把旧账号的身份值带进落盘路径：
+// SaveLogin 只写新账号的 token，QMC_OWN_CONTACT_ID 等旧键留在原文件不动。
+func TestForLoginCandidateDropsIdentityFileValues(test *testing.T) {
+	path := writeEnvFile(test, "QMC_PHONE=account-a\nQMC_PASSWORD=example\nQMC_ORG_ID=org-a\nQMC_OWN_CONTACT_ID=self-a\n")
+	current, err := LoadFrom(path)
+	if err != nil {
+		test.Fatal(err)
+	}
+	candidate := current.ForLogin("account-b", "new")
+	if candidate.SaveLogin("new-token", false) != nil {
+		test.Fatal("落盘不该失败")
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		test.Fatal(err)
+	}
+	for _, forbidden := range []string{"QMC_OWN_CONTACT_ID", "QMC_ORG_ID", "QMC_ORG_NAME"} {
+		if strings.Contains(string(content), forbidden+"=") {
+			test.Fatalf("换账号落盘不该写旧身份键 %s：%s", forbidden, content)
+		}
+	}
+	refreshed, err := LoadFrom(path)
+	if err != nil {
+		test.Fatal(err)
+	}
+	if refreshed.Phone != "account-b" || refreshed.OwnContactID != "" {
+		test.Fatalf("新账号不该继承旧身份：%+v", refreshed)
+	}
+}
+
 func TestConfigProcesses(test *testing.T) {
 	if path := os.Getenv("QMC_TEST_LOCK_FILE"); path != "" {
 		cfg, err := LoadFrom(path)

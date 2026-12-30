@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
@@ -12,12 +13,16 @@ import (
 // contactsSync is injectable so login tests never touch network or files.
 var contactsSync = func(ctx context.Context, cfg *config.Config, ticket string) (contacts.SyncResult, error) {
 	return contacts.LoginSync(ctx, cfg, ticket, func() (contacts.Fetcher, error) {
-		client, err := api.NewSealClient(cfg.Phone, ticket, cfg.AppID, cfg.OrgID, loginTimeout)
-		if err != nil {
-			return nil, fmt.Errorf("创建联系人客户端失败: %w", err)
-		}
-		return newSealContactFetcher(client, cfg.Phone), nil
+		return contactFetcher(cfg, ticket)
 	})
+}
+
+var contactFetcher = func(cfg *config.Config, ticket string) (contacts.Fetcher, error) {
+	client, err := api.NewSealClient(cfg.Phone, ticket, cfg.AppID, cfg.OrgID, loginTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("创建联系人客户端失败: %w", err)
+	}
+	return newSealContactFetcher(client, cfg.Phone), nil
 }
 
 type sealContactFetcher struct {
@@ -59,6 +64,30 @@ func (f *sealContactFetcher) Contacts(ctx context.Context) ([]contacts.Contact, 
 		})
 	}
 	return list, departments, memberships, nil
+}
+
+// selfRecognizer 决定登录后能不能可靠认出本人联系人 id。
+// 生产实现拉一次 org-users、按登录手机号找本人；测试里换成假的，不许联网。
+var selfRecognizer = func(ctx context.Context, cfg *config.Config, ticket string, client *api.SealClient) (contacts.OrgSelfUser, error) {
+	return recognizeSelf(ctx, cfg, client)
+}
+
+// recognizeSelf 用 org-users 的成员列表按登录手机号认出本人。
+// 纯 token（无手机号）或候选不唯一时返回 ErrSelfUnknown，
+// 由调用方保持沉默，绝不猜一个 id 写进配置。
+func recognizeSelf(ctx context.Context, cfg *config.Config, client *api.SealClient) (contacts.OrgSelfUser, error) {
+	if strings.TrimSpace(cfg.Phone) == "" {
+		return contacts.OrgSelfUser{}, ErrSelfUnknown
+	}
+	list, err := contacts.FetchOrgUsers(ctx, client, cfg.OrgID, cfg.Phone)
+	if err != nil {
+		return contacts.OrgSelfUser{}, err
+	}
+	self, ok := contacts.FindSelfByPhone(list, cfg.Phone)
+	if !ok {
+		return contacts.OrgSelfUser{}, ErrSelfUnknown
+	}
+	return self, nil
 }
 
 // fetchDepartmentTree starts from the account's organization and walks every

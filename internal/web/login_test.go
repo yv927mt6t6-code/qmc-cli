@@ -18,8 +18,8 @@ import (
 func TestLoginKeepsTokenWhenContactSyncFails(t *testing.T) {
 	server := NewServer(testConfig(t, testEnv), "test")
 	syncErr := errors.New("示例同步失败")
-	server.loginForToken = func(context.Context, *config.Config) (string, error) {
-		return "test-token", contacts.LoginError{Err: syncErr}
+	server.loginForToken = func(context.Context, *config.Config) (string, string, error) {
+		return "", "test-token", contacts.LoginError{Err: syncErr}
 	}
 	response := httptest.NewRecorder()
 	body := strings.NewReader(`{"user":"13800000000","password":"占位密码"}`)
@@ -57,8 +57,8 @@ func TestLoginKeepsTokenWhenContactSyncFails(t *testing.T) {
 
 func TestLoginReportsWrongPassword(t *testing.T) {
 	server := NewServer(testConfig(t, testEnv), "test")
-	server.loginForToken = func(context.Context, *config.Config) (string, error) {
-		return "", errors.New("密码不对")
+	server.loginForToken = func(context.Context, *config.Config) (string, string, error) {
+		return "", "", errors.New("密码不对")
 	}
 	response := httptest.NewRecorder()
 	body := strings.NewReader(`{"user":"13800000000","password":"错误密码"}`)
@@ -76,7 +76,7 @@ func TestLoginReportsWrongPassword(t *testing.T) {
 func TestLoginFailurePreservesCredentials(test *testing.T) {
 	server := NewServer(testConfig(test, testEnv), "test")
 	old := server.cfg.Load().Password
-	server.loginForToken = func(context.Context, *config.Config) (string, error) { return "", errors.New("示例") }
+	server.loginForToken = func(context.Context, *config.Config) (string, string, error) { return "", "", errors.New("示例") }
 	postJSONToMux(test, server.Handler(), "/api/login", `{"user":"13800000000","password":"错误密码"}`)
 	if server.cfg.Load().Password != old {
 		test.Fatal("登录失败不应更改运行中凭据")
@@ -173,9 +173,9 @@ func TestCheckinRefreshesConfigAndRejectsOverlap(t *testing.T) {
 func TestRenewalReusesTokenForPendingRequests(t *testing.T) {
 	server := NewServer(testConfig(t, strings.Replace(testEnv, testToken, "expired", 1)), "test")
 	calls := 0
-	server.loginForToken = func(context.Context, *config.Config) (string, error) {
+	server.loginForToken = func(context.Context, *config.Config) (string, string, error) {
 		calls++
-		return testToken, nil
+		return "", testToken, nil
 	}
 	previous := server.cfg.Load()
 	for range 2 {
@@ -189,10 +189,10 @@ func TestRenewalReusesTokenForPendingRequests(t *testing.T) {
 func TestFailedRenewalKeepsSnapshot(t *testing.T) {
 	initial := strings.Replace(testEnv, testToken, "expired", 1) + "QMC_ORG_ID=example-org\n"
 	server := NewServer(testConfig(t, initial), "test")
-	server.loginForToken = func(_ context.Context, candidate *config.Config) (string, error) {
+	server.loginForToken = func(_ context.Context, candidate *config.Config) (string, string, error) {
 		candidate.OrgID = "other-org"
 		candidate.Set("QMC_ORG_ID", candidate.OrgID)
-		return "", errors.New("示例续期失败")
+		return "", "", errors.New("示例续期失败")
 	}
 	response := httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/list", nil))

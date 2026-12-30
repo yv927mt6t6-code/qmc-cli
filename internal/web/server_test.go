@@ -404,9 +404,9 @@ func TestNormalizeAddr(t *testing.T) {
 
 func TestAPIPostGuards(t *testing.T) {
 	server := NewServer(testConfig(t, ""), "test")
-	server.loginForToken = func(context.Context, *config.Config) (string, error) {
+	server.loginForToken = func(context.Context, *config.Config) (string, string, error) {
 		t.Fatal("请求校验失败时不得进入登录流程")
-		return "", nil
+		return "", "", nil
 	}
 	handler := server.Handler()
 	for _, path := range []string{"/api/checkin", "/api/login", "/api/configs", "/api/reapply-preview", "/api/contacts/phone"} {

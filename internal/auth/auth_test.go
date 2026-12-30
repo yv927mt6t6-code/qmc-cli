@@ -258,3 +258,17 @@ func TestRenewalPasswordFailurePreservesExistingToken(t *testing.T) {
 		t.Fatal("续期失败时旧凭据应保留")
 	}
 }
+
+func TestTokenOnlyCannotRenewOrChangeAccount(t *testing.T) {
+	old := loginWithPassword
+	t.Cleanup(func() { loginWithPassword = old })
+	loginWithPassword = func(context.Context, *config.Config, string, string) (string, string, error) {
+		t.Fatal("没有手机号时不能续期")
+		return "", "", nil
+	}
+	cfg := &config.Config{Token: "example-invalid-token"}
+	before := cfg.AccountKey()
+	if token, err := EnsureToken(cfg, false); err != nil || token != "example-invalid-token" || cfg.AccountKey() != before {
+		t.Fatalf("纯 token 回退造成身份变化 %v", err)
+	}
+}
