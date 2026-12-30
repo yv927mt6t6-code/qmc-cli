@@ -13,7 +13,10 @@
 在指定考勤点签到、装定时任务、管配置、推通知。登录成功后还会调用 App
 联系人接口做**全量同步**，把联系人和只读部门树存进 `.env` 同目录的
 SQLite 文件 `contacts.data`；同步失败不影响登录结果，但 CLI / 网页面板会明确报错。
-`qmc contacts` 默认只查本地数据：部门树、按部门看人、按关键字搜人。显式加 `--show-phone` 时，会按需查询并缓存结果中缺失的手机号。
+`qmc contacts` 默认只查本地数据：部门树、按部门看人、按关键字搜人。
+显式加 `--show-phone` 时，会按需查询并缓存结果中缺失的手机号。
+`--status` / `--diff` / `--cache` 三个参数查同步状态、相邻完整同步差异与当前账号缓存清理，
+差异记录不存手机号，清理默认只预览。
 
 代码全是 Go，编译产物是单个二进制 `qmc`，拷到别的机器上配好 `.env` 就能跑。
 macOS、Linux、Windows 都能跑；定时任务按平台换后端（macOS 用 launchd，
@@ -356,6 +359,9 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc contacts --lookup-phone <手机号>` | 按完整手机号精确反查联系人（与 `--search`、`--dept` 互斥） |
 | `qmc contacts --refresh` | 先重新登录并整表重建联系人数据，再查询（`.env` 里要有账号密码） |
 | `qmc contacts --show-phone` | 显示完整手机号，按需补号并缓存（默认打码成 `138****0000`） |
+| `qmc contacts --status` | 查当前账号同步时间、缓存年龄与缓存数量 |
+| `qmc contacts --diff` | 查最近一次完整同步差异（首次同步只建基线） |
+| `qmc contacts --cache` | 预览当前账号缓存清理；加 `--confirm-clear` 真删 |
 | `qmc contacts --json` | 结构化输出：部门树、人、所属部门、计数 |
 | `qmc att checkin --at <地点>` | 在指定考勤点签到 |
 | `qmc configs` | 看 `.env` 里的配置项与当前值 |

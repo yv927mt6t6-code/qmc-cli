@@ -2840,6 +2840,9 @@ MCP 是把本机能力交给模型的通道，几条边界要清楚：
 - 想只让模型查状态、考勤点和通讯录时，用 `qmc mcp-serve --read-only` 启动。
   写工具在 server 侧不注册，直接调用也会被拒绝；这比靠客户端白名单更稳。
 - 联系人数据存在 `.env` 同目录的 `contacts.data`（SQLite）里，默认查询只读打开。普通模式下 `refresh: true` 会整表重建，`show_phone: true` 可能联网补号并缓存，确认过再开。
+  同步状态、相邻完整同步差异与缓存清理目前只在 CLI 侧提供：
+  `qmc contacts --status`、`qmc contacts --diff`、`qmc contacts --cache`
+  （加 `--confirm-clear` 才真删）。MCP 不暴露清理入口。
 
 ---
 

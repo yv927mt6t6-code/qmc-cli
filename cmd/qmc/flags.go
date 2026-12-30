@@ -116,6 +116,10 @@ type flagSet struct {
 	refresh       *bool
 	showPhone     *bool
 	syncPhones    *bool
+	status        *bool
+	diff          *bool
+	cache         *bool
+	confirmClear  *bool
 	readOnly      *bool
 	month         *string
 	days          *int
@@ -198,6 +202,10 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.showPhone = flags.Bool("show-phone", false, "显示完整手机号（默认打码）")
 		set.syncPhones = flags.Bool("sync-phones", false, "批量补齐缺失手机号并保存到 contact_phones 表（每次请求间隔 2 秒）")
+		set.status = flags.Bool("status", false, "查看当前账号的同步时间、缓存年龄与缓存数量")
+		set.diff = flags.Bool("diff", false, "查看最近一次完整同步与上一轮的差异")
+		set.cache = flags.Bool("cache", false, "查看或清理当前账号缓存；与 --confirm-clear 一起用才真删")
+		set.confirmClear = flags.Bool("confirm-clear", false, "实际清理当前账号缓存（先跑 --cache --diff 预览影响范围）")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "schedule":
@@ -401,6 +409,18 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.syncPhones != nil {
 		options.SyncPhones = *s.syncPhones
+	}
+	if s.status != nil {
+		options.ContactsStatus = *s.status
+	}
+	if s.diff != nil {
+		options.ContactsDiff = *s.diff
+	}
+	if s.cache != nil {
+		options.ContactsCache = *s.cache
+	}
+	if s.confirmClear != nil {
+		options.ContactsConfirmClear = *s.confirmClear
 	}
 	if s.readOnly != nil {
 		options.ReadOnly = *s.readOnly
