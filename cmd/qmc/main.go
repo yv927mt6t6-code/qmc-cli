@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/cli"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/flow"
@@ -104,6 +105,7 @@ func run(args []string) int {
 		command, input = resolved, rest
 	}
 
+	state, slotQuery := slotStates[command]
 	flags, set := newFlagSet(command)
 	if command != "att request" {
 		input = normalizeSetArgs(input)
@@ -116,6 +118,10 @@ func run(args []string) int {
 		}
 		if command == "att request" {
 			fmt.Fprintln(os.Stderr, "补卡参数错误，未提交")
+			return 2
+		}
+		if slotQuery {
+			fmt.Fprintf(os.Stderr, "参数错误，请查看 qmc %s --help\n", command)
 			return 2
 		}
 		fmt.Fprintf(os.Stderr, "参数错误：%v\n", err)
@@ -133,6 +139,10 @@ func run(args []string) int {
 		}
 	})
 	remaining := positional
+	if slotQuery && (len(remaining) != 0 || !validSlotArgs(input, flags, options.Month)) {
+		fmt.Fprintln(os.Stderr, "参数错误：不接受位置或重复参数，--month 应为 YYYY-MM")
+		return 2
+	}
 	if command == "schedule" && len(remaining) != 1 {
 		fmt.Println(schedule.Usage)
 		return 2
@@ -157,15 +167,26 @@ func run(args []string) int {
 		attUsageTo(os.Stderr)
 		return 2
 	}
-	if options.JSONOut {
+	if slotQuery || options.JSONOut {
 		log.SetOutput(os.Stderr)
 		defer log.SetOutput(nil)
 	}
 
 	cfg, err := config.Load()
 	if err != nil {
+		if slotQuery {
+			fmt.Fprintf(os.Stderr, "加载配置失败: %v\n", err)
+			return 1
+		}
 		fmt.Printf("加载配置失败: %v\n", err)
 		return 1
+	}
+
+	if slotQuery {
+		if set.field != nil && *set.field {
+			state = api.ClockField
+		}
+		return cli.RunSlots(cfg, options, state)
 	}
 
 	switch command {
@@ -264,7 +285,7 @@ func parseFlags(flags *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-// resolveAtt 认出 qmc att 后面跟的是月报还是三个子命令之一。
+// resolveAtt 认出 qmc att 后面跟的是月报还是子命令。
 //
 // 不带子命令（没有参数，或者第一个参数是开关）时就是月报：裸 qmc att 查当月，
 // 参数原样交给月报。第一个参数是子命令名就交给子命令；
@@ -314,6 +335,10 @@ func usageTo(writer io.Writer) {
   qmc doctor          检查凭据还能不能用
   qmc att             看个人月度考勤统计（--month 2026-12 指定月份，省略为当前月）
   qmc att history     按日看最近考勤记录（--days 7，--json 结构化输出）
+  qmc att leave       查请假场次和涉及日期（--month、--json）
+  qmc att corrected   查补卡（正常）场次（--month、--json）
+  qmc att trip        查出差场次（--month、--json）
+  qmc att outing      查外出场次（--field 单独查外勤，--month、--json）
   qmc att anomalies   检查缺卡等异常，只在终端提醒（--month 2026-12 或 --days 7，不推送、不补卡）
   qmc att report      时段考勤报表：应出勤、缺卡、跨度与超长天数（默认当月，--week / --year / --compare）
   qmc att calendar    月历（带状态图例，--no-color，--json）
@@ -351,7 +376,7 @@ func usageTo(writer io.Writer) {
 	fmt.Fprintln(writer, scheduleUsageLine())
 }
 
-// attUsageTo 打印 qmc att 的用法：月报（默认）与三个子命令。
+// attUsageTo 打印 qmc att 的用法：月报（默认）与子命令。
 func attUsageTo(writer io.Writer) {
 	fmt.Fprintln(writer, `考勤查询与补卡申请（qmc att）：
 
@@ -367,6 +392,10 @@ func attUsageTo(writer io.Writer) {
   qmc att list       列出可签到的考勤点
   qmc att checkin    在指定考勤点手动签到
   qmc att history    按日看最近考勤记录（--days 7）
+  qmc att leave      查请假场次和涉及日期（--month、--json）
+  qmc att corrected  查补卡（正常）场次（--month、--json）
+  qmc att trip       查出差场次（--month、--json）
+  qmc att outing     查外出场次（--field 单独查外勤，--month、--json）
   qmc att anomalies  检查缺卡等异常并提醒（--month 或 --days；不推送、不补卡）
   qmc att report     时段考勤报表（默认当月；--week、--year、--compare、--deduct）
   qmc att calendar   月历与状态图例（--month、--no-color、--json）

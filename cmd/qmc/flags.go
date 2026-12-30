@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/cli"
 	"qmc-attendance/internal/config"
 )
@@ -24,7 +25,18 @@ var knownCommands = []string{
 // attCommands 是 qmc att 下的子命令，顺序按用途排（后半是本地考勤分析）。
 // 这五条原来是顶层命令（auto / status / list / checkin / reapply），现在统一挂在 att 下面；
 // 不带子命令的裸 qmc att 仍然是个人月度考勤统计。
-var attCommands = []string{"auto", "status", "list", "checkin", "history", "request", "anomalies", "report", "calendar", "export"}
+var attCommands = []string{
+	"auto", "status", "list", "checkin", "history", "request",
+	"leave", "corrected", "trip", "outing", "anomalies", "report", "calendar", "export",
+}
+
+// slotStates 指定各只读命令筛选的原始月历状态。外勤由 outing --field 单独查询。
+var slotStates = map[string]int{
+	"att leave":     api.ClockAskForLeave,
+	"att corrected": api.ClockCorrection,
+	"att trip":      api.ClockBusinessTrip,
+	"att outing":    api.ClockGoOut,
+}
 
 // movedCommands 记着搬进 qmc att 的老命令：老入口不再执行业务，
 // 只告诉用户该敲哪条新命令（参数原样照抄）。
@@ -59,7 +71,11 @@ var removedCommands = map[string]string{
 
 // commandNotes 是某些子命令需要额外补一句的话。
 var commandNotes = map[string]string{
-	"att request": "月度预检会联网发送时间和理由，本地结果含理由与人员显示名。仅月度 --submit 可进入正式模式，--dry-run 优先。月报尚不能确认未申请，当前逐条阻止提交。本机无记录不代表尚未申请，已提交不代表审批通过。单日模式不能提交。",
+	"att leave":     "只统计月历中的请假场次和涉及日期，不能据此计算请假天数、假期余额或申请单数。",
+	"att corrected": "只查月历中已标记为补卡（正常）的场次，不查审批状态，也不提交补卡申请。",
+	"att trip":      "只统计月历中的出差场次和涉及日期，不统计申请单数。",
+	"att outing":    "默认只查外出。加 --field 只查外勤，待生效的外勤打卡不计入。",
+	"att request":   "月度预检会联网发送时间和理由，本地结果含理由与人员显示名。仅月度 --submit 可进入正式模式，--dry-run 优先。月报尚不能确认未申请，当前逐条阻止提交。本机无记录不代表尚未申请，已提交不代表审批通过。单日模式不能提交。",
 	"schedule": "定时任务的后端按操作系统自动选：macOS 用 launchd，Linux 用 systemd timer" +
 		"（机器上没有 systemd 就退回 crontab），Windows 用「任务计划程序」，其它 POSIX 用 crontab。",
 }
@@ -123,6 +139,7 @@ type flagSet struct {
 	confirmClear   *bool
 	readOnly       *bool
 	month          *string
+	field          *bool
 	days           *int
 	noDetails      *bool
 	date           *string
@@ -163,6 +180,16 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 	flags.SetOutput(io.Discard)
 	flags.Usage = func() {}
 	set := &flagSet{}
+	if _, ok := slotStates[command]; ok {
+		set.month = flags.String("month", "", "查询月份（YYYY-MM，默认当前月，当月截至今天）")
+		if command == "att outing" {
+			set.field = flags.Bool("field", false, "只查外勤场次，不含外出和待生效")
+		}
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+		return flags, set
+	}
 	switch command {
 	case "att auto":
 		set.dryRun = flags.Bool("dry-run", false, "走完整流程但不真的签到")
@@ -497,6 +524,23 @@ func (s *flagSet) options() cli.Options {
 // verboseEnabled 报告是否要输出更多过程信息。
 func (s *flagSet) verboseEnabled() bool {
 	return s.verbose != nil && *s.verbose
+}
+
+// flag 会用最后一次取值覆盖前值。场次查询不接受重复开关或显式空月份。
+func validSlotArgs(args []string, flags *flag.FlagSet, month string) bool {
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		name, _, inline := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		item := flags.Lookup(name)
+		if item == nil || seen[name] {
+			return false
+		}
+		seen[name] = true
+		if !inline && !isBoolFlag(item) {
+			i++
+		}
+	}
+	return !seen["month"] || (month != "" && month == strings.TrimSpace(month))
 }
 
 func validReapplyArgs(args []string, flags *flag.FlagSet, options cli.Options) bool {
