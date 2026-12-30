@@ -91,6 +91,76 @@ func stubAnalysis(t *testing.T, now time.Time, months map[string][]any) *[]strin
 
 var analysisNow = time.Date(2026, 3, 5, 10, 0, 0, 0, time.UTC)
 
+func TestRunSlotsPreservesMultipleShifts(t *testing.T) {
+	leave := func(id, shift, normal string) map[string]any {
+		return withNodeID(analysisNode(shift, 5, "", normal, "请假"), id)
+	}
+	morning := leave("morning", "1", "08:30")
+	off := leave("off", "1", "07:00")
+	off["isNeedclock"] = 0
+	first := analysisDay("2026-03-01", morning, morning, leave("noon", "2", "12:00"), off)
+	first["attShiftInfoList"] = append(first["attShiftInfoList"].([]any), map[string]any{
+		"times": []any{map[string]any{"censusNodes": []any{leave("afternoon", "1", "13:30")}}},
+	})
+	today := analysisDay("2026-03-05", leave("today", "2", "18:00"))
+	grid := analysisMonthOf(t, analysisNow, "2026-03", map[string]map[string]any{
+		"2026-03-01": first, "2026-03-05": today,
+	})
+	padding := analysisDay("2026-03-02", morning)
+	padding["preOrNext"] = 3
+	grid = append(grid, first, padding, analysisDay("2026-02-28", morning), analysisDay("2026-03-06", morning))
+	requested := stubAnalysis(t, analysisNow, map[string][]any{"2026-03": {grid}})
+	var code int
+	out := captureStdout(t, func() { code = RunSlots(&config.Config{}, Options{}, api.ClockAskForLeave) })
+	if code != 0 || !slices.Equal(*requested, []string{"2026-03"}) {
+		t.Fatalf("code=%d months=%v output=%s", code, *requested, out)
+	}
+	for _, want := range []string{
+		"请假场次（2026-03，截至 2026-03-05）", "2026-03-01  上班  请假（正常时间 08:30）",
+		"2026-03-01  上班  请假（正常时间 13:30）", "2026-03-01  下班  请假（正常时间 12:00）",
+		"2026-03-05  下班  请假（正常时间 18:00）", "共 4 个场次，涉及 2 个日期。",
+	} {
+		if strings.Count(out, want) != 1 {
+			t.Errorf("应只出现一次 %q：%s", want, out)
+		}
+	}
+	if strings.Contains(out, "实际") || strings.Contains(out, "天") {
+		t.Errorf("不应虚构实打时间或假期天数：%s", out)
+	}
+}
+
+func TestRunSlotsRejectsIncompleteCalendar(t *testing.T) {
+	now := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	node := analysisNode("1", 7, "", "08:30", "出差")
+	first := analysisDay("2026-01-01", node)
+	conflict := analysisNode("1", 7, "", "08:30", "出差")
+	conflict["shiftTypeText"] = "下班"
+	for name, second := range map[string]any{
+		"缺日":     nil,
+		"未知状态":   analysisDay("2026-01-02", analysisNode("1", 9, "", "", "出差")),
+		"缺少状态":   analysisDay("2026-01-02", map[string]any{"isNeedclock": 1, "shiftType": "1"}),
+		"未知场次":   analysisDay("2026-01-02", analysisNode("9", 7, "", "", "出差")),
+		"场次冲突":   analysisDay("2026-01-02", conflict),
+		"重复节点冲突": analysisDay("2026-01-02", node, analysisNode("1", 5, "", "", "请假")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			stubAnalysis(t, now, map[string][]any{"2026-01": {first, second}})
+			for _, jsonOut := range []bool{false, true} {
+				var code int
+				var out string
+				diag := captureStderr(t, func() {
+					out = captureStdout(t, func() {
+						code = RunSlots(&config.Config{}, Options{JSONOut: jsonOut}, api.ClockBusinessTrip)
+					})
+				})
+				if code != 1 || out != "" || !strings.Contains(diag, "不完整") || !strings.Contains(diag, "2026-01") {
+					t.Fatalf("不完整时不能返回部分统计 json=%t code=%d stdout=%q stderr=%q", jsonOut, code, out, diag)
+				}
+			}
+		})
+	}
+}
+
 // 今天未到正常时间的缺卡标记不算异常；同一场次的重复节点只提醒一次。
 func TestRunAnomaliesSkipsNotDueAndDeduplicates(t *testing.T) {
 	missing := func(id string) map[string]any {

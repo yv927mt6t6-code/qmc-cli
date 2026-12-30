@@ -1,12 +1,16 @@
 package analysis
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"qmc-attendance/internal/config"
 )
+
+// ErrFutureMonth 表示月份格式正确，但该月尚未开始。
+var ErrFutureMonth = errors.New("不能查询未来月份")
 
 // Period 是一个统计区间，Start 与 End 都是含端点的日期。
 type Period struct {
@@ -28,7 +32,7 @@ func ParseMonth(value string, now time.Time) (string, error) {
 		return "", fmt.Errorf("月份格式应为 YYYY-MM（例如 2026-12），实际 %q", value)
 	}
 	if value > now.Format("2006-01") {
-		return "", fmt.Errorf("月份 %s 还没开始，不能查询未来月份", value)
+		return "", fmt.Errorf("月份 %s 还没开始，%w", value, ErrFutureMonth)
 	}
 	return parsed.Format("2006-01"), nil
 }
