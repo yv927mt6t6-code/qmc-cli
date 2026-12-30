@@ -12,7 +12,7 @@
 // 跟系统打交道的 I/O（launchctl / systemctl / crontab / schtasks）
 // 放在带构建标签的文件里，按平台隔离。
 //
-// 对外的子命令始终是 install / status / uninstall / print。
+// 自动化管理（执行记录、暂停规则、计划预览）在 history.go / pause.go / next.go。
 package schedule
 
 import (
@@ -28,7 +28,12 @@ import (
 )
 
 // Usage 是 qmc schedule 的用法说明。
-const Usage = "用法：qmc schedule install|status|uninstall|check|print [--at 上班时刻,下班时刻] [--force]"
+const Usage = "用法：qmc schedule install|status|uninstall|check|print [--at 上班时刻,下班时刻] [--force]\n" +
+	"      qmc schedule history [--days N] [--last] [--failed] [--json]\n" +
+	"      qmc schedule next [--days N] [--json]\n" +
+	"      qmc schedule pause (--today | --tomorrow | --from YYYY-MM-DD [--to YYYY-MM-DD]) [--shift 上班|下班] [--reason 理由]\n" +
+	"      qmc schedule resume (--today | --tomorrow | --from YYYY-MM-DD [--to YYYY-MM-DD]) [--shift 上班|下班]\n" +
+	"      qmc schedule rules [--json]"
 
 // taskLabel 是定时任务的统一标识：launchd 的 plist 名、systemd 的 unit 前缀、
 // 任务计划程序的任务名都用它。名字都从 internal/taskid 来，别处再抄一份。
@@ -62,12 +67,24 @@ type Options struct {
 	At string
 	// Force 表示任务正在运行时也照旧重载或卸载：会打断正在跑的那次签到。
 	Force bool
+	// 以下是自动化管理用的参数（history / next / pause / resume / rules）。
+	Days     int
+	JSON     bool
+	Last     bool
+	Failed   bool
+	Today    bool
+	Tomorrow bool
+	From     string
+	To       string
+	Shift    string
+	Reason   string
 }
 
 // Command 处理 qmc schedule 的各个子命令。
 func Command(cfg *config.Config, action string, options Options) int {
 	switch action {
-	case "install", "uninstall", "status", "check", "print":
+	case "install", "uninstall", "status", "check", "print",
+		"history", "next", "pause", "resume", "rules":
 	default:
 		fmt.Println(Usage)
 		return 2
@@ -87,6 +104,17 @@ func Command(cfg *config.Config, action string, options Options) int {
 	// --force 只跟着 install / uninstall 走：status 与 print 不动系统，没有东西可强制。
 	if options.Force && action != "install" && action != "uninstall" {
 		fmt.Println("--force 只用于 qmc schedule install 和 qmc schedule uninstall")
+		fmt.Println(Usage)
+		return 2
+	}
+	if isAutomation(action) {
+		return runAutomation(cfg, action, options)
+	}
+	// 旧的五个子命令不认自动化的参数，给了就是敲错了。
+	if options.Days != 0 || options.JSON || options.Last || options.Failed || options.Today || options.Tomorrow ||
+		strings.TrimSpace(options.From) != "" || strings.TrimSpace(options.To) != "" ||
+		strings.TrimSpace(options.Shift) != "" || strings.TrimSpace(options.Reason) != "" {
+		fmt.Println("--days / --json / --last / --failed / --today / --tomorrow / --from / --to / --shift / --reason 只用于 qmc schedule history、next、pause、resume、rules")
 		fmt.Println(Usage)
 		return 2
 	}
