@@ -3,6 +3,8 @@ package contacts
 import (
 	"context"
 	"fmt"
+	"time"
+
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/log"
 )
@@ -24,6 +26,8 @@ type SyncResult struct {
 	ContactCount    int
 	DepartmentCount int
 	MemberCount     int
+	// Diff 是本轮与上一轮完整同步的差异；首次同步时 baseline=true。
+	Diff Diff
 }
 
 // Syncer performs the full contact refresh and persists the result.
@@ -31,10 +35,13 @@ type Syncer struct {
 	fetcher    Fetcher
 	openStore  func() (StoreAPI, error)
 	closeStore func(StoreAPI)
+	identity   Identity
 }
 
 // StoreAPI is the SQLite contract used by Syncer.
 type StoreAPI interface {
+	SetConfirmedSync(identity Identity, contacts []Contact, departments []Department,
+		memberships map[string][]Membership, startedAt time.Time) (Diff, SyncResult, error)
 	ReplaceAll(contacts []Contact, departments []Department, memberships map[string][]Membership) error
 	Count() (int, int, int, error)
 	Close() error
@@ -54,9 +61,15 @@ func NewTestingSyncer(fetcher Fetcher, open func() (StoreAPI, error), closeStore
 	return &Syncer{fetcher: fetcher, openStore: open, closeStore: closeStore}
 }
 
+// SetSyncIdentity 注入同步身份；CLI 与 MCP 都在登录后调它。
+func (s *Syncer) SetSyncIdentity(identity Identity) {
+	s.identity = identity
+}
+
 // Sync does one full download and one full replacement. On success it records
 // the sync metadata. It never partially preserves stale contact data.
 func (s *Syncer) Sync(ctx context.Context) (SyncResult, error) {
+	startedAt := time.Now().UTC()
 	contacts, departments, memberships, err := s.fetcher.Contacts(ctx)
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("下载联系人失败: %w", err)
@@ -69,6 +82,19 @@ func (s *Syncer) Sync(ctx context.Context) (SyncResult, error) {
 		return SyncResult{}, err
 	}
 	defer s.closeStore(store)
+	if s.identity.Known() {
+		diff, counts, err := store.SetConfirmedSync(s.identity, contacts, departments, memberships, startedAt)
+		if err != nil {
+			return SyncResult{}, err
+		}
+		log.Verbose(fmt.Sprintf("联系人同步差异：%s", diff.Text()))
+		return SyncResult{
+			ContactCount:    counts.ContactCount,
+			DepartmentCount: counts.DepartmentCount,
+			MemberCount:     counts.MemberCount,
+			Diff:            diff,
+		}, nil
+	}
 	if err := store.ReplaceAll(contacts, departments, memberships); err != nil {
 		return SyncResult{}, err
 	}
@@ -106,7 +132,11 @@ func LoginSync(ctx context.Context, cfg *config.Config, ticket string, fetcherFa
 	if err != nil {
 		return SyncResult{}, LoginError{Err: err}
 	}
-	result, err := NewSyncer(fetcher, cfg.ContactPath()).Sync(ctx)
+	syncer := NewSyncer(fetcher, cfg.ContactPath())
+	// 账号用摘要当隔离键；组织以这一轮服务端返回的部门树为准，
+	// 落库前在 SetConfirmedSync 里认根，认不出就拒绝写基线。
+	syncer.SetSyncIdentity(Identity{Account: cfg.AccountKey()})
+	result, err := syncer.Sync(ctx)
 	if err != nil {
 		return SyncResult{}, LoginError{Err: err}
 	}

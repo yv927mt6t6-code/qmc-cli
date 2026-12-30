@@ -3,6 +3,8 @@ package auth
 import (
 	"context"
 	"errors"
+	"time"
+
 	"testing"
 
 	"qmc-attendance/internal/api"
@@ -28,6 +30,11 @@ func (s *fakeStore) ReplaceAll(contacts []contacts.Contact, departments []contac
 
 func (s *fakeStore) Count() (int, int, int, error) {
 	return 0, 0, 0, nil
+}
+
+func (s *fakeStore) SetConfirmedSync(contacts.Identity, []contacts.Contact, []contacts.Department,
+	map[string][]contacts.Membership, time.Time) (contacts.Diff, contacts.SyncResult, error) {
+	return contacts.Diff{}, contacts.SyncResult{}, nil
 }
 
 func (s *fakeStore) Close() error {
