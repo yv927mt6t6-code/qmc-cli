@@ -38,6 +38,7 @@ type Options struct {
 	ReadOnly         bool
 	Month            string
 	Days             int
+	DaysSet          bool // 命令行上显式给了 --days（用来区分「没给」与「给了 0」）
 	SkipDetails      bool
 	Date             string
 	Shift            string
@@ -51,4 +52,11 @@ type Options struct {
 	NodeDtos         string
 	Confirm          bool
 	Submit           bool
+	// 以下是考勤分析（anomalies / report / calendar / export）用的参数。
+	Week    string
+	Year    string
+	Compare bool
+	Deduct  int
+	NoColor bool
+	Format  string
 }

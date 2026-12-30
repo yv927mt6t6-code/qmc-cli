@@ -32,9 +32,9 @@ func BuildHistoryToolReport(report HistoryReport) HistoryToolReport {
 	items := make([]HistoryToolItem, 0, len(report.Items))
 	for _, day := range report.Items {
 		item := HistoryToolItem{Date: day.Date, CheckIn: "-", CheckOut: "-", Status: historyDayStatus(day)}
-		in, out := historyPunchPair(day)
-		inTime, inOK := validPunchTime(in)
-		outTime, outOK := validPunchTime(out)
+		in, out := HistoryPunchPair(day)
+		inTime, inOK := ValidPunchTime(in)
+		outTime, outOK := ValidPunchTime(out)
 		if inOK {
 			item.CheckIn = in.ActualTime
 		}
@@ -62,9 +62,9 @@ func historyDayStatus(day HistoryDay) string {
 	return JoinHistoryStates(states)
 }
 
-// historyPunchPair 取当天的一对打卡记录：上班场次与下班场次。
+// HistoryPunchPair 取当天的一对打卡记录：上班场次与下班场次。
 // 场次代码认不出来时退回按顺序取第一条与最后一条；只有一条记录时不成对。
-func historyPunchPair(day HistoryDay) (*HistoryRecord, *HistoryRecord) {
+func HistoryPunchPair(day HistoryDay) (*HistoryRecord, *HistoryRecord) {
 	var in, out, first, last *HistoryRecord
 	for index := range day.Records {
 		record := &day.Records[index]
@@ -93,8 +93,8 @@ func historyPunchPair(day HistoryDay) (*HistoryRecord, *HistoryRecord) {
 	return in, out
 }
 
-// validPunchTime 判断一条记录有没有可用的实打卡时间。
-func validPunchTime(record *HistoryRecord) (time.Duration, bool) {
+// ValidPunchTime 判断一条记录有没有可用的实打卡时间，返回当天第几秒的时长。
+func ValidPunchTime(record *HistoryRecord) (time.Duration, bool) {
 	if record == nil || record.ActualTime == "" {
 		return 0, false
 	}

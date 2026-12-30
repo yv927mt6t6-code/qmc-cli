@@ -343,6 +343,10 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc att status` | 查今天的签到记录 |
 | `qmc att list` | 列出可签到的考勤点 |
 | `qmc att history --days 7` | 按日查最近考勤记录；`--json` 输出实际打卡时间，不展示节点 ID |
+| `qmc att anomalies` | 检查缺卡等异常并提醒（默认当月，`--month` 或 `--days`）；只在终端展示，不推送、不补卡 |
+| `qmc att report` | 时段考勤报表：应出勤、缺卡、跨度与超长天数（默认当月，`--week` / `--year` / `--compare` / `--deduct`） |
+| `qmc att calendar` | 月历与状态图例（`--month`、`--no-color`、`--json`） |
+| `qmc att export` | 导出逐场次考勤 CSV / JSON（`--format`），只含考勤必需字段 |
 | `qmc att list --use <地点>` | 选一个考勤点设为默认（写进 `.env` 的 `QMC_PLACE_NAME`） |
 | `qmc att request --date 2026-01 --dry-run` | 按月联网预检补卡，默认不提交（`--submit` 才进入正式申请） |
 | `qmc contacts` | 看联系人部门树：每层部门名 + 直属人数 + 含子部门人数 |
