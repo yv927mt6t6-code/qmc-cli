@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"strings"
 	"time"
 
 	"qmc-attendance/internal/api"
@@ -28,10 +29,24 @@ const (
 	StatusFuture     Status = "未开始"  // 晚于今天的日期
 )
 
+// 方向以服务端场次代码为准。缺失、未知或与明确文案冲突时不能据此断言缺卡。
+func knownShift(record api.HistoryRecord) bool {
+	switch record.ShiftType {
+	case api.ShiftOnDuty:
+		return !strings.Contains(record.Shift, "下班")
+	case api.ShiftOffDuty:
+		return !strings.Contains(record.Shift, "上班")
+	}
+	return false
+}
+
 // Classify 把某个日期上的一条场次记录归入统一口径。
 // 缺卡只认服务端标记为缺卡且已到正常时间的场次：未来日期与还没到正常时间的不算，
 // 今天正常时间缺失、无法判断的按待核实处理，不推断。
 func Classify(record api.HistoryRecord, date string, now time.Time) Status {
+	if !knownShift(record) {
+		return StatusUnverified
+	}
 	switch record.ClockState {
 	case api.ClockSuccess, api.ClockCorrection:
 		return StatusNormal
@@ -87,26 +102,26 @@ func slotDue(record api.HistoryRecord, date string, now time.Time) (due bool, kn
 	if date > today {
 		return false, true
 	}
-	normal, ok := clock.ParseClock(record.NormalTime)
-	if !ok {
+	normal, err := clock.ParseClockTime(record.NormalTime)
+	if err != nil {
 		return false, false
 	}
-	current := clock.Clock{Hour: now.Hour(), Minute: now.Minute()}
-	return clock.CompareClock(current, normal) >= 0, true
+	current := time.Duration(now.Hour())*time.Hour + time.Duration(now.Minute())*time.Minute + time.Duration(now.Second())*time.Second
+	return current >= normal, true
 }
 
-// ShiftName 返回场次名：上班 / 下班；场次代码认不出时退回服务端文案。
+// ShiftName 只展示明确的方向，不输出缺字段时的内部占位值。
 func ShiftName(record api.HistoryRecord) string {
-	switch record.ShiftType {
-	case api.ShiftOnDuty:
+	if !knownShift(record) {
+		if record.Shift == "" {
+			return "未知场次"
+		}
+		return record.Shift
+	}
+	if record.ShiftType == api.ShiftOnDuty {
 		return "上班"
-	case api.ShiftOffDuty:
-		return "下班"
 	}
-	if record.Shift == "" {
-		return "未知场次"
-	}
-	return record.Shift
+	return "下班"
 }
 
 // statusRank 决定一天多个场次里哪个状态代表这一天，数值越小越优先。

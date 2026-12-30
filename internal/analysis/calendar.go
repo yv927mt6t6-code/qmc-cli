@@ -32,6 +32,18 @@ type Calendar struct {
 // cellWidth 是月历里一格的显示宽度：两位日期 + 一个状态标记 + 一个空格。
 const cellWidth = 6
 
+// markerWidth 估计一个标记的终端显示宽度：汉字等宽字符算 2 列，半角算 1 列。
+func markerWidth(marker string) int {
+	width := 0
+	for _, char := range marker {
+		width++
+		if char > 0x7F {
+			width++
+		}
+	}
+	return width
+}
+
 // markers 把状态写成一个字，月历图例负责解释。
 var markers = map[Status]string{
 	StatusNormal: "正", StatusLate: "迟", StatusEarly: "早", StatusMissing: "缺",
@@ -80,7 +92,7 @@ func RenderCalendar(calendar Calendar, color bool) string {
 		if index > 0 {
 			header += " "
 		}
-		header += fmt.Sprintf("%-*s", cellWidth-1, weekday)
+		header += weekday + strings.Repeat(" ", cellWidth-1-markerWidth(weekday))
 	}
 	lines = append(lines, " "+strings.TrimRight(header, " "))
 	row, width := "", 0
@@ -109,12 +121,17 @@ func RenderCalendar(calendar Calendar, color bool) string {
 func renderCell(cell CalendarCell, color bool) string {
 	day := cell.Date[len(cell.Date)-2:]
 	marker := markers[cell.Status]
+	visible := markerWidth(marker)
+	padding := cellWidth - 2 - visible
+	if padding < 1 {
+		padding = 1
+	}
 	if color {
 		if paint := statusColor(cell.Status); paint != "" {
-			marker = "\x1b[" + paint + "m" + marker + "\x1b[0m"
+			return day + "\x1b[" + paint + "m" + marker + "\x1b[0m" + strings.Repeat(" ", padding)
 		}
 	}
-	return fmt.Sprintf("%2s%s ", day, marker)
+	return day + marker + strings.Repeat(" ", padding)
 }
 
 // statusColor 返回状态的 ANSI 颜色参数；不需要着色的状态返回空串。

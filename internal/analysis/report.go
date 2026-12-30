@@ -87,15 +87,55 @@ func ActualTimeOf(record api.HistoryRecord) string {
 	return record.ActualTime
 }
 
-// SpanMinutesOf 返回一天里有效配对的跨度（分钟）；上下班缺一侧、时间无效或下班早于上班时没有配对。
-func SpanMinutesOf(day api.HistoryDay) (int, bool) {
-	in, out := api.HistoryPunchPair(day)
-	inTime, inOK := api.ValidPunchTime(in)
-	outTime, outOK := api.ValidPunchTime(out)
-	if !inOK || !outOK || outTime < inTime {
+// verifiedPunch 要求明确的场次、实际打卡状态和可解析的时间。
+func verifiedPunch(record api.HistoryRecord) (time.Duration, bool) {
+	if !knownShift(record) {
 		return 0, false
 	}
-	return int((outTime - inTime) / time.Minute), true
+	switch record.ClockState {
+	case api.ClockSuccess, api.ClockCorrection, api.ClockField:
+	case api.ClockLate:
+		if record.ShiftType != api.ShiftOnDuty {
+			return 0, false
+		}
+	case api.ClockLeaveEarly:
+		if record.ShiftType != api.ShiftOffDuty {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	return api.ValidPunchTime(&record)
+}
+
+// verifiedPair 在同一日取最早的有效上班和最晚的有效下班。
+// 不复用历史展示在缺少方向时按首尾记录推断的逻辑。
+func verifiedPair(day api.HistoryDay) (time.Duration, time.Duration, bool) {
+	var in, out time.Duration
+	var haveIn, haveOut bool
+	for _, r := range day.Records {
+		stamp, ok := verifiedPunch(r)
+		if !ok {
+			continue
+		}
+		if r.ShiftType == api.ShiftOnDuty {
+			if !haveIn || stamp < in {
+				in, haveIn = stamp, true
+			}
+		} else if !haveOut || stamp > out {
+			out, haveOut = stamp, true
+		}
+	}
+	return in, out, haveIn && haveOut && out >= in
+}
+
+// SpanMinutesOf 返回一天里有效配对的跨度（分钟）；上下班缺一侧、时间无效或下班早于上班时没有配对。
+func SpanMinutesOf(day api.HistoryDay) (int, bool) {
+	in, out, ok := verifiedPair(day)
+	if !ok {
+		return 0, false
+	}
+	return int((out - in) / time.Minute), true
 }
 
 // Summarize 按统一口径统计区间内的按日记录；missingMonths 是没拿到完整数据的月份。
@@ -112,41 +152,46 @@ func Summarize(days []api.HistoryDay, period Period, deductMinutes int, missingM
 			continue
 		}
 		stats.ExpectedDays++
-		complete, missing := true, false
+		complete, late, early := true, false, false
+		missing := make(map[int]bool)
 		for _, record := range day.Records {
 			switch Classify(record, day.Date, now) {
 			case StatusMissing:
-				stats.MissingSlots++
-				missing = true
+				missing[record.ShiftType] = true
 			case StatusLate:
-				stats.LateDays++
+				late = true
 			case StatusEarly:
-				stats.EarlyDays++
+				early = true
 			case StatusLeave, StatusGoOut, StatusTrip, StatusField, StatusPending:
 				stats.ExcusedSlots++
 			case StatusNotYet, StatusNotClocked, StatusUnverified:
 				stats.PendingSlots++
 			}
-			if _, ok := api.ValidPunchTime(&record); !ok {
+			if _, ok := verifiedPunch(record); !ok {
 				complete = false
 			}
 		}
 		if complete {
 			stats.CompleteDays++
 		}
-		if missing {
+		if late {
+			stats.LateDays++
+		}
+		if early {
+			stats.EarlyDays++
+		}
+		if len(missing) > 0 {
+			stats.MissingSlots += len(missing)
 			stats.MissingDays++
 		}
 		stats.DaysWithData++
-		minutes, paired := SpanMinutesOf(day)
+		inTime, outTime, paired := verifiedPair(day)
 		if !paired {
 			continue
 		}
 		stats.PairedDays++
+		minutes := int((outTime - inTime) / time.Minute)
 		stats.TotalSpanMinutes += minutes
-		in, out := api.HistoryPunchPair(day)
-		inTime, _ := api.ValidPunchTime(in)
-		outTime, _ := api.ValidPunchTime(out)
 		inSum += int(inTime / time.Minute)
 		outSum += int(outTime / time.Minute)
 		if deductMinutes > 0 {

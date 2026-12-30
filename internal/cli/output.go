@@ -10,13 +10,17 @@ import (
 )
 
 // printJSON 打印接口返回的 JSON。
-func printJSON(value any) {
+func printJSON(value any) (err error) {
+	defer func() {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "JSON 写出失败:", err)
+		}
+	}()
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(value); err != nil {
-		fmt.Printf("%v\n", value)
-	}
+	err = encoder.Encode(value)
+	return err
 }
 
 // printCredentialProblem 说明凭据为什么不能用，并给出下一步动作。

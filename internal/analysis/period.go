@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"qmc-attendance/internal/config"
 )
 
 // Period 是一个统计区间，Start 与 End 都是含端点的日期。
@@ -77,8 +79,8 @@ func YearPeriod(year string, now time.Time) (Period, error) {
 
 // DaysPeriod 返回截至今天的最近 N 天（含今天）。
 func DaysPeriod(days int, now time.Time) (Period, error) {
-	if days < 1 || days > 31 {
-		return Period{}, fmt.Errorf("--days 应为 1-31")
+	if days < 1 || days > config.MaxAnalysisDays {
+		return Period{}, fmt.Errorf("--days 应为 1-%d", config.MaxAnalysisDays)
 	}
 	end := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	start := end.AddDate(0, 0, -(days - 1))
