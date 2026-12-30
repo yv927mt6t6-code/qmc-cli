@@ -248,7 +248,7 @@ var documentedCommands = map[string][]string{
 	"att request": {"date", "shift", "time", "reason", "form-model", "fetch-form", "preview", "process-code", "node-dtos", "confirm", "submit", "dry-run", "json", "verbose"},
 	"configs":     {"json", "set", "show-secrets", "verbose"},
 	"mcp-serve":   {"read-only", "verbose"},
-	"schedule":    {"at", "force", "verbose"},
+	"schedule":    {"at", "force", "days", "json", "last", "failed", "today", "tomorrow", "from", "to", "shift", "reason", "verbose"},
 	"web-serve":   {"addr", "verbose"},
 }
 

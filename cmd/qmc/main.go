@@ -158,6 +158,7 @@ func run(args []string) int {
 			DryRun:  options.DryRun,
 			NoDelay: options.NoDelay,
 			NoProbe: options.NoProbe,
+			Version: version,
 		})
 
 	case "doctor", "notify-test":
@@ -201,7 +202,12 @@ func run(args []string) int {
 		if len(remaining) > 0 {
 			action = remaining[0]
 		}
-		return schedule.Command(cfg, action, schedule.Options{At: options.ScheduleAt, Force: options.ScheduleForce})
+		return schedule.Command(cfg, action, schedule.Options{
+			At: options.ScheduleAt, Force: options.ScheduleForce,
+			Days: options.Days, JSON: options.JSONOut, Last: options.ScheduleLast, Failed: options.ScheduleFailed,
+			Today: options.ScheduleToday, Tomorrow: options.ScheduleTomorrow,
+			From: options.ScheduleFrom, To: options.ScheduleTo, Shift: options.ScheduleShift, Reason: options.ScheduleReason,
+		})
 
 	default:
 		usage()
@@ -340,8 +346,12 @@ func attUsageTo(writer io.Writer) {
 func scheduleUsageLine() string {
 	return fmt.Sprintf(`
 定时任务：
-	qmc schedule install|status|uninstall|check|print
-                      定时任务（本机后端：%s）`, schedule.BackendName())
+	qmc schedule install|status|uninstall|check|print   定时任务（本机后端：%s）
+	qmc schedule history    最近 7 天的自动签到执行记录（--days N、--last、--failed、--json）
+	qmc schedule pause      暂停自动签到（--today / --tomorrow / --from --to，可选 --shift、--reason）
+	qmc schedule resume     提前恢复被暂停的自动签到
+	qmc schedule rules      查看生效中的暂停规则
+	qmc schedule next       下一次自动签到的计划（--days 7 逐日、--json）`, schedule.BackendName())
 }
 
 // commandUsageTo 打印某个子命令的参数说明，格式跟主用法一致（中文）。

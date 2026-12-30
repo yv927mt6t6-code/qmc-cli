@@ -59,6 +59,7 @@
 | `internal/auth` | 账号密码登录、seal 登录链换票、token 续期、国密 |
 | `internal/config` | `.env` 读写（`Get()` / `Set()` / `SaveEnv()`）、配置项清单（`keys.go`）、内置默认值（`defaults.go`） |
 | `internal/schedule` | 定时任务：配置生成（plist / unit / crontab / XML）与各平台装卸 |
+| `internal/runstore` | 自动签到的本地记录库（`.env` 旁 `runs.data`）：执行记录与暂停规则，按账号摘要隔离 |
 | `internal/workday` | 节假日判断与随机时刻规划 |
 | `internal/notify` | Telegram 通知 |
 | `internal/clock` | 「时:分」时刻解析与比较 |

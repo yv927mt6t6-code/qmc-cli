@@ -286,6 +286,22 @@ qmc schedule install --at ,18:45        # 只改下班：上班那格留空
 装完等窗口到了就会启动签到，推一条通知。日志在 `~/.com.qmc.cli/`，
 `qmc schedule status` 能看到任务状态。
 
+### 执行记录、暂停与计划预览
+
+```bash
+qmc schedule history --last      # 本机自动签到最近 7 天的执行记录（--days / --failed / --json）
+qmc schedule next                # 下一次会在什么时候唤醒（--days 7 逐日、--json）
+qmc schedule pause --today        # 暂停今天的自动签到（--tomorrow / --from … --to …，可选 --shift 上班|下班）
+qmc schedule rules                # 看生效中的暂停规则
+qmc schedule resume --today      # 提前恢复
+```
+
+这几条只读写 `.env` 旁边的本地库 `runs.data`，不改系统定时任务、不联网，
+规则按账号隔离、到期自动失效。暂停期间任务照常唤醒，但程序会跳过这一场并通知「跳过」，
+手动 `qmc att checkin` 不受影响；程序在启动时和随机等待结束、提交前都会重新读规则。
+执行记录从本版本起开始写，不倒推旧数据；没有记录不等于当时没启动，
+核对打卡结果请以 `qmc att history` 为准。详见 [`docs/定时任务.md`](docs/定时任务.md)。
+
 > Linux 上用 systemd timer 时，`systemctl --user` 需要一个用户会话总线。
 > 服务器或容器里没登录过，先 `loginctl enable-linger <用户名>`。
 
@@ -347,6 +363,11 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc schedule check` | 只读体检定时任务、二进制指纹和触发时刻，不改系统 |
 | `qmc schedule uninstall` | 卸载定时任务 |
 | `qmc schedule print` | 打印定时任务配置 |
+| `qmc schedule history` | 本机自动签到最近 7 天的执行记录（`--days`、`--last`、`--failed`、`--json`） |
+| `qmc schedule next` | 下一次自动签到的计划；`--days 7` 逐日列出，`--json` 给脚本 |
+| `qmc schedule pause --today` | 暂停今天的自动签到；也可 `--tomorrow` 或 `--from … --to …`，可选 `--shift 上班|下班`、`--reason` |
+| `qmc schedule resume --today` | 提前恢复自动签到，参数写法与 `pause` 相同 |
+| `qmc schedule rules` | 列出生效中的暂停规则 |
 | `qmc notify-test` | 发一条测试通知（会真的发出去） |
 | `qmc mcp-serve` | 以 MCP 服务的方式跑起来（stdio），供大模型调用；支持 `--read-only` 只注册只读工具 |
 | `qmc web-serve` | 打开本机网页面板（默认 `127.0.0.1:8080`） |
@@ -749,6 +770,7 @@ internal/
   localguard/       跨进程文件锁
   schedule/         定时任务：plist / systemd unit / crontab / 任务计划 XML
                     的生成与装卸（逻辑跨平台可测，外部命令按平台接线）
+  runstore/         自动签到的本地记录库：执行记录与暂停规则（SQLite，按账号摘要隔离）
   workday/          节假日判断与随机签到时刻规划
   notify/           Telegram / 飞书 / 钉钉通知
   clock/            「时:分」时刻解析与比较
@@ -772,6 +794,7 @@ internal/
 | `internal/contacts` | 通讯录查询、SQLite 存储与号码补全 |
 | `internal/localguard` | 配置写入、签到与补卡使用的跨进程文件锁 |
 | `internal/schedule` | 定时任务：配置生成（plist / unit / crontab / XML）与各平台装卸 |
+| `internal/runstore` | 自动签到的本地记录库：执行记录与暂停规则（SQLite，按账号摘要隔离） |
 | `internal/workday` | 节假日判断、随机时刻规划 |
 | `internal/notify` | Telegram / 飞书 / 钉钉通知 |
 | `internal/clock` | 「时:分」时刻解析与比较 |

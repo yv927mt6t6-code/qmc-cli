@@ -70,6 +70,16 @@ func (c *Config) ForLogin(phone, password string) Config {
 	return candidate
 }
 
+// AccountKey 返回当前账号的摘要（手机号优先，其次 token），用作本地库的隔离键。
+// 只保留哈希，不把手机号或 token 写进任何本地文件。
+func (c *Config) AccountKey() string {
+	identity := "phone:" + strings.TrimSpace(c.Phone)
+	if strings.TrimSpace(c.Phone) == "" {
+		identity = "token:" + c.Token
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+}
+
 func (c *Config) ContactPath() string {
 	phone := strings.TrimSpace(c.Phone)
 	if phone == "" && c.Token == "" {

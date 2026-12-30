@@ -80,7 +80,7 @@ func TestConcurrentCheckinProcesses(test *testing.T) {
 	account := os.Getenv("QMC_TEST_ACCOUNT")
 	if account != "" {
 		cfg := &config.Config{Phone: account}
-		if code := runAuto(cfg, AutoOptions{NoDelay: true}, autoServices{}); code != 1 {
+		if code := runAuto(cfg, AutoOptions{NoDelay: true}, autoServices{now: time.Now, openStore: testRunStore(test)}); code != 1 {
 			test.Fatal("并发自动签到不应进入业务流程")
 		}
 		if _, err := BeginCheckin(cfg, false); !errors.Is(err, ErrConcurrentCheckin) {

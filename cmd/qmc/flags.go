@@ -131,6 +131,16 @@ type flagSet struct {
 	nodeDtos      *string
 	confirm       *bool
 	submit        *bool
+	// 以下是 qmc schedule 自动化管理用的开关。
+	scheduleDays     *int
+	scheduleLast     *bool
+	scheduleFailed   *bool
+	scheduleToday    *bool
+	scheduleTomorrow *bool
+	scheduleFrom     *string
+	scheduleTo       *string
+	scheduleShift    *string
+	scheduleReason   *string
 }
 
 // newFlagSet 按子命令注册 flag。
@@ -186,6 +196,16 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 	case "schedule":
 		set.scheduleAt = flags.String("at", "", "触发时刻，上班、下班各一个，逗号分隔，例如 --at 08:15,19:20")
 		set.scheduleForce = flags.Bool("force", false, "任务正在运行时也照旧重载或卸载（会打断正在跑的这次签到）")
+		set.scheduleDays = flags.Int("days", 0, "history 回看最近几天（默认 7，1-90）；next 逐日列出几天（1-31）")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费（history / next / rules）")
+		set.scheduleLast = flags.Bool("last", false, "history 只看最新一条")
+		set.scheduleFailed = flags.Bool("failed", false, "history 只看失败、未确认与未完成的记录")
+		set.scheduleToday = flags.Bool("today", false, "pause / resume：范围是今天")
+		set.scheduleTomorrow = flags.Bool("tomorrow", false, "pause / resume：范围是明天")
+		set.scheduleFrom = flags.String("from", "", "pause / resume：范围开始日期 YYYY-MM-DD")
+		set.scheduleTo = flags.String("to", "", "pause / resume：范围结束日期 YYYY-MM-DD（含），要和 --from 一起用")
+		set.scheduleShift = flags.String("shift", "", "pause / resume：只针对这个场次：上班 / 下班（默认全天）")
+		set.scheduleReason = flags.String("reason", "", "pause：暂停理由（可选，单行，最多 200 字）")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "att":
@@ -281,6 +301,33 @@ func (s *flagSet) options() cli.Options {
 	}
 	if s.scheduleForce != nil {
 		options.ScheduleForce = *s.scheduleForce
+	}
+	if s.scheduleDays != nil {
+		options.Days = *s.scheduleDays
+	}
+	if s.scheduleLast != nil {
+		options.ScheduleLast = *s.scheduleLast
+	}
+	if s.scheduleFailed != nil {
+		options.ScheduleFailed = *s.scheduleFailed
+	}
+	if s.scheduleToday != nil {
+		options.ScheduleToday = *s.scheduleToday
+	}
+	if s.scheduleTomorrow != nil {
+		options.ScheduleTomorrow = *s.scheduleTomorrow
+	}
+	if s.scheduleFrom != nil {
+		options.ScheduleFrom = *s.scheduleFrom
+	}
+	if s.scheduleTo != nil {
+		options.ScheduleTo = *s.scheduleTo
+	}
+	if s.scheduleShift != nil {
+		options.ScheduleShift = *s.scheduleShift
+	}
+	if s.scheduleReason != nil {
+		options.ScheduleReason = *s.scheduleReason
 	}
 	if s.use != nil {
 		options.Use = *s.use
