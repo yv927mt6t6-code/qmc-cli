@@ -114,6 +114,13 @@ func TestKnownCommandsMatchDocumentedCommands(t *testing.T) {
 			}
 			continue
 		}
+		// qmc oa 底下同样挂着一层。
+		if sub, ok := strings.CutPrefix(command, "oa "); ok {
+			if !isKnownOACommand(sub) {
+				t.Errorf("oaCommands 里少了 %s", sub)
+			}
+			continue
+		}
 		if !known[command] {
 			t.Errorf("knownCommands 里少了 %s", command)
 		}
@@ -249,6 +256,10 @@ var documentedCommands = map[string][]string{
 	"att trip":      {"month", "json", "no-probe", "verbose"},
 	"att outing":    {"month", "field", "json", "no-probe", "verbose"},
 	"contacts":      {"dept", "search", "lookup-phone", "recursive", "refresh", "overwrite-own-id", "json", "show-phone", "sync-phones", "status", "diff", "cache", "confirm-clear", "verbose"},
+	"oa count":      {"json", "verbose"},
+	"oa list":       {"type", "page", "size", "title", "json", "verbose"},
+	"oa detail":     {"form-inst-id", "form-key", "json", "verbose"},
+	"oa flow":       {"process-instance-id", "json", "verbose"},
 	"att anomalies": {"month", "days", "json", "no-probe", "verbose"},
 	"att report":    {"month", "week", "year", "compare", "deduct", "json", "no-probe", "verbose"},
 	"att calendar":  {"month", "no-color", "json", "no-probe", "verbose"},
@@ -368,18 +379,29 @@ func TestUsageDocHasNoUnknownCommands(t *testing.T) {
 // 裸 `qmc att` 和只带开关的 `qmc att --month ...` 是月报，命令名就是 att。
 func docCommandOf(t *testing.T, head, rest string) (string, string) {
 	t.Helper()
-	if head != "att" {
-		return head, rest
+	switch head {
+	case "att":
+		fields := strings.Fields(rest)
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "-") {
+			return "att", rest
+		}
+		if !isKnownAttCommand(fields[0]) {
+			t.Errorf("%s 写了 `qmc att`，但后面不是已知子命令：%q", usageDoc, rest)
+			return "", ""
+		}
+		return "att " + fields[0], strings.Join(fields[1:], " ")
+	case "oa":
+		fields := strings.Fields(rest)
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "-") {
+			return "oa", rest
+		}
+		if !isKnownOACommand(fields[0]) {
+			t.Errorf("%s 写了 `qmc oa`，但后面不是已知子命令：%q", usageDoc, rest)
+			return "", ""
+		}
+		return "oa " + fields[0], strings.Join(fields[1:], " ")
 	}
-	fields := strings.Fields(rest)
-	if len(fields) == 0 || strings.HasPrefix(fields[0], "-") {
-		return "att", rest
-	}
-	if !isKnownAttCommand(fields[0]) {
-		t.Errorf("%s 写了 `qmc att`，但后面不是已知子命令：%q", usageDoc, rest)
-		return "", ""
-	}
-	return "att " + fields[0], strings.Join(fields[1:], " ")
+	return head, rest
 }
 
 // extractCommandTable 取出「子命令速查」那一节的表格正文。

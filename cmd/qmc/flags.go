@@ -15,6 +15,7 @@ import (
 var knownCommands = []string{
 	"auto",
 	"doctor", "att", "contacts",
+	"oa",
 	"configs",
 	"login",
 	"notify-test", "schedule", "version",
@@ -29,6 +30,10 @@ var attCommands = []string{
 	"auto", "status", "list", "checkin", "history", "request",
 	"leave", "corrected", "trip", "outing", "anomalies", "report", "calendar", "export",
 }
+
+// oaCommands 是 qmc oa 下的子命令。
+// 这一层全是只读查询：查数量、查四类列表、查单据详情、查审批流转。
+var oaCommands = []string{"count", "list", "detail", "flow"}
 
 // slotStates 指定各只读命令筛选的原始月历状态。外勤由 outing --field 单独查询。
 var slotStates = map[string]int{
@@ -71,6 +76,9 @@ var removedCommands = map[string]string{
 
 // commandNotes 是某些子命令需要额外补一句的话。
 var commandNotes = map[string]string{
+	"oa list":       "将 formInstId 与 formModelCode 传给 oa detail --form-inst-id 和 --form-key；processInstanceId 用于 oa flow --process-instance-id。不要用任务 id 替代。",
+	"oa detail":     "从同一条列表记录取 formInstId 和 formModelCode：qmc oa detail --form-inst-id 1234567890123456789 --form-key leave_sample",
+	"oa flow":       "传入列表里的 processInstanceId，不要用表单实例或任务 id。",
 	"att leave":     "只统计月历中的请假场次和涉及日期，不能据此计算请假天数、假期余额或申请单数。",
 	"att corrected": "只查月历中已标记为补卡（正常）的场次，不查审批状态，也不提交补卡申请。",
 	"att trip":      "只统计月历中的出差场次和涉及日期，不统计申请单数。",
@@ -97,6 +105,16 @@ func isKnownCommand(name string) bool {
 // isKnownAttCommand 报告 qmc att 下的子命令名是否是受支持的。
 func isKnownAttCommand(name string) bool {
 	for _, command := range attCommands {
+		if command == name {
+			return true
+		}
+	}
+	return false
+}
+
+// isKnownOACommand 报告 qmc oa 下的子命令名是否是受支持的。
+func isKnownOACommand(name string) bool {
+	for _, command := range oaCommands {
 		if command == name {
 			return true
 		}
@@ -170,6 +188,14 @@ type flagSet struct {
 	deduct  *int
 	noColor *bool
 	format  *string
+	// 以下是 qmc oa（办公只读查询）用的开关。
+	oaType              *string
+	oaPage              *int
+	oaSize              *int
+	oaTitle             *string
+	oaFormInstID        *string
+	oaFormKey           *string
+	oaProcessInstanceID *string
 }
 
 // newFlagSet 按子命令注册 flag。
@@ -235,6 +261,29 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.diff = flags.Bool("diff", false, "查看最近一次完整同步与上一轮的差异")
 		set.cache = flags.Bool("cache", false, "查看或清理当前账号缓存；与 --confirm-clear 一起用才真删")
 		set.confirmClear = flags.Bool("confirm-clear", false, "实际清理当前账号缓存（先跑 contacts --cache 预览影响范围）")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "oa count":
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "oa list":
+		set.oaType = flags.String("type", "pending", "列表口径：pending 待我审批 / mine 我发起的 / approved 已审批 / notice 我收到的")
+		set.oaPage = flags.Int("page", 1, "页码，从 1 开始（最多 100 页）")
+		set.oaSize = flags.Int("size", api.OADefaultPageSize, "每页条数（1-50）")
+		set.oaTitle = flags.String("title", "", "按标题关键字筛选（最多 100 个字）")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "oa detail":
+		set.oaFormInstID = flags.String("form-inst-id", "", "表单实例 id（列表里的 formInstId）")
+		set.oaFormKey = flags.String("form-key", "", "可选，列表同一条记录的 formModelCode（对应关系未真机核验）")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "oa flow":
+		set.oaProcessInstanceID = flags.String("process-instance-id", "", "流程实例 id（列表里的 processInstanceId）")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
 	case "schedule":
@@ -518,12 +567,66 @@ func (s *flagSet) options() cli.Options {
 	if s.format != nil {
 		options.Format = *s.format
 	}
+	if s.oaType != nil {
+		options.OAType = *s.oaType
+	}
+	if s.oaPage != nil {
+		options.OAPage = *s.oaPage
+	}
+	if s.oaSize != nil {
+		options.OASize = *s.oaSize
+	}
+	if s.oaTitle != nil {
+		options.OATitle = *s.oaTitle
+	}
+	if s.oaFormInstID != nil {
+		options.OAFormInstID = *s.oaFormInstID
+	}
+	if s.oaFormKey != nil {
+		options.OAFormKey = *s.oaFormKey
+	}
+	if s.oaProcessInstanceID != nil {
+		options.OAProcessInstanceID = *s.oaProcessInstanceID
+	}
 	return options
 }
 
 // verboseEnabled 报告是否要输出更多过程信息。
 func (s *flagSet) verboseEnabled() bool {
 	return s.verbose != nil && *s.verbose
+}
+
+func validOAArgs(args []string, flags *flag.FlagSet) bool {
+	seen := make(map[string]bool)
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		if arg == "--help" || arg == "-h" {
+			return index == len(args)-1
+		}
+		if !strings.HasPrefix(arg, "-") {
+			return false
+		}
+		name, value, inline := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
+		item := flags.Lookup(name)
+		if item == nil || seen[name] {
+			return false
+		}
+		seen[name] = true
+		if isBoolFlag(item) {
+			continue
+		}
+		if !inline {
+			index++
+			if index >= len(args) {
+				return false
+			}
+			value = args[index]
+		}
+		if trimmed := strings.TrimSpace(value); trimmed == "" || strings.HasPrefix(trimmed, "-") {
+			return false
+		}
+	}
+	return true
 }
 
 // flag 会用最后一次取值覆盖前值。场次查询不接受重复开关或显式空月份。

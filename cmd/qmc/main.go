@@ -103,11 +103,22 @@ func run(args []string) int {
 			return code
 		}
 		command, input = resolved, rest
+	case command == "oa":
+		resolved, rest, handled, code := resolveOA(args[1:])
+		if handled {
+			return code
+		}
+		command, input = resolved, rest
 	}
 
 	state, slotQuery := slotStates[command]
+	oaQuery := strings.HasPrefix(command, "oa ")
 	flags, set := newFlagSet(command)
-	if command != "att request" {
+	if oaQuery && !validOAArgs(input, flags) {
+		fmt.Fprintln(os.Stderr, "参数错误：OA 查询不接受位置参数、重复选项或缺失值，请查看 qmc oa --help")
+		return 2
+	}
+	if !oaQuery && command != "att request" {
 		input = normalizeSetArgs(input)
 	}
 	positional, err := parseFlags(flags, input)
@@ -120,7 +131,7 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, "补卡参数错误，未提交")
 			return 2
 		}
-		if slotQuery {
+		if slotQuery || oaQuery {
 			fmt.Fprintf(os.Stderr, "参数错误，请查看 qmc %s --help\n", command)
 			return 2
 		}
@@ -167,13 +178,17 @@ func run(args []string) int {
 		attUsageTo(os.Stderr)
 		return 2
 	}
-	if slotQuery || options.JSONOut {
+	if slotQuery || oaQuery || options.JSONOut {
 		log.SetOutput(os.Stderr)
 		defer log.SetOutput(nil)
 	}
 
 	cfg, err := config.Load()
 	if err != nil {
+		if oaQuery {
+			fmt.Fprintln(os.Stderr, "加载配置失败，请检查配置文件的格式及权限")
+			return 1
+		}
 		if slotQuery {
 			fmt.Fprintf(os.Stderr, "加载配置失败: %v\n", err)
 			return 1
@@ -236,6 +251,9 @@ func run(args []string) int {
 
 	case "contacts":
 		return cli.RunContacts(cfg, options)
+
+	case "oa count", "oa list", "oa detail", "oa flow":
+		return cli.RunOA(cfg, options, strings.TrimPrefix(command, "oa "))
 
 	case "configs":
 		return cli.RunConfigs(cfg, options, remaining)
@@ -312,6 +330,63 @@ func resolveAtt(args []string) (command string, input []string, handled bool, co
 	return "", nil, true, 2
 }
 
+// resolveOA 认出 qmc oa 后面跟的是哪个子命令。
+//
+// 这一层全是只读查询。不带子命令时不猜：直接报用法，
+// 免得敲错一个词就跑到别的口径上去查。
+func resolveOA(args []string) (command string, input []string, handled bool, code int) {
+	if len(args) == 0 {
+		oaUsageTo(os.Stderr)
+		return "", nil, true, 2
+	}
+	first := args[0]
+	if first == "--help" || first == "-h" || first == "help" {
+		if len(args) != 1 {
+			oaUsageTo(os.Stderr)
+			return "", nil, true, 2
+		}
+		oaUsageTo(os.Stdout)
+		return "", nil, true, 0
+	}
+	if isKnownOACommand(first) {
+		return "oa " + first, args[1:], false, 0
+	}
+	if strings.HasPrefix(first, "-") {
+		fmt.Fprintln(os.Stderr, "qmc oa 需要一个子命令：count / list / detail / flow")
+		oaUsageTo(os.Stderr)
+		return "", nil, true, 2
+	}
+	fmt.Fprintln(os.Stderr, "未知的 qmc oa 子命令")
+	oaUsageTo(os.Stderr)
+	return "", nil, true, 2
+}
+
+// oaUsageTo 打印 qmc oa 的用法。
+func oaUsageTo(writer io.Writer) {
+	fmt.Fprintln(writer, `办公（OA）只读查询（qmc oa）：
+
+  qmc oa count                    待我审批的数量
+  qmc oa list                     查单据列表（--type 选口径，--page/--size 分页，--title 按标题筛选）
+  qmc oa detail --form-inst-id <formInstId> [--form-key <formModelCode>]  查单据详情
+  qmc oa flow --process-instance-id <流程实例id>  查审批流转记录
+
+口径（--type）：
+  pending  待我审批（默认）    mine     我发起的
+  approved 已审批              notice   我收到的
+
+用法：
+  qmc oa <子命令> [参数]
+  qmc oa <子命令> --help      看这个子命令支持哪些参数
+  先用 qmc oa list --json 查找单据，再从同一行取标识（示例为虚构值）：
+  qmc oa detail --form-inst-id 1234567890123456789 --form-key leave_sample
+  qmc oa flow --process-instance-id 9876543210987654321
+  流转用 processInstanceId，详情用 formInstId，不能用 taskId 替代。
+  姓名与常见敏感号码打码；JSON 中业务 id 是字符串，请原样传递。
+
+这一层只读：不提交、不审批、不撤回、不标已读、不下载附件，
+OA 凭据与考勤凭据分开，也不会写进 .env。`)
+}
+
 // usage 打印常用子命令。
 func usage() {
 	usageTo(os.Stdout)
@@ -358,6 +433,13 @@ func usageTo(writer io.Writer) {
   本机无记录不代表未申请；月报尚不能确认未申请，当前逐条阻止提交
   qmc att request --date 2026-01-15 --shift 上班 --reason 示例理由 --form-model <表单定义.json>
   单日模式只演练：--fetch-form 只读获取表单，--preview 联网预检，--confirm 只在本地组装密文
+
+办公（OA）只读查询：
+  qmc oa count                    待我审批的数量
+  qmc oa list                     查单据列表（--type pending|mine|approved|notice，--page、--size、--title）
+  qmc oa detail --form-inst-id <formInstId> [--form-key <formModelCode>]  查单据详情
+  qmc oa flow --process-instance-id <流程实例id>  查审批流转记录
+  这一层只读：不提交、不审批、不撤回、不标已读、不下载附件
 
 配置：
   qmc configs          看 .env 里的配置项
