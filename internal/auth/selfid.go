@@ -24,10 +24,14 @@ type SelfRecognition struct {
 	Name string
 }
 
-// LoginSelfWriter 登录链专用的写回：票据现取现用，不重拉通讯录。
+// LoginSelfWriter 登录期间只修改候选对象，最终由 SaveLogin 一次提交：票据现取现用，不重拉通讯录。
 // overwrite 只影响「已有不同值」这一种情况。
 func LoginSelfWriter(ctx context.Context, cfg *config.Config, ticket string, overwrite bool) (SelfRecognition, error) {
-	return ApplySelfRecognition(ctx, cfg, ticket, overwrite)
+	self, err := ResolveSelf(ctx, cfg, ticket)
+	if err == nil && (strings.TrimSpace(cfg.OwnContactID) == "" || overwrite) {
+		cfg.OwnContactID = strings.TrimSpace(self.ID)
+	}
+	return self, err
 }
 
 // ResolveSelf 在登录成功后认本人：用刚换到的票据再拉一次 org-users，
@@ -81,7 +85,7 @@ func ApplySelfRecognition(ctx context.Context, cfg *config.Config, ticket string
 func displaySelfID(id string) string {
 	trimmed := strings.TrimSpace(id)
 	digits := []rune(trimmed)
-	if len(digits) < 7 {
+	if len(digits) <= 8 {
 		return strings.Repeat("*", len(digits))
 	}
 	return string(digits[:4]) + strings.Repeat("*", len(digits)-8) + string(digits[len(digits)-4:])

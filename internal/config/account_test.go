@@ -98,7 +98,7 @@ func TestOAAccountSwitch(test *testing.T) {
 		if cfg.OAToken != "" {
 			test.Error("旧账号 OA 字段未清除")
 		}
-		for _, values := range []map[string]string{cfg.base, cfg.pending, cfg.fileValues, cfg.values} {
+		for _, values := range []map[string]string{cfg.pending, cfg.fileValues, cfg.values} {
 			if _, present := values["QMC_OA_TOKEN"]; present {
 				test.Error("候选或落盘配置仍持有旧账号 OA 映射")
 			}
@@ -106,6 +106,9 @@ func TestOAAccountSwitch(test *testing.T) {
 	}
 	candidate := current.ForLogin("account-b", "next")
 	check(&candidate)
+	if candidate.base["QMC_OA_TOKEN"] != old {
+		test.Fatal("必须保留并发比较基准")
+	}
 	if current.OAToken != old || current.Get("QMC_OA_TOKEN") != old || current.base["QMC_OA_TOKEN"] != old || current.pending["QMC_OA_TOKEN"] != old {
 		test.Fatal("切换时不能修改原账号")
 	}

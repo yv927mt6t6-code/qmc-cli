@@ -30,15 +30,42 @@ const (
 	loginTimeout = 20 * time.Second
 )
 
-// TokenIsValid 检查 token 是否可用；probe=true 时会实际打一次接口。
+// CheckIdentity 对两个应用执行相同的本地身份检查。冲突时不自动换票。
+func CheckIdentity(cfg *config.Config) error {
+	if cfg.Token != "" {
+		if _, _, err := checkToken(cfg.Token, cfg, api.OAuthClientID, 0); err != nil {
+			return err
+		}
+	}
+	if cfg.OAToken != "" {
+		if _, _, err := checkOAToken(cfg.OAToken, cfg, 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ExistingToken 用于只读入口，不触发续期、通讯录同步或配置写入。
+func ExistingToken(cfg *config.Config, probe bool) (string, error) {
+	if err := CheckIdentity(cfg); err != nil {
+		return "", err
+	}
+	if ok, reason := TokenIsValid(cfg, cfg.Token, probe); !ok {
+		return "", newNotLoggedInError(reason)
+	}
+	return cfg.Token, nil
+}
+
 func TokenIsValid(cfg *config.Config, token string, probe bool) (bool, string) {
 	if token == "" {
 		return false, "没有配置考勤 token"
 	}
-	expiry, ok := JWTExpiry(token)
-	if !ok {
-		return false, "token 不是合法 JWT"
+	snapshot := *cfg
+	snapshot.Token = token
+	if err := CheckIdentity(&snapshot); err != nil {
+		return false, err.Error()
 	}
+	expiry, _ := JWTExpiry(token)
 	now := time.Now().Unix()
 	formatExpiry := func(seconds int64) string { return time.Unix(seconds, 0).Format("2006-01-02 15:04") }
 	if expiry <= now {
@@ -48,7 +75,7 @@ func TokenIsValid(cfg *config.Config, token string, probe bool) (bool, string) {
 		return true, fmt.Sprintf("token 未过期（%s 过期）", formatExpiry(expiry))
 	}
 	if err := probeToken(cfg, token); err != nil {
-		return false, fmt.Sprintf("接口探测失败: %v", err)
+		return false, "接口探测失败"
 	}
 	return true, "token 有效（接口探测通过）"
 }
@@ -70,18 +97,6 @@ func HasToken(cfg *config.Config) bool {
 // 一条都没有时程序无法自行续期，只能请用户跑 qmc login。
 func HasCredential(cfg *config.Config) bool {
 	return strings.TrimSpace(cfg.Phone) != "" && strings.TrimSpace(cfg.Password) != ""
-}
-
-// isServiceOutage 判断探测失败是否像服务端/网络临时故障。
-// 网关 503 时考勤接口会连带报错，此时沿用现有 token，不做无谓的重新登录。
-func isServiceOutage(reason string) bool {
-	markers := []string{"网络请求失败", "请求超时", "响应解析失败", "读取响应失败", "Mismatched hr", "HTTP 50", "Service Temporarily Unavailable", "connection refused", "connection reset", "EOF", "Client.Timeout", "proxyconnect", "no such host", "network is unreachable"}
-	for _, marker := range markers {
-		if strings.Contains(reason, marker) {
-			return true
-		}
-	}
-	return false
 }
 
 func exchangeForAttendanceToken(ctx context.Context, cfg *config.Config, code, state, ticket, phone, appID string) (string, error) {
@@ -182,6 +197,9 @@ func loginAndSyncContacts(ctx context.Context, cfg *config.Config, selfOverwrite
 		return "", "", contacts.SyncResult{}, ctx.Err()
 	}
 	if org, err := fetchOrg(ctx, cfg, ticket); err == nil {
+		if org.OrgID != cfg.OrgID {
+			cfg.OAToken, cfg.OwnContactID = "", ""
+		}
 		cfg.OrgID, cfg.OrgName = org.OrgID, org.OrgName
 	} else {
 		log.Verbose("取组织信息失败，继续使用当前账号资料")
@@ -189,6 +207,12 @@ func loginAndSyncContacts(ctx context.Context, cfg *config.Config, selfOverwrite
 	// 联系人同步失败不影响登录，但必须在调用方看到明确的状态错误。
 	if ctx.Err() != nil {
 		return "", "", contacts.SyncResult{}, ctx.Err()
+	}
+	if _, expired, err := checkToken(token, cfg, api.OAuthClientID, time.Now().Unix()); err != nil || expired {
+		return "", "", contacts.SyncResult{}, ErrOAIdentity
+	}
+	if CheckIdentity(cfg) != nil {
+		cfg.OAToken, cfg.OwnContactID = "", ""
 	}
 	result, syncErr := contactsSync(ctx, cfg, ticket)
 	if syncErr != nil && ctx.Err() != nil {
@@ -200,7 +224,7 @@ func loginAndSyncContacts(ctx context.Context, cfg *config.Config, selfOverwrite
 	// 登录成功且通讯录完整同步成功后才认本人：写回失败不推翻登录结果，
 	// 识别失败保持沉默，宁可让用户手工配置，也不猜一个 id 覆盖配置。
 	if _, selfErr := LoginSelfWriter(ctx, cfg, ticket, selfOverwrite); selfErr != nil && !errors.Is(selfErr, ErrSelfUnknown) {
-		log.Verbose(fmt.Sprintf("自动写入本人联系人 id 失败：%v", selfErr))
+		log.Verbose("本人识别失败")
 	}
 	return ticket, token, result, nil
 }
@@ -225,7 +249,7 @@ func loginWithTicket(ctx context.Context, cfg *config.Config, ticket, phone, cli
 
 // loginByPassword 用账号密码登录，拿到票据后再换考勤 token。
 func loginByPassword(ctx context.Context, cfg *config.Config, phone, password, appID, clientID string) (string, string, error) {
-	data, err := passwordLogin(ctx, api.NewHTTPClient(loginTimeout), phone, password, appID)
+	data, err := passwordLogin(ctx, api.NewNoRedirectHTTPClient(loginTimeout), phone, password, appID)
 	if err != nil {
 		// 用 cause 把底下的原因带出去：上层要能认出「账号或密码不对」。
 		return "", "", &ssoError{message: fmt.Sprintf("密码登录失败: %v", err), cause: err}
@@ -248,22 +272,16 @@ func ContactSyncFailed(token string, err error) bool {
 
 // EnsureToken 保证拿到可用的考勤 token：能用就用，不能就先续期。
 func EnsureToken(cfg *config.Config, probe bool) (string, error) {
+	if err := CheckIdentity(cfg); err != nil {
+		return "", err
+	}
 	token := cfg.Token
 	valid, reason := TokenIsValid(cfg, token, probe)
 	log.Verbose(fmt.Sprintf("token 检查：%s", reason))
 	if valid {
 		return token, nil
 	}
-	if token != "" && isServiceOutage(reason) {
-		log.Info("探测失败像是服务端故障，不做无谓的重新登录，沿用现有 token")
-		return token, nil
-	}
-	newToken, err := renewToken(cfg)
-	if err != nil && token != "" && newToken == "" {
-		log.Info("登录失败，继续沿用现有 token")
-		return token, nil
-	}
-	return newToken, err
+	return renewToken(cfg)
 }
 
 func renewToken(cfg *config.Config) (string, error) {
@@ -285,6 +303,9 @@ func renewToken(cfg *config.Config) (string, error) {
 
 // WarmupToken 非工作日保活：token 临近过期时先换一枚新的。
 func WarmupToken(cfg *config.Config, aheadHours float64) (string, string) {
+	if err := CheckIdentity(cfg); err != nil {
+		return "", err.Error()
+	}
 	token := cfg.Token
 	expiry, ok := JWTExpiry(token)
 	if ok && float64(expiry)-float64(time.Now().Unix()) > aheadHours*3600 {

@@ -521,8 +521,7 @@ func (p Person) ResolvePhoneNumber(detail *UserDetail, cfg *config.Config) (stri
 }
 
 func detailPhone(detail *UserDetail, contactID, orgID string) (string, error) {
-	if detail == nil || contactID == "" || (detail.UserID != "" && detail.UserID != contactID) ||
-		(orgID != "" && detail.OrgID != "" && detail.OrgID != orgID) {
+	if !detail.Matches(contactID, orgID) {
 		return "", fmt.Errorf("联系人详情缺失或不匹配")
 	}
 	phone := strings.TrimSpace(detail.Phone)

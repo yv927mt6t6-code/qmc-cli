@@ -91,7 +91,7 @@ func newSealLogin(cfg *config.Config, ticket string) *sealLogin {
 	return &sealLogin{
 		ticket: ticket, clientID: cfg.ClientID, state: api.AttendanceState,
 		redirectURI: api.AttendanceRedirectURI, scope: api.AttendanceScope, appID: cfg.AppID,
-		http: api.NewHTTPClient(loginTimeout),
+		http: api.NewNoRedirectHTTPClient(loginTimeout),
 	}
 }
 
@@ -103,7 +103,7 @@ func (s *sealLogin) nativeAuthorize(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("native authorize 失败: %w", err)
 	}
-	if s.redirectURI == api.OARedirectURI && status >= 300 && status < 400 {
+	if status >= 300 && status < 400 {
 		return "", ErrOAIdentity
 	}
 	if status != http.StatusOK {
@@ -134,20 +134,49 @@ func (s *sealLogin) openAuthorize(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("打开授权页失败: %w", err)
 	}
-	location := header.Get("Location")
-	if _, ok := textscan.QueryValue(location, "code"); ok {
-		if s.redirectURI == api.OARedirectURI && !api.IsRedirect(status) || !s.validOALocation(location, s.redirectURI) {
-			return "", ErrOAIdentity
-		}
-		return location, nil
-	}
 	if !api.IsRedirect(status) {
-		return "", newSSOError(fmt.Sprintf("打开授权页失败: HTTP %d", status), false)
+		return "", newSSOError("授权地址无效", false)
 	}
-	if !s.validOALocation(location, api.SealBase+api.SealLoginPath) {
+	target, params, err := s.location(header)
+	if err != nil {
+		return "", err
+	}
+	if target == api.SealBase+api.SealLoginPath && !params.Has("code") {
+		return "", nil
+	}
+	return s.callback(target, params)
+}
+
+// location 仅解析一次。回调消费同一份已解码的参数，禁止从原始 URL 再扫描。
+func (s *sealLogin) location(header http.Header) (string, url.Values, error) {
+	if len(header.Values("Location")) != 1 {
+		return "", nil, ErrOAIdentity
+	}
+	raw := header.Get("Location")
+	if strings.HasPrefix(raw, "/") {
+		raw = api.SealBase + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || strings.Contains(raw, "#") {
+		return "", nil, ErrOAIdentity
+	}
+	params, err := url.ParseQuery(u.RawQuery)
+	if err != nil || params.Has("state") && params.Get("state") != s.state {
+		return "", nil, ErrOAIdentity
+	}
+	for _, key := range []string{"code", "state", "client_id", "redirect_uri"} {
+		if len(params[key]) > 1 {
+			return "", nil, ErrOAIdentity
+		}
+	}
+	return u.Scheme + "://" + u.Host + u.EscapedPath(), params, nil
+}
+func (s *sealLogin) callback(target string, params url.Values) (string, error) {
+	code := params.Get("code")
+	if target != s.redirectURI || strings.TrimSpace(code) == "" || len(params["state"]) != 1 || params.Get("state") != s.state || params.Has("error") {
 		return "", ErrOAIdentity
 	}
-	return "", nil
+	return code, nil
 }
 
 func (s *sealLogin) loadLoginPage(ctx context.Context) (string, string, error) {
@@ -204,33 +233,22 @@ func (s *sealLogin) submitLogin(ctx context.Context, exchangeCode, formCSRF stri
 	if !api.IsRedirect(status) {
 		return "", newSSOError(fmt.Sprintf("免密登录提交失败: HTTP %d", status), false)
 	}
-	location := header.Get("Location")
-	if location == "" {
-		return "", newSSOError("免密登录没有返回跳转地址", false)
-	}
-	if !s.validOALocation(location, api.SealBase+api.SealAuthorizePath) {
+	target, params, err := s.location(header)
+	if err != nil || target != api.SealBase+api.SealAuthorizePath || params.Get("client_id") != s.clientID || params.Get("redirect_uri") != s.redirectURI || params.Has("code") {
 		return "", ErrOAIdentity
 	}
-	status, header, _, err = s.http.DoNoRedirect(ctx, "GET", location, nil, nil, "")
+	status, header, _, err = s.http.DoNoRedirect(ctx, "GET", target+"?"+params.Encode(), nil, nil, "")
 	if err != nil {
 		return "", fmt.Errorf("换取授权码失败: %w", err)
 	}
 	if !api.IsRedirect(status) {
 		return "", newSSOError(fmt.Sprintf("换取授权码失败: HTTP %d", status), false)
 	}
-	target := header.Get("Location")
-	if !s.validOALocation(target, s.redirectURI) {
-		return "", ErrOAIdentity
-	}
-	code, ok := textscan.QueryValue(target, "code")
-	if !ok {
-		return "", newSSOError("授权响应里没有 code", false)
-	}
-	decoded, err := url.QueryUnescape(code)
+	target, params, err = s.location(header)
 	if err != nil {
-		return "", newSSOError("授权码解码失败", false)
+		return "", err
 	}
-	return decoded, nil
+	return s.callback(target, params)
 }
 
 func (s *sealLogin) obtainOAuthCode(ctx context.Context) (string, string, error) {
@@ -246,21 +264,7 @@ func (s *sealLogin) obtainOAuthCode(ctx context.Context) (string, string, error)
 		return "", "", err
 	}
 	if direct != "" {
-		code, ok := textscan.QueryValue(direct, "code")
-		if !ok {
-			return "", "", newSSOError("授权响应里没有 code", false)
-		}
-		state := s.state
-		if value, ok := textscan.QueryValue(direct, "state"); ok {
-			if decoded, err := url.QueryUnescape(value); err == nil {
-				state = decoded
-			}
-		}
-		decoded, err := url.QueryUnescape(code)
-		if err != nil {
-			return "", "", newSSOError("授权码解码失败", false)
-		}
-		return decoded, state, nil
+		return direct, s.state, nil
 	}
 	appCSRF, formCSRF, err := s.loadLoginPage(ctx)
 	if err != nil {

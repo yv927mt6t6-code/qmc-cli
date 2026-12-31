@@ -91,7 +91,7 @@ func TestEnsureOATokenWithoutCredentials(t *testing.T) {
 func TestEnsureOATokenDoesNotTouchAttendanceStateOrEnvFile(t *testing.T) {
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, ".env")
-	original := "QMC_PHONE=13000000000\nQMC_PASSWORD=example-pass\nQMC_ATTENDANCE_TOKEN=attendance-token\n"
+	original := "QMC_PHONE=13000000000\nQMC_PASSWORD=example-pass\nQMC_ATTENDANCE_TOKEN=" + boundJWT("13000000000", "") + "\n"
 	if err := os.WriteFile(envFile, []byte(original), 0o600); err != nil {
 		t.Fatalf("写 .env 失败: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestEnsureOATokenDoesNotTouchAttendanceStateOrEnvFile(t *testing.T) {
 	if token != fresh {
 		t.Error("未使用独立的 OA 凭据")
 	}
-	if cfg.Token != "attendance-token" {
+	if cfg.Token != boundJWT("13000000000", "") {
 		t.Errorf("考勤 token 被改了：%q", cfg.Token)
 	}
 	data, err := os.ReadFile(envFile)
@@ -143,10 +143,10 @@ func TestOARejectsMismatchedIdentity(test *testing.T) {
 			calls++
 			return wrong, nil
 		}
-		cfg := &config.Config{Phone: "13000000000", Password: "example", Token: "other", OAToken: wrong}
+		cfg := &config.Config{Phone: "13000000000", Password: "example", Token: boundJWT("13000000000", ""), OAToken: wrong}
 		for _, expected := range []int{0, 1} {
 			token, err := tokenAtFixedTime(test, cfg)
-			if token != "" || err == nil || calls != expected || strings.Contains(err.Error(), wrong) || cfg.Token != "other" {
+			if token != "" || err == nil || calls != expected || strings.Contains(err.Error(), wrong) || cfg.Token != boundJWT("13000000000", "") {
 				test.Error("不得复用、重试或暴露错误账号或子应用的票据")
 			}
 			cfg.OAToken = ""

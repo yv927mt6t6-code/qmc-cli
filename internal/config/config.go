@@ -108,6 +108,15 @@ func LoadFrom(envFile string) (*Config, error) {
 }
 
 func fromValues(envFile, logDir string, values, fileValues map[string]string) (*Config, error) {
+	// 旧文件保留原值以便修复。运行参数按写入时相同的规则回退。
+	for _, spec := range AllowedKeys {
+		switch spec.Kind {
+		case KindTime, KindTimeList, KindInt, KindFloat:
+			if value := values[spec.Key]; value != "" && spec.ValidateValue(value) != nil {
+				delete(values, spec.Key)
+			}
+		}
+	}
 	randomStart := envBool(values, "RANDOM_START_ENABLED", DefaultRandomStart)
 	locationJitter := envBool(values, "QMC_LOCATION_JITTER", DefaultLocationJitter)
 	// 通知渠道只认清单里的三个名字：写错了就在加载配置时直接报错，
@@ -410,7 +419,7 @@ func (c *Config) apply(updates map[string]string, remove []string, login bool) e
 	if err != nil {
 		return errors.New("原配置格式错误，未写入")
 	}
-	if login && (file["QMC_PHONE"] != c.base["QMC_PHONE"] || file["QMC_PASSWORD"] != c.base["QMC_PASSWORD"]) {
+	if login && !sameIdentity(c.base, file) {
 		return errors.New("登录期间账号或凭据已更改，请重新操作")
 	}
 	changes := map[string]string{}

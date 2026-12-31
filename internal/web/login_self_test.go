@@ -10,44 +10,19 @@ import (
 	"strings"
 	"testing"
 
-	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
 )
 
-// 网页登录链的票据约定：loginForToken 返回 (CAS 票据, 考勤 token, 错误)，
-// LoginSelfWriter 只认 CAS 票据。曾把 token 当票据传导致写回静默失败，
-// 这里固定两种值，断言收到的第一个参数是票据本身。
-func TestLoginSelfWriterReceivesCASTicket(t *testing.T) {
-	server := NewServer(testConfig(t, testEnv), "test")
-	const casTicket = "ST-123-example"
-	var received string
-	server.loginSelfWrite = func(_ context.Context, _ *config.Config, ticket string, _ bool) error {
-		received = ticket
-		return nil
-	}
-	server.loginForToken = func(context.Context, *config.Config) (string, string, error) {
-		return casTicket, testToken, nil
-	}
-	postJSONToMux(t, server.Handler(), "/api/login", `{"user":"13800000000","password":"占位密码"}`)
-	if received != casTicket {
-		t.Fatalf("LoginSelfWriter 该收到 CAS 票据 %q，实际 %q", casTicket, received)
-	}
-}
-
 // 同步失败不写回：网页路径与 CLI 同规，错误里带票据也无济于事。
 func TestLoginSkipsSelfWriteWhenContactSyncFailed(t *testing.T) {
 	server := NewServer(testConfig(t, testEnv), "test")
-	var called bool
-	server.loginSelfWrite = func(context.Context, *config.Config, string, bool) error {
-		called = true
-		return nil
-	}
+
 	server.loginForToken = func(context.Context, *config.Config) (string, string, error) {
 		return "ST-123-example", testToken, contacts.LoginError{Err: errors.New("示例同步失败")}
 	}
 	_, body := postJSONToMux(t, server.Handler(), "/api/login", `{"user":"13800000000","password":"占位密码"}`)
-	if called {
+	if server.cfg.Load().OwnContactID != "" {
 		t.Fatalf("同步失败不该写回：%s", body)
 	}
 	if !strings.Contains(body, "contactSynced\":false") {
@@ -55,36 +30,15 @@ func TestLoginSkipsSelfWriteWhenContactSyncFailed(t *testing.T) {
 	}
 }
 
-// 纯 token 不经登录链（识别本就需要登录手机号），多账号各写各的 .env。
-func TestLoginSelfWriteScenarios(t *testing.T) {
-	t.Run("write-failure-does-not-break-login", func(t *testing.T) {
-		server := NewServer(testConfig(t, testEnv), "test")
-		server.loginSelfWrite = func(context.Context, *config.Config, string, bool) error {
-			return auth.ErrSelfUnknown
-		}
-		server.loginForToken = func(context.Context, *config.Config) (string, string, error) {
-			return "ST-123-example", testToken, nil
-		}
-		code, body := postJSONToMux(t, server.Handler(), "/api/login", `{"user":"13800000000","password":"占位密码"}`)
-		if code != http.StatusOK || !strings.Contains(body, "loggedIn\":true") {
-			t.Fatalf("写回失败不该影响登录：%d %s", code, body)
-		}
-	})
-}
-
 // 纯 token 账号没有手机号：登录链在凭据校验处就拒绝，写回路径不该被触到。
 func TestTokenOnlyLoginNeverWritesSelfID(t *testing.T) {
 	server := NewServer(testConfig(t, "QMC_ATTENDANCE_TOKEN="+testToken+"\n"), "test")
-	var called bool
-	server.loginSelfWrite = func(context.Context, *config.Config, string, bool) error {
-		called = true
-		return nil
-	}
+
 	code, body := postJSONToMux(t, server.Handler(), "/api/login", `{"user":"13800000000","password":"占位密码"}`)
 	if code != http.StatusUnauthorized {
 		t.Fatalf("纯 token 账号仍需账号密码登录，应 401：%d %s", code, body)
 	}
-	if called {
+	if server.cfg.Load().OwnContactID != "" {
 		t.Fatal("纯 token 场景不该触发写回")
 	}
 }
@@ -119,10 +73,8 @@ func TestLoginSelfWriteIsolatesAccounts(t *testing.T) {
 	serverA := NewServer(cfgA, "test")
 	serverB := NewServer(cfgB, "test")
 	for server, id := range map[*Server]string{serverA: "9001", serverB: "9002"} {
-		server.loginSelfWrite = func(_ context.Context, candidate *config.Config, _ string, _ bool) error {
-			return config.UpdateFile(candidate, map[string]string{"QMC_OWN_CONTACT_ID": id})
-		}
-		server.loginForToken = func(context.Context, *config.Config) (string, string, error) {
+		server.loginForToken = func(_ context.Context, candidate *config.Config) (string, string, error) {
+			candidate.OwnContactID = id
 			return "ST-123-example", testToken, nil
 		}
 	}
