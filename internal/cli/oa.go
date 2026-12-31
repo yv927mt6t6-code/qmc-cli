@@ -221,7 +221,7 @@ func reportOAFailure(cfg *config.Config, err error) {
 func printOAList(kind api.OAListKind, page, size int, items []api.OATaskRecord) {
 	fmt.Printf("%s（%s）· 第 %d 页 · 每页 %d 条 · 本页 %d 条\n", kind.Label(), string(kind), page, size, len(items))
 	if len(items) == 0 {
-		fmt.Println("（没有符合条件的单据）")
+		fmt.Println("（本页为空）")
 		return
 	}
 	for index, item := range items {
@@ -322,7 +322,7 @@ func printOAFlow(processInstanceID string, records *api.OAActionRecords) {
 	for index, node := range records.Nodes {
 		fmt.Printf("  %d. %s · %s · %s\n", index+1,
 			orEmpty(node.NodeName, "（未命名节点）"),
-			orEmpty(node.StatusDesc, "（状态未知）"),
+			orEmpty(node.StatusDesc, orEmpty(node.Status, "（状态未知）")),
 			orEmpty(node.ApprovalTime, "（时间未知）"))
 		if len(node.Operators) > 0 {
 			fmt.Printf("     处理人：%s\n", strings.Join(node.Operators, "、"))

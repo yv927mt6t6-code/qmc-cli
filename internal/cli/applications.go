@@ -49,9 +49,6 @@ func printApplications(day string, items []api.AttApplication) {
 			fmt.Printf("  %d. %s\n", index+1, item.Text)
 			continue
 		}
-		fmt.Printf("  %d.\n", index+1)
-		for _, field := range item.Fields {
-			fmt.Printf("     %s：%s\n", field.Key, field.Value)
-		}
+		fmt.Printf("  %d. 已隐藏 %d 个未核实字段\n", index+1, item.Hidden)
 	}
 }

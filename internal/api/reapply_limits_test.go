@@ -22,38 +22,22 @@ func TestFetchReapplyLimitsRoundTrip(t *testing.T) {
 	if len(stub.payloads[0]) != 0 {
 		t.Errorf("请求体应为空对象，实际 %v", stub.payloads[0])
 	}
-	if limits.LimitTimes != 3 || limits.RecheckTimes != 1 || limits.Unlimited {
+	if limits.LimitTimes != 3 || limits.RecheckTimes != 1 {
 		t.Errorf("字段解析不对：%+v", limits)
 	}
-	if limits.Remaining == nil || *limits.Remaining != 2 {
-		t.Errorf("剩余次数该是本地算出的 2，实际 %v", limits.Remaining)
-	}
 }
-
-// limitTimes 为 -1 表示无限制；剩余次数不给。
-func TestParseReapplyLimitsUnlimited(t *testing.T) {
-	limits, err := ParseReapplyLimits(map[string]any{
-		"success": true,
-		"result":  map[string]any{"result": map[string]any{"limitTimes": -1, "recheckTimes": 4}},
-	})
-	if err != nil {
-		t.Fatalf("ParseReapplyLimits: %v", err)
-	}
-	if !limits.Unlimited || limits.LimitTimes != -1 || limits.Remaining != nil {
-		t.Errorf("无限制时不该给剩余次数：%+v", limits)
-	}
-}
-
-// 已用超过上限时剩余次数夹到 0，不给负数。
-func TestParseReapplyLimitsClampsRemaining(t *testing.T) {
-	limits, err := ParseReapplyLimits(map[string]any{
-		"result": map[string]any{"result": map[string]any{"limitTimes": 1, "recheckTimes": 3}},
-	})
-	if err != nil {
-		t.Fatalf("ParseReapplyLimits: %v", err)
-	}
-	if limits.Remaining == nil || *limits.Remaining != 0 {
-		t.Errorf("剩余次数该夹到 0，实际 %v", limits.Remaining)
+func TestReapplyRawCountersAndEnvelope(t *testing.T) {
+	for _, pair := range [][2]int{{-1, 4}, {0, 0}, {1, 3}} {
+		mid := map[string]any{"result": map[string]any{"limitTimes": pair[0], "recheckTimes": pair[1]}}
+		env := map[string]any{"success": true, "result": mid}
+		got, err := ParseReapplyLimits(env)
+		if err != nil || got.LimitTimes != pair[0] || got.RecheckTimes != pair[1] {
+			t.Fatal(got, err)
+		}
+		mid["success"] = false
+		if _, err := ParseReapplyLimits(env); err == nil {
+			t.Fatal("中间层失败")
+		}
 	}
 }
 

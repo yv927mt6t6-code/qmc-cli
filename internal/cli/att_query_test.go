@@ -58,11 +58,11 @@ func captureAttQuery(t *testing.T, fn func()) (string, string) {
 	return stdout, stderr
 }
 
-// 补卡次数：文本与 JSON 都要对；无限制时不给剩余次数。
+// 补卡次数：文本与 JSON 都要对；负值不推断含义。
 func TestRunAttQueryReapplyLimits(t *testing.T) {
-	remaining := 2
+
 	reader := &fakeAttQuery{limits: api.ReapplyLimits{
-		LimitTimes: 3, RecheckTimes: 1, Remaining: &remaining,
+		LimitTimes: 3, RecheckTimes: 1,
 	}}
 	stubAttQuery(t, reader, nil)
 	stdout, stderr := captureAttQuery(t, func() {
@@ -70,7 +70,7 @@ func TestRunAttQueryReapplyLimits(t *testing.T) {
 			t.Fatalf("code = %d", code)
 		}
 	})
-	for _, want := range []string{"补卡次数", "上限：3 次", "已用：1 次", "剩余：2 次", "本地"} {
+	for _, want := range []string{"补卡次数", "limitTimes: 3", "recheckTimes: 1", "口径未核实"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("文本输出里该有 %q：%q", want, stdout)
 		}
@@ -80,7 +80,7 @@ func TestRunAttQueryReapplyLimits(t *testing.T) {
 	}
 
 	stubAttQuery(t, &fakeAttQuery{limits: api.ReapplyLimits{
-		LimitTimes: -1, RecheckTimes: 4, Unlimited: true,
+		LimitTimes: -1, RecheckTimes: 4,
 	}}, nil)
 	stdout, _ = captureAttQuery(t, func() {
 		if code := RunAttQuery(&config.Config{}, Options{JSONOut: true}, "reapply-limits"); code != 0 {
@@ -96,8 +96,8 @@ func TestRunAttQueryReapplyLimits(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &parsed); err != nil {
 		t.Fatalf("JSON 输出解析失败：%v\n%s", err, stdout)
 	}
-	if !parsed.Unlimited || parsed.LimitTimes != -1 || parsed.RecheckTimes != 4 || parsed.Remaining != nil {
-		t.Errorf("无限制的 JSON 不对：%+v", parsed)
+	if strings.Contains(stdout, "unlimited") || strings.Contains(stdout, "remaining") || parsed.LimitTimes != -1 || parsed.RecheckTimes != 4 || parsed.Remaining != nil {
+		t.Errorf("原始字段 JSON 不对：%+v", parsed)
 	}
 }
 
@@ -170,12 +170,12 @@ func TestRunAttQueryApplicationsRejectsBadDate(t *testing.T) {
 	}
 }
 
-// 提醒配置：四个键照打，未核实的键原样列出。
+// 提醒配置：四个键照打，未核实的键仅计数。
 func TestRunAttQueryReminderConfig(t *testing.T) {
 	reminder := api.ReminderConfig{
 		WorkReminderTime: "08:30", WorkReminderTimeDesc: "上班前 10 分钟",
 		OffDutyReminderTimeDesc: "未设置",
-		Extra:                   []api.AttField{{Key: "unknownKey", Value: "示例值"}},
+		Hidden:                  1,
 	}
 	stubAttQuery(t, &fakeAttQuery{reminder: reminder}, nil)
 	stdout, _ := captureAttQuery(t, func() {
@@ -183,7 +183,7 @@ func TestRunAttQueryReminderConfig(t *testing.T) {
 			t.Fatalf("code = %d", code)
 		}
 	})
-	for _, want := range []string{"打卡提醒配置", "上班提醒：上班前 10 分钟（08:30）", "下班提醒：未设置", "unknownKey：示例值", "未核实"} {
+	for _, want := range []string{"打卡提醒配置", "上班提醒：上班前 10 分钟（08:30）", "下班提醒：未设置", "已隐藏 1", "未核实"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("文本输出里该有 %q：%q", want, stdout)
 		}
@@ -199,7 +199,7 @@ func TestRunAttQueryReminderConfig(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &parsed); err != nil {
 		t.Fatalf("JSON 输出解析失败：%v\n%s", err, stdout)
 	}
-	if parsed.WorkReminderTime != "08:30" || len(parsed.Extra) != 1 || parsed.Extra[0].Key != "unknownKey" {
+	if parsed.WorkReminderTime != "08:30" || parsed.Hidden != 1 {
 		t.Errorf("JSON 输出不对：%+v", parsed)
 	}
 }

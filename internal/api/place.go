@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"qmc-attendance/internal/geo"
-	"qmc-attendance/internal/log"
+
 	"strconv"
 )
 
@@ -60,13 +60,16 @@ func locationToMap(item Location) map[string]any {
 //   - 正常情况下返回节点对象，反查地址可用于校验。
 func matchNodeAt(ctx context.Context, client *AttendanceClient, lng, lat float64) (node map[string]any, address string, err error) {
 	payload, err := client.getMatchNode(ctx, lng, lat)
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if err != nil {
 		return nil, "", err
 	}
 	outer, _ := payload["result"].(map[string]any)
 	inner, ok := outer["result"].(map[string]any)
 	if !ok {
-		return nil, "", nil
+		return nil, "", errors.New("未返回可核验的考勤节点，停止提交")
+	}
+	if len(inner) == 0 {
+		return nil, "", errors.New("考勤节点为空，停止提交")
 	}
 	return inner, geo.StringValue(inner["clockAddress"]), nil
 }
@@ -84,8 +87,25 @@ func (c *AttendanceClient) PickVerifiedLocation(ctx context.Context, state map[s
 	centerLng, centerLat := center[0], center[1]
 	_, _, allowed := geo.CheckInRange(place, centerLng, centerLat)
 	name := geo.StringValue(place["placeName"])
+	verify := func(lng, lat float64) (string, error) {
+		node, address, err := matchNodeAt(ctx, c, lng, lat)
+		if err != nil {
+			return "", fmt.Errorf("考勤点反查失败: %w", err)
+		}
+		if expectShift != 0 && parseShiftType(node["shiftType"]) != expectShift {
+			return "", errors.New("反查场次缺失或不一致，停止提交")
+		}
+		return address, nil
+	}
+	centerAddress := func() (string, error) {
+		address, err := verify(centerLng, centerLat)
+		if err == nil && (address == "" || !geo.AddressMatchesPlace(address, name)) {
+			return "", errors.New("反查圆心地址与考勤点不一致")
+		}
+		return address, err
+	}
 	if !jitter {
-		_, address, err := matchNodeAt(ctx, c, centerLng, centerLat)
+		address, err := centerAddress()
 		if err != nil {
 			return PickedLocation{}, err
 		}
@@ -101,29 +121,20 @@ func (c *AttendanceClient) PickVerifiedLocation(ctx context.Context, state map[s
 			lastReason = fmt.Sprintf("本地半径校验不通过（%.1fm > %.0fm）", measured, allowed)
 			continue
 		}
-		node, address, err := matchNodeAt(ctx, c, point.Lng, point.Lat)
+		address, err := verify(point.Lng, point.Lat)
 		if err != nil {
 			return PickedLocation{}, err
 		}
-		if node != nil && !geo.AddressMatchesPlace(address, name) {
+		if address == "" || !geo.AddressMatchesPlace(address, name) {
 			lastReason = fmt.Sprintf("服务端反查地址不在目标考勤点（%s）", OrUnknown(address))
 			continue
 		}
-		if node != nil && expectShift != 0 {
-			if shift := parseShiftType(node["shiftType"]); shift != 0 && shift != expectShift {
-				log.Info(fmt.Sprintf("⚠️ 服务端当前场次是 %s（shiftType=%s），与本次要打的场次 %d 不一致，继续提交",
-					geo.StringValue(node["shiftTypeText"]), geo.StringValue(node["shiftType"]), expectShift))
-			}
-		}
-		addressNote := fmt.Sprintf("反查地址：%s", OrUnknown(address))
-		if node == nil {
-			addressNote = "反查地址：未做圈内核对（服务端当前不限制），仅做本地半径校验"
-		}
+		addressNote := fmt.Sprintf("反查地址：%s", address)
 		detail := fmt.Sprintf("圆心：%.6f, %.6f\n允许半径：%.0fm，偏移半径：%.1fm\n✅ %s", centerLng, centerLat, allowed, point.Distance, addressNote)
 		return PickedLocation{Lng: point.Lng, Lat: point.Lat, Detail: detail, Center: center, Place: place}, nil
 	}
 
-	_, address, err := matchNodeAt(ctx, c, centerLng, centerLat)
+	address, err := centerAddress()
 	if err != nil {
 		return PickedLocation{}, err
 	}

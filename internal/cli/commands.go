@@ -188,6 +188,10 @@ func RunCheckin(cfg *config.Config, options Options) int {
 		fmt.Printf("  提交坐标：%.6f, %.6f（偏移 %.1fm）\n", result.Lng, result.Lat, result.OffsetM)
 		return 0
 	}
+	if !result.HasRecord {
+		fmt.Println("签到已受理，待复核。请先用 qmc att status 查询，勿重复提交")
+		return 0
+	}
 	fmt.Printf("用户 %s 在%s签到成功。\n", result.UserName, result.PlaceName)
 	printCheckinDetail(result.Record, result.Lng, result.Lat, result.OffsetM)
 	return 0

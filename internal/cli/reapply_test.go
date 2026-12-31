@@ -55,7 +55,7 @@ func writeReapplyModel(t *testing.T) string {
 
 // reapplyFakeToken 造一枚本地可判定未过期的假 JWT（不联网、不写真实凭据）。
 func reapplyFakeToken(expiry int64) string {
-	payload := fmt.Sprintf(`{"exp":%d}`, expiry)
+	payload := fmt.Sprintf(`{"exp":%d,"client_id":"kqdk_app","userName":"SENTINEL-PHONE","companyId":"SENTINEL-ORG"}`, expiry)
 	return "header." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".signature"
 }
 

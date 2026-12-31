@@ -56,11 +56,7 @@ func (c *AttendanceClient) post(ctx context.Context, path string, payload map[st
 		base = OAAPIBase
 	}
 	endpoint := base + path
-	send := c.http.DoJSON
-	if path == CensusMonthEvPath || path == ClockSubmitPath {
-		send = c.http.DoNoRedirect
-	}
-	status, _, data, err := send(ctx, http.MethodPost, endpoint, headers, nil, rawBody)
+	status, _, data, err := c.http.DoNoRedirect(ctx, http.MethodPost, endpoint, headers, nil, rawBody)
 	if err != nil {
 		return nil, fmt.Errorf("考勤请求失败: %w", err)
 	}
@@ -118,7 +114,7 @@ func (c *AttendanceClient) ExchangeCodeForToken(ctx context.Context, code, state
 		return nil, err
 	}
 	endpoint := OAAPIBase + OAuthTokenPath
-	status, _, data, err := c.http.DoJSON(ctx, http.MethodPost, endpoint, headers, nil, rawBody)
+	status, _, data, err := c.http.DoNoRedirect(ctx, http.MethodPost, endpoint, headers, nil, rawBody)
 	if err != nil {
 		return nil, fmt.Errorf("考勤请求失败: %w", err)
 	}

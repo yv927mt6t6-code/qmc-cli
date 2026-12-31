@@ -25,17 +25,13 @@ func runReminderConfig(cfg *config.Config, options Options) int {
 	return 0
 }
 
-// printReminderConfig 打印提醒配置；前端没读过的键原样列出并标明未核实。
+// printReminderConfig 打印提醒配置；未核实的键只计数。
 func printReminderConfig(reminder api.ReminderConfig) {
 	fmt.Println("打卡提醒配置")
 	fmt.Printf("  上班提醒：%s\n", reminderLine(reminder.WorkReminderTimeDesc, reminder.WorkReminderTime))
 	fmt.Printf("  下班提醒：%s\n", reminderLine(reminder.OffDutyReminderTimeDesc, reminder.OffDutyReminderTime))
-	if len(reminder.Extra) == 0 {
-		return
-	}
-	fmt.Println("  其它字段（前端未读取，语义未核实）：")
-	for _, field := range reminder.Extra {
-		fmt.Printf("    %s：%s\n", field.Key, field.Value)
+	if reminder.Hidden > 0 {
+		fmt.Printf("  已隐藏 %d 个未核实字段\n", reminder.Hidden)
 	}
 }
 

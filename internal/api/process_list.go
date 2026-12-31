@@ -11,13 +11,10 @@ import (
 //
 // 考勤 H5 把 getProcessList 的 result 当字符串数组渲染：每条直接当一行文案，
 // 所以条目的字段名前端没有读过。这里只认两种条目：
-// 字符串（Text），或者全是标量的对象（Fields，通用提取，键名照抄、不起名字）。
-// 其它形状一律按响应格式错误处理，不去猜。
+// 字符串展示脱敏摘要。对象无已核实的公开字段，只计非空标量。
 type AttApplication struct {
-	// Text 是服务端给的整条文案（已脱敏）。
-	Text string `json:"text,omitempty"`
-	// Fields 是条目为对象时抽出来的字段（键升序）。
-	Fields []AttField `json:"fields,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Hidden int    `json:"hiddenFields,omitempty"`
 }
 
 // ValidAttDay 报告 day 是不是严格的 YYYY-MM-DD，并且是真实存在的日期。
@@ -58,11 +55,17 @@ func parseApplication(item any) (AttApplication, bool) {
 		}
 		return AttApplication{Text: MaskSensitive(value)}, true
 	case map[string]any:
-		fields := attGenericFields(value)
-		if len(fields) == 0 {
-			return AttApplication{}, false
+		count := 0
+		for _, v := range value {
+			if v == nil {
+				continue
+			}
+			if _, ok := attScalarText(v); !ok {
+				return AttApplication{}, false
+			}
+			count++
 		}
-		return AttApplication{Fields: fields}, true
+		return AttApplication{Hidden: count}, count > 0
 	}
 	return AttApplication{}, false
 }

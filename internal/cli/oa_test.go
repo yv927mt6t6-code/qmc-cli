@@ -119,7 +119,7 @@ func TestRunOAList(t *testing.T) {
 			t.Fatalf("RunOA code = %d", code)
 		}
 	})
-	if !strings.Contains(output, "没有符合条件") {
+	if !strings.Contains(output, "本页为空") {
 		t.Errorf("空列表该有提示：%q", output)
 	}
 }

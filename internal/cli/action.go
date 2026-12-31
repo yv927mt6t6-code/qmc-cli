@@ -27,7 +27,7 @@ func RunAction(cfg *config.Config, action string, options Options) int {
 			printJSON(map[string]any{"valid": false, "reason": reason})
 			return 1
 		}
-		if action == "doctor" {
+		if action == "doctor" || auth.CheckIdentity(cfg) != nil {
 			printCredentialProblem(cfg, reason)
 			return 1
 		}
@@ -52,7 +52,7 @@ func RunAction(cfg *config.Config, action string, options Options) int {
 		}
 	}
 	// doctor 只回答「凭据还能不能用」，拿到结论就收工。
-	if action == "doctor" {
+	if action == "doctor" || auth.CheckIdentity(cfg) != nil {
 		if options.JSONOut {
 			printJSON(map[string]any{"valid": true, "reason": reason, "channel": notifyChannelLabel(cfg.NotifyChannel), "configured": notifyReady(cfg)})
 			return 0
@@ -82,7 +82,7 @@ func runStatus(cfg *config.Config, token string, options Options) int {
 	}
 	// 组织 id 从 .env 里读（qmc login 时写入的）；
 	// .env 里没有就退回考勤接口 get/user 带的 companyId（同一个值）。
-	printCheckinRecords(state, cfg, flow.LocalOwnDepartment(cfg.ContactPath()), options.JSONOut)
+	printCheckinRecords(state, cfg, flow.LocalOwnDepartment(cfg), options.JSONOut)
 	return 0
 }
 
