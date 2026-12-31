@@ -44,14 +44,17 @@ type Config struct {
 	JitterRatio        float64
 	PlaceName          string
 	Token              string
-	Phone              string
-	Password           string
-	OrgID              string
-	OrgName            string
-	OwnContactID       string
-	AppID              string
-	ClientID           string
-	Referer            string
+	// OAToken 是 OA（办公）子应用的 token，与考勤 token 分开存。
+	// 程序不会自动写它：OA 凭据默认不落盘，需要复用时由用户自己填。
+	OAToken      string
+	Phone        string
+	Password     string
+	OrgID        string
+	OrgName      string
+	OwnContactID string
+	AppID        string
+	ClientID     string
+	Referer      string
 }
 
 func Load() (*Config, error) {
@@ -141,6 +144,7 @@ func fromValues(envFile, logDir string, values, fileValues map[string]string) (*
 		LocationJitter:     locationJitter,
 		PlaceName:          envDefault(values, "QMC_PLACE_NAME", ""),
 		Token:              values["QMC_ATTENDANCE_TOKEN"],
+		OAToken:            values["QMC_OA_TOKEN"],
 		Phone:              values["QMC_PHONE"],
 		Password:           values["QMC_PASSWORD"],
 		OrgID:              values["QMC_ORG_ID"],
@@ -415,7 +419,7 @@ func (c *Config) apply(updates map[string]string, remove []string, login bool) e
 	for _, key := range remove {
 		delete(changes, key)
 	}
-	if err := mergeIdentity(c.base, file, changes, remove); err != nil {
+	if err := mergeIdentity(c.base, file, changes, updates, remove); err != nil {
 		return err
 	}
 	for _, key := range remove {
@@ -423,6 +427,9 @@ func (c *Config) apply(updates map[string]string, remove []string, login bool) e
 	}
 	maps.Copy(file, changes)
 	values := effectiveValues(file)
+	if strings.TrimSpace(file["QMC_PHONE"]) != strings.TrimSpace(c.base["QMC_PHONE"]) {
+		delete(values, "QMC_OA_TOKEN")
+	}
 	maps.Copy(values, changes)
 	next, err := fromValues(path, c.LogDir, values, file)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -23,6 +24,35 @@ const (
 	ReapplySubmitPath    = "/iwork-oa-platform/formData/submit"
 	ReapplyFormPage      = "https://imzyy.zdxlz.com/oa-web-app/ApplymobileForm"
 	ReapplyFormCode      = "bukashenqing"
+)
+
+// OA 平台（iwork-oa-platform）里本工具允许调用的只读接口。
+// 路径常量集中在这里，与考勤那套放在一起。
+const (
+	// OAPlatformCountPath 是「待我审批」的数量。
+	OAPlatformCountPath = "/iwork-oa-platform/oa/v2/countNeedToExecuteNum"
+	// OAPlatformTaskListPath 是待我审批的列表（queryType=penDing）。
+	OAPlatformTaskListPath = "/iwork-oa-platform/oa/v2/taskNeedToExecute"
+	// OAPlatformProcInstListPath 是「我发起的 / 已审批 / 我收到」的列表。
+	OAPlatformProcInstListPath = "/iwork-oa-platform/oa/v2/procInstList"
+	// OAPlatformFormDataPath 是单据详情（表单数据）。
+	OAPlatformFormDataPath = "/iwork-oa-platform/formData/queryOne"
+	// OAPlatformActionRecordsPath 是审批流转记录。
+	OAPlatformActionRecordsPath = "/iwork-oa-platform/proc/queryActionRecords"
+)
+
+// OA 子应用（oa-web-app）的授权参数。
+// OA 与考勤共用同一个网关与同一套加密，但凭据是分开的两套：
+// seal 的 client_id、redirect_uri、oauth 的 client_id 与 clientAppName 都不同，
+// 混用会被网关拒（两枚 token 的 client_id、appId 与有效期都不一样）。
+// 这些值来自公开的客户端内置参数，不是密钥。
+const (
+	OAClientID      = "oabg_app"
+	OAClientAppName = "oa"
+	OASealClientID  = "778e517d0084424eb3744646350d1c44"
+	OARedirectURI   = "https://imzyy.zdxlz.com/oa-web-app/workMobile"
+	// OAReferer 是 OA 业务请求的 Referer（OA H5 的入口页）。
+	OAReferer = OARedirectURI
 )
 
 const (
@@ -169,7 +199,50 @@ func encryptBody(payload any, aesKey string) (string, error) {
 	return base64.StdEncoding.EncodeToString(cipherText), nil
 }
 
-func decryptBody(body, aesKey string) (map[string]any, error) {
+// encryptEnvelope 组装一次「AES 加密 + X-Sign 签名」的请求信封。
+// 考勤与 OA 两个子应用共用它：网关与加密方式一样，只是 token 与 Referer 不同。
+// 返回会话密钥、请求体与请求头。
+func encryptEnvelope(payload any, referer, token string) (string, string, map[string]string, error) {
+	aesKey, err := newAESKey()
+	if err != nil {
+		return "", "", nil, fmt.Errorf("生成会话密钥失败: %w", err)
+	}
+	bodyData, err := encryptBody(payload, aesKey)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("加密请求体失败: %w", err)
+	}
+	rawBody, err := CompactJSON(map[string]string{"bodyData": bodyData})
+	if err != nil {
+		return "", "", nil, fmt.Errorf("序列化请求体失败: %w", err)
+	}
+	timestamp := time.Now().UnixMilli()
+	sign, err := computeSign(timestamp, bodyData)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("计算签名失败: %w", err)
+	}
+	encryptedKey, err := rsaEncrypt(aesKey)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("加密会话密钥失败: %w", err)
+	}
+	headers := map[string]string{
+		"X-Encrypt-AES-Key": encryptedKey,
+		"X-Sign":            sign,
+		"X-TIMESTAMP":       strconv.FormatInt(timestamp, 10),
+		"Content-Type":      "application/json;charset=utf-8",
+		"Accept":            "application/json, text/plain, */*",
+		"tenant-id":         "0",
+		"Origin":            "https://imzyy.zdxlz.com",
+		"Referer":           referer,
+		"User-Agent":        UserAgent,
+	}
+	if token != "" {
+		headers["Authorization"] = token
+	}
+	return aesKey, rawBody, headers, nil
+}
+
+// decryptBodyRaw 解密响应并还原出原始 JSON 字节。
+func decryptBodyRaw(body, aesKey string) ([]byte, error) {
 	cipherText, err := base64.StdEncoding.DecodeString(body)
 	if err != nil {
 		return nil, fmt.Errorf("密文不是合法 base64: %w", err)
@@ -195,8 +268,41 @@ func decryptBody(body, aesKey string) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("响应不是合法 base64: %w", err)
 	}
+	return raw, nil
+}
+
+func decryptBody(body, aesKey string) (map[string]any, error) {
+	raw, err := decryptBodyRaw(body, aesKey)
+	if err != nil {
+		return nil, err
+	}
 	var result map[string]any
 	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, fmt.Errorf("响应不是合法 JSON: %w", err)
+	}
+	return result, nil
+}
+
+// decryptBodyNumbers 与 decryptBody 一样，但把 JSON 里的数字保留成 json.Number。
+// 表单实例 id、流程实例 id 这类 19 位大整数用 float64 存会丢精度，
+// 转成字符串时就已经不是原来那个 id 了。
+func decryptBodyNumbers(body, aesKey string) (map[string]any, error) {
+	if strings.HasPrefix(body, `"`) {
+		if err := json.Unmarshal([]byte(body), &body); err != nil {
+			return nil, err
+		}
+	}
+	raw, err := decryptBodyRaw(body, aesKey)
+	if err != nil {
+		return nil, err
+	}
+	if !json.Valid(raw) {
+		return nil, ErrOAResponse
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var result map[string]any
+	if err := decoder.Decode(&result); err != nil {
 		return nil, fmt.Errorf("响应不是合法 JSON: %w", err)
 	}
 	return result, nil

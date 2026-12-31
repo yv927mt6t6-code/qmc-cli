@@ -64,4 +64,12 @@ type Options struct {
 	Deduct  int
 	NoColor bool
 	Format  string
+	// 以下是 qmc oa（办公只读查询）用的参数。
+	OAType              string
+	OAPage              int
+	OASize              int
+	OATitle             string
+	OAFormInstID        string
+	OAFormKey           string
+	OAProcessInstanceID string
 }

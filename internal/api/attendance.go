@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -39,42 +38,7 @@ var newAESKey = generateAESKey
 // payload 用 any：考勤接口传 map[string]any，补卡表单那边传结构体，
 // 结构体的字段顺序就是提交给服务端的 JSON 顺序。
 func (c *AttendanceClient) encryptedRequest(payload any, referer string) (string, string, map[string]string, error) {
-	aesKey, err := newAESKey()
-	if err != nil {
-		return "", "", nil, fmt.Errorf("生成会话密钥失败: %w", err)
-	}
-	bodyData, err := encryptBody(payload, aesKey)
-	if err != nil {
-		return "", "", nil, fmt.Errorf("加密请求体失败: %w", err)
-	}
-	rawBody, err := CompactJSON(map[string]string{"bodyData": bodyData})
-	if err != nil {
-		return "", "", nil, fmt.Errorf("序列化请求体失败: %w", err)
-	}
-	timestamp := time.Now().UnixMilli()
-	sign, err := computeSign(timestamp, bodyData)
-	if err != nil {
-		return "", "", nil, fmt.Errorf("计算签名失败: %w", err)
-	}
-	encryptedKey, err := rsaEncrypt(aesKey)
-	if err != nil {
-		return "", "", nil, fmt.Errorf("加密会话密钥失败: %w", err)
-	}
-	headers := map[string]string{
-		"X-Encrypt-AES-Key": encryptedKey,
-		"X-Sign":            sign,
-		"X-TIMESTAMP":       strconv.FormatInt(timestamp, 10),
-		"Content-Type":      "application/json;charset=utf-8",
-		"Accept":            "application/json, text/plain, */*",
-		"tenant-id":         "0",
-		"Origin":            "https://imzyy.zdxlz.com",
-		"Referer":           referer,
-		"User-Agent":        UserAgent,
-	}
-	if c.token != "" {
-		headers["Authorization"] = c.token
-	}
-	return aesKey, rawBody, headers, nil
+	return encryptEnvelope(payload, referer, c.token)
 }
 
 // post 调一个考勤接口，失败时返回业务错误。
@@ -167,9 +131,15 @@ func (c *AttendanceClient) ExchangeCodeForToken(ctx context.Context, code, state
 // oauthTokenPayload 组装换考勤 token 的请求体。
 // 刻意不带 orgId：这个字段服务端不校验，带不带、传什么都拿到同一枚 token。
 func oauthTokenPayload(code, state, ticket, phone, appID string) map[string]any {
+	return oauthTokenPayloadFor(code, state, ticket, phone, appID, OAuthClientID, OAuthClientAppName)
+}
+
+// oauthTokenPayloadFor 组装换业务 token 的请求体。
+// 考勤与 OA 共用这个形状，只是 client_id 与 clientAppName 不同。
+func oauthTokenPayloadFor(code, state, ticket, phone, appID, clientID, clientAppName string) map[string]any {
 	return map[string]any{
 		"origin": OAuthOrigin, "grant_type": OAuthGrantType, "client_secret": OAuthClientSecret,
-		"client_id": OAuthClientID, "token": ticket + "," + phone + "," + appID,
-		"code": code, "state": state, "clientAppName": OAuthClientAppName,
+		"client_id": clientID, "token": ticket + "," + phone + "," + appID,
+		"code": code, "state": state, "clientAppName": clientAppName,
 	}
 }

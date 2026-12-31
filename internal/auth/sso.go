@@ -48,7 +48,7 @@ func isTicketExpired(err error) bool {
 	return ok && target.expired
 }
 
-func decodeJWTPayload(token string) (map[string]any, error) {
+func decodeJWTPayload(token string) ([]byte, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) < 2 {
 		return nil, fmt.Errorf("token 不是合法的 JWT")
@@ -57,16 +57,13 @@ func decodeJWTPayload(token string) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("token payload 解码失败")
 	}
-	var payload map[string]any
-	if err := json.Unmarshal(decoded, &payload); err != nil {
-		return nil, fmt.Errorf("token payload 解码失败")
-	}
-	return payload, nil
+	return decoded, nil
 }
 
 func JWTExpiry(token string) (int64, bool) {
-	payload, err := decodeJWTPayload(token)
-	if err != nil {
+	decoded, err := decodeJWTPayload(token)
+	var payload map[string]any
+	if err != nil || json.Unmarshal(decoded, &payload) != nil {
 		return 0, false
 	}
 	switch value := payload["exp"].(type) {
@@ -106,6 +103,9 @@ func (s *sealLogin) nativeAuthorize(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("native authorize 失败: %w", err)
 	}
+	if s.redirectURI == api.OARedirectURI && status >= 300 && status < 400 {
+		return "", ErrOAIdentity
+	}
 	if status != http.StatusOK {
 		return "", newSSOError(fmt.Sprintf("native authorize 失败: HTTP %d", status), status == 401 || status == 403)
 	}
@@ -136,10 +136,16 @@ func (s *sealLogin) openAuthorize(ctx context.Context) (string, error) {
 	}
 	location := header.Get("Location")
 	if _, ok := textscan.QueryValue(location, "code"); ok {
+		if s.redirectURI == api.OARedirectURI && !api.IsRedirect(status) || !s.validOALocation(location, s.redirectURI) {
+			return "", ErrOAIdentity
+		}
 		return location, nil
 	}
 	if !api.IsRedirect(status) {
 		return "", newSSOError(fmt.Sprintf("打开授权页失败: HTTP %d", status), false)
+	}
+	if !s.validOALocation(location, api.SealBase+api.SealLoginPath) {
+		return "", ErrOAIdentity
 	}
 	return "", nil
 }
@@ -202,6 +208,9 @@ func (s *sealLogin) submitLogin(ctx context.Context, exchangeCode, formCSRF stri
 	if location == "" {
 		return "", newSSOError("免密登录没有返回跳转地址", false)
 	}
+	if !s.validOALocation(location, api.SealBase+api.SealAuthorizePath) {
+		return "", ErrOAIdentity
+	}
 	status, header, _, err = s.http.DoNoRedirect(ctx, "GET", location, nil, nil, "")
 	if err != nil {
 		return "", fmt.Errorf("换取授权码失败: %w", err)
@@ -210,6 +219,9 @@ func (s *sealLogin) submitLogin(ctx context.Context, exchangeCode, formCSRF stri
 		return "", newSSOError(fmt.Sprintf("换取授权码失败: HTTP %d", status), false)
 	}
 	target := header.Get("Location")
+	if !s.validOALocation(target, s.redirectURI) {
+		return "", ErrOAIdentity
+	}
 	code, ok := textscan.QueryValue(target, "code")
 	if !ok {
 		return "", newSSOError("授权响应里没有 code", false)
@@ -226,7 +238,7 @@ func (s *sealLogin) obtainOAuthCode(ctx context.Context) (string, string, error)
 	if err == nil {
 		return code, s.state, nil
 	}
-	if ctx.Err() != nil || isTicketExpired(err) {
+	if ctx.Err() != nil || isTicketExpired(err) || errors.Is(err, ErrOAIdentity) {
 		return "", "", err
 	}
 	direct, err := s.openAuthorize(ctx)

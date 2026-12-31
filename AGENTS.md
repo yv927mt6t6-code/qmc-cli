@@ -16,6 +16,9 @@
 - **报错信息不能带凭据**：`.env` 解析失败只报「文件路径 + 行号 + 非法字符」，
   不要回显文件内容（godotenv 的老行为会把整份 .env 打进日志）。
 - 若真实凭据曾进入 Git 历史，仅删除文件不够，**必须轮换（rotate）对应 Token**。
+- **OA 与考勤是两套凭据**：OA（办公）子应用有自己的 token（`.env` 里的 `QMC_OA_TOKEN`），
+  与 `QMC_ATTENDANCE_TOKEN` 不能混用（client_id、有效期都不同）。
+  程序默认**不写** OA 凭据（现场换一枚、只在内存里用），OA 查询也不改考勤登录态。
 
 ## 定时任务
 
@@ -113,6 +116,10 @@
 - **改解析器必须跑差分 fuzz**：`make fuzz` 会用随机输入把新实现和旧实现（godotenv / 正则）
   逐条对拍。差分基准是 `github.com/joho/godotenv`，只在测试里出现，不进二进制。
   fuzz 找到的分歧会写进 `testdata/fuzz/`，那是回归种子，别删。
+- **OA 平台（办公）只做只读**：接口与解析在 `internal/api/oa.go`，
+  授权在 `internal/auth/oa.go`，命令在 `internal/cli/oa.go`。
+  `OAClient` 内部有只读白名单（`oaReadOnlyPaths`），
+  提交、审批、撤回、标已读、附件下载这些接口一律不接；假期余额也不推断。
 - 平台专属实现用构建标签隔离，不要在通用文件里直接调 `launchctl` / `systemctl` /
   `crontab` / `schtasks` 这类只存在于某个系统的命令。`internal/schedule` 的分法是：
   **逻辑**（生成配置 + 装卸流程）写在没有构建标签的文件里
