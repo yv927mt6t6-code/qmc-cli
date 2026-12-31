@@ -68,6 +68,13 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 		services.openStore = openRunStore
 	}
 	bootAt := services.now()
+	bootAccount, bootOrg, bootSlot := cfg.AccountKey(), cfg.OrgID, SlotAt(cfg, bootAt)
+	checkRound := func(at time.Time) error {
+		if cfg.AccountKey() != bootAccount || cfg.OrgID != bootOrg || at.Format(time.DateOnly) != bootAt.Format(time.DateOnly) || SlotAt(cfg, at) != bootSlot {
+			return errors.New("账号、组织、日期或场次已变化，停止本轮")
+		}
+		return cfg.CheckCurrent()
+	}
 	// 启动时先登记一条执行记录；记录库打不开时演练照常继续（它不提交），
 	// 真实签到则不能确认今天有没有暂停，宁可停下也不静默提交。
 	run, storeErr := openAutoRun(cfg, options, bootAt, services)
@@ -152,6 +159,11 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 	defer release()
 
 	awake := services.now()
+	if err := checkRound(awake); err != nil {
+		run.mark(runstore.StatusFailed, bootSlot, err.Error())
+		log.Info(err.Error())
+		return 1
+	}
 	if runStart.IsZero() {
 		runStart = awake
 	}
@@ -212,6 +224,11 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 		return 1
 	}
 
+	if err := checkRound(services.now()); err != nil {
+		run.mark(runstore.StatusFailed, bootSlot, err.Error())
+		log.Info(err.Error())
+		return 1
+	}
 	client := services.client(cfg, token)
 	ctx := context.Background()
 	initial, err := QueryState(ctx, client)
@@ -289,12 +306,31 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 		run.mark(runstore.StatusSkipped, slot, "--dry-run 演练，未提交")
 		return 0
 	}
+	version := CheckinVersion(cfg, state, started, cfg.PlaceName)
 	request := submission{slot: slot, before: state, started: started, now: services.now, sleep: services.retrySleep,
 		beforePost: func(at time.Time) error {
-			if cfg.AccountKey() != run.account || SlotAt(cfg, at) != slot {
-				return errors.New("账号或场次已变化，停止提交")
+			if err := checkRound(at); err != nil {
+				return err
 			}
-			return checkPause(at, slot)
+			if err := checkPause(at, slot); err != nil {
+				return err
+			}
+			fresh, err := QueryState(ctx, client)
+			if err != nil {
+				return errors.New("提交前复查失败")
+			}
+			at = services.now()
+			if err := checkRound(at); err != nil {
+				return err
+			}
+			if err := checkPause(at, slot); err != nil {
+				return err
+			}
+			next, _, ok := DecideSlot(cfg, fresh, at)
+			if !ok || next != slot || slot != bootSlot || version != CheckinVersion(cfg, fresh, at, cfg.PlaceName) || autoRecordChanged(slot, state, fresh, runStart, at) {
+				return errors.New("场次、截止时间或签到记录已变化，停止提交")
+			}
+			return nil
 		}}
 	finalState, err := request.submit(ctx, client, picked)
 	if errors.Is(err, errAutoPaused) || errors.Is(err, errPauseUnknown) {

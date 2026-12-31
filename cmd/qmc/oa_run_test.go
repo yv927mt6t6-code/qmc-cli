@@ -40,8 +40,8 @@ func (fixture oaFixture) PendingCount(context.Context) (int, error) {
 
 func oaFixtureFields() map[string]any {
 	return map[string]any{
-		"reason": map[string]any{"fieldData": []any{map[string]any{
-			"value":  strings.Repeat("长内容", 100) + "末尾",
+		"reason": map[string]any{"fieldData": []any{strings.Repeat("长内容", 100) + "末尾", map[string]any{
+			"value":  oaMarker,
 			"userId": oaMarker, "token": oaMarker, "fileUrl": "https://example.invalid/" + oaMarker,
 		}}},
 		"unknown": oaMarker, "employeeId": oaMarker, "附件": oaMarker,

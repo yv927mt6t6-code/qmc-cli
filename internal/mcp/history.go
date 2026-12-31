@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
+
 	"time"
 
 	"qmc-attendance/internal/api"
@@ -48,7 +48,7 @@ func validateHistoryArguments(arguments map[string]any) (int, string, bool) {
 // historyTokenOf 是凭据入口；只读模式不自动续期，测试里可注入。
 var historyTokenOf = func(cfg *config.Config, readOnly bool) (string, error) {
 	if readOnly {
-		if strings.TrimSpace(cfg.Token) == "" {
+		if _, err := auth.ExistingToken(cfg, false); err != nil {
 			return "", fmt.Errorf("只读模式需要现有考勤 token，请先运行 qmc login")
 		}
 		return cfg.Token, nil

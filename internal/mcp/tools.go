@@ -309,7 +309,7 @@ func (s *Server) toolLogin(arguments map[string]any) (string, bool) {
 func (s *Server) todayState() (string, map[string]any, error) {
 	token := s.cfg.Token
 	if s.readOnly {
-		if strings.TrimSpace(token) == "" {
+		if _, err := auth.ExistingToken(s.cfg, false); err != nil {
 			return "", nil, errors.New("只读模式需要现有考勤 token，请先运行 qmc login")
 		}
 		return tokenState(token, s.stateFor)
@@ -335,7 +335,7 @@ func (s *Server) toolStatus() (string, bool) {
 	if err != nil {
 		return err.Error(), true
 	}
-	enriched := flow.EnrichStatus(s.cfg, state, flow.LocalOwnDepartment(s.cfg.ContactPath()))
+	enriched := flow.EnrichStatus(s.cfg, state, flow.LocalOwnDepartment(s.cfg))
 	profile := enriched.Profile
 	lines := []string{fmt.Sprintf("用户：%s（单位：%s，部门：%s<%s>）",
 		profile.DisplayName(), api.OrDash(profile.Company),
@@ -388,6 +388,8 @@ func (s *Server) toolCheckin(arguments map[string]any) (string, bool) {
 	lines := []string{}
 	if result.DryRun {
 		lines = append(lines, fmt.Sprintf("演练：%s 将会在 %s 签到（未提交）。", result.UserName, result.PlaceName))
+	} else if !result.HasRecord {
+		lines = append(lines, "签到已受理，待复核。请先查询今日记录，勿重复提交")
 	} else {
 		lines = append(lines, fmt.Sprintf("%s 在 %s 签到成功。", result.UserName, result.PlaceName))
 	}

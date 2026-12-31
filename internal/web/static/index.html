@@ -721,7 +721,7 @@ async function doPreview(){
   const data=await post('/api/checkin',{place,confirm:false});
   if(request!==sessionRequest)return;
   if(data.result?.dryRun!==true||data.result.placeName!==place)throw new Error('请重新选择考勤点并预检。');
-  state.preview=data.result;
+  state.preview={...data.result,previewId:data.previewId};
   renderPreview();
  }catch(error){
   pill('preview-pill','bad','预检失败');
@@ -743,16 +743,16 @@ function closeModal(){$('confirm-overlay').close()}
 async function submitCheckin(){
  if(!$('confirm-overlay').open||$('confirm-text').value.trim()!=='确认')return;
  if(!state.preview||state.preview.placeName!==$('place').value)return;
- const place=state.preview.placeName;
+ const place=state.preview.placeName,previewId=state.preview.previewId;
  closeModal();
  resetPreview();
  checkinBusy(true);
  pill('preview-pill','neutral','提交中');
  $('preview-empty').innerHTML=skeleton();
  try{
-  const {review}=await post('/api/checkin',{place,confirm:true});
-  pill('preview-pill','ok','已提交');
-  message('checkin-message','success','签到已提交',review?`复查：${text(review.shift)} ${text(review.clockTime)} ${text(review.state)}`:'复查暂无记录');
+  const {review}=await post('/api/checkin',{place,confirm:true,previewId});
+  pill('preview-pill',review?'ok':'neutral',review?'已确认':'待复核');
+  message('checkin-message',review?'success':'warning',review?'签到已确认':'已受理，待复核',review?`复查：${text(review.shift)} ${text(review.clockTime)} ${text(review.state)}`:'请先查询今日记录，勿重复提交');
  }catch(error){
   pill('preview-pill','bad','提交失败');
   message('checkin-message','danger','提交失败',error.message);

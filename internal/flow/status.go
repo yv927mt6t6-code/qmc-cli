@@ -46,17 +46,17 @@ func EnrichStatus(cfg *config.Config, state map[string]any, ownDepartment OwnDep
 }
 
 // LocalOwnDepartment 返回一个只读本地通讯录的部门查找函数。
-func LocalOwnDepartment(envFile string) OwnDepartmentFunc {
+func LocalOwnDepartment(cfg *config.Config) OwnDepartmentFunc {
 	return func(ownContactID string) (contacts.Membership, bool) {
 		if strings.TrimSpace(ownContactID) == "" {
 			return contacts.Membership{}, false
 		}
-		reader, err := contacts.OpenReader(envFile)
+		reader, err := contacts.OpenReader(cfg.ContactPath())
 		if err != nil {
 			return contacts.Membership{}, false
 		}
 		defer reader.Close()
-		snapshot, err := reader.Load()
+		snapshot, err := reader.LoadFor(cfg)
 		if err != nil {
 			return contacts.Membership{}, false
 		}

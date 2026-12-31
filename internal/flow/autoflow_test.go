@@ -107,7 +107,7 @@ func TestAutoWaitAndRecheckUnderLock(t *testing.T) {
 					stamp = "18:15:01"
 				case "unconfirmed":
 					// 提交成功但复查失败：结果不明。auto 须按已提交收尾，绝不重试。
-					if call == 3 {
+					if client.submits > 0 {
 						return nil, errors.New("复查查询失败")
 					}
 				default:

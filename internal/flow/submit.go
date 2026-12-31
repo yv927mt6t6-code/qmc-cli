@@ -89,7 +89,10 @@ func (attempt submission) submit(ctx context.Context, client CheckinClient, pick
 		}
 		_, err := client.SubmitClock(ctx, lng, lat, "0", "", "")
 		if err == nil {
-			after, _ := attempt.review(ctx, client, false)
+			after, confirmed := attempt.review(ctx, client, false)
+			if !confirmed {
+				return nil, nil
+			}
 			return after, nil
 		}
 		if _, rejected := errors.AsType[*api.SubmitRejected](err); !rejected {

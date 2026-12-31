@@ -53,6 +53,7 @@ type CheckinClient interface {
 
 // CheckinResult 是一次手动签到的结果。
 type CheckinResult struct {
+	Outcome   string            `json:"outcome,omitempty"`
 	UserName  string            `json:"userName"`
 	PlaceName string            `json:"placeName"`
 	Slot      int               `json:"slot"`
@@ -137,12 +138,42 @@ func Checkin(ctx context.Context, cfg *config.Config, token string, state map[st
 	} else if !options.Now.IsZero() {
 		clockNow = func() time.Time { return options.Now }
 	}
-	finalState, err := (submission{slot: slot, before: state, started: now, now: clockNow}).submit(ctx, client, picked)
+	version := CheckinVersion(cfg, state, now, target.Name)
+	beforePost := func(at time.Time) error {
+		if err := cfg.CheckCurrent(); err != nil {
+			return err
+		}
+		fresh, err := QueryState(ctx, client)
+		if err != nil {
+			return errors.New("提交前复查失败")
+		}
+		at = clockNow()
+		if err := cfg.CheckCurrent(); err != nil {
+			return err
+		}
+		if version != CheckinVersion(cfg, fresh, at, target.Name) {
+			return errors.New("签到对象、场次、地点或记录已变化，请重新预检")
+		}
+		return nil
+	}
+	finalState, err := (submission{slot: slot, before: state, started: now, now: clockNow, beforePost: beforePost}).submit(ctx, client, picked)
+	if errors.Is(err, ErrUnconfirmed) {
+		result.Outcome = "unknown"
+		notifyManualCheckin(ctx, cfg, token, result, state, "⚠️ 签到受理状态未知", ErrUnconfirmed.Error(), nil, options)
+		return result, ErrUnconfirmed
+	}
 	if err != nil {
-		result, submitErr := result, fmt.Errorf("签到失败: %w", err)
+		result.Outcome = "failed"
+		submitErr := fmt.Errorf("签到失败: %w", err)
 		notifyManualCheckin(ctx, cfg, token, result, state, "❌ 量子密信手动签到失败", "提交签到失败", submitErr, options)
 		return result, submitErr
 	}
+	if finalState == nil {
+		result.Outcome = "pending"
+		notifyManualCheckin(ctx, cfg, token, result, state, "⚠️ 签到已受理，待复核", "请先查询今日记录，勿重复提交", nil, options)
+		return result, nil
+	}
+	result.Outcome = "confirmed"
 	if finalState != nil {
 		result.Record, result.HasRecord = api.RecordForSlot(finalState, slot)
 	}
