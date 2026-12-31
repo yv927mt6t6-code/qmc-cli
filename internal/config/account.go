@@ -11,7 +11,9 @@ import (
 	"strings"
 )
 
-var identityKeys = []string{"QMC_PASSWORD", "QMC_ATTENDANCE_TOKEN", "QMC_ORG_ID", "QMC_ORG_NAME", "QMC_OWN_CONTACT_ID"}
+// identityKeys 是跟着账号走的凭据：换账号时它们都要清掉，
+// 否则会拿着上一个账号的 token 去查。
+var identityKeys = []string{"QMC_PASSWORD", "QMC_ATTENDANCE_TOKEN", "QMC_OA_TOKEN", "QMC_ORG_ID", "QMC_ORG_NAME", "QMC_OWN_CONTACT_ID"}
 
 func effectiveValues(file map[string]string) map[string]string {
 	values := maps.Clone(file)
@@ -28,7 +30,7 @@ func effectiveValues(file map[string]string) map[string]string {
 	return values
 }
 
-func mergeIdentity(base, file, changes map[string]string, remove []string) error {
+func mergeIdentity(base, file, changes, updates map[string]string, remove []string) error {
 	phone, switching := changes["QMC_PHONE"]
 	switching = switching || slices.Contains(remove, "QMC_PHONE")
 	for _, key := range identityKeys {
@@ -38,6 +40,9 @@ func mergeIdentity(base, file, changes map[string]string, remove []string) error
 		}
 	}
 	if switching && strings.TrimSpace(phone) != strings.TrimSpace(file["QMC_PHONE"]) {
+		if _, explicit := updates["QMC_OA_TOKEN"]; !explicit {
+			delete(changes, "QMC_OA_TOKEN")
+		}
 		for _, key := range identityKeys {
 			delete(file, key)
 		}
@@ -63,30 +68,26 @@ func (c *Config) Refresh() error {
 
 func (c *Config) ForLogin(phone, password string) Config {
 	candidate := *c
-	if strings.TrimSpace(phone) != strings.TrimSpace(c.Phone) {
-		candidate.Token, candidate.OwnContactID, candidate.OrgID, candidate.OrgName = "", "", "", ""
+	phone = strings.TrimSpace(phone)
+	switching := phone != strings.TrimSpace(c.Phone)
+	if switching || c.base != nil && phone != strings.TrimSpace(c.base["QMC_PHONE"]) {
+		candidate = *c.Clone()
+		candidate.OAToken = ""
+		delete(candidate.base, "QMC_OA_TOKEN")
+		keys := []string{"QMC_OA_TOKEN"}
+		if switching {
+			candidate.Token, candidate.OwnContactID, candidate.OrgID, candidate.OrgName = "", "", "", ""
+			keys = identityKeys
+		}
 		// 候选是独立副本：身份字段连同落盘意图一起清掉，
 		// 后续写盘时不会把旧账号的 id 带回新账号。
-		if candidate.pending != nil {
-			candidate.pending = maps.Clone(candidate.pending)
-			for _, key := range identityKeys {
-				delete(candidate.pending, key)
-			}
-		}
-		if candidate.fileValues != nil {
-			candidate.fileValues = maps.Clone(candidate.fileValues)
-			for _, key := range identityKeys {
-				delete(candidate.fileValues, key)
-			}
-		}
-		if candidate.values != nil {
-			candidate.values = maps.Clone(candidate.values)
-			for _, key := range identityKeys {
-				delete(candidate.values, key)
+		for _, values := range []map[string]string{candidate.pending, candidate.fileValues, candidate.values} {
+			for _, key := range keys {
+				delete(values, key)
 			}
 		}
 	}
-	candidate.Phone, candidate.Password = strings.TrimSpace(phone), password
+	candidate.Phone, candidate.Password = phone, password
 	return candidate
 }
 

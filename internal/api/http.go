@@ -55,6 +55,16 @@ func NewHTTPClient(timeout time.Duration) *HTTPClient {
 	}
 }
 
+func NewNoRedirectHTTPClient(timeout time.Duration) *HTTPClient {
+	client := NewHTTPClient(timeout)
+	client.client.CheckRedirect = stopRedirect
+	return client
+}
+
+func stopRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 // DoJSON 发起一次请求，body 与 payload 二选一，body 优先。
 func (h *HTTPClient) DoJSON(ctx context.Context, method, endpoint string, headers map[string]string, payload any, body string) (int, http.Header, []byte, error) {
 	return h.do(ctx, h.client, method, endpoint, headers, payload, body)
@@ -64,9 +74,7 @@ func (h *HTTPClient) DoJSON(ctx context.Context, method, endpoint string, header
 func (h *HTTPClient) DoNoRedirect(ctx context.Context, method, endpoint string, headers map[string]string, payload any, body string) (int, http.Header, []byte, error) {
 	// 复制一份 client 再改 CheckRedirect，避免动到共享实例上的字段。
 	client := *h.client
-	client.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
+	client.CheckRedirect = stopRedirect
 	return h.do(ctx, &client, method, endpoint, headers, payload, body)
 }
 

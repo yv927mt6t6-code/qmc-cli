@@ -74,6 +74,71 @@ func TestForLoginCandidateDropsIdentityFileValues(test *testing.T) {
 	}
 }
 
+func TestOAAccountSwitch(test *testing.T) {
+	const old = "example-oa-old"
+	path := writeEnvFile(test, "QMC_PHONE=account-a\nQMC_PASSWORD=example\nQMC_OA_TOKEN="+old+"\nQMC_ATTENDANCE_TOKEN=example-att\n")
+	current, err := LoadFrom(path)
+	if err != nil {
+		test.Fatal(err)
+	}
+	current.Set("QMC_OA_TOKEN", old)
+	same := current.ForLogin("account-a", "next")
+	if same.OAToken != old || same.Token != "example-att" {
+		test.Fatal("同一账号候选应保留原身份")
+	}
+	test.Run("environment", func(test *testing.T) {
+		test.Setenv("QMC_PHONE", "account-b")
+		overridden, err := LoadFrom(path)
+		if err != nil || overridden.OAToken != "" || overridden.Get("QMC_OA_TOKEN") != "" || overridden.Token != "" {
+			test.Fatal("进程切换账号继承了旧票据")
+		}
+	})
+	check := func(cfg *Config) {
+		test.Helper()
+		if cfg.OAToken != "" {
+			test.Error("旧账号 OA 字段未清除")
+		}
+		for _, values := range []map[string]string{cfg.base, cfg.pending, cfg.fileValues, cfg.values} {
+			if _, present := values["QMC_OA_TOKEN"]; present {
+				test.Error("候选或落盘配置仍持有旧账号 OA 映射")
+			}
+		}
+	}
+	candidate := current.ForLogin("account-b", "next")
+	check(&candidate)
+	if current.OAToken != old || current.Get("QMC_OA_TOKEN") != old || current.base["QMC_OA_TOKEN"] != old || current.pending["QMC_OA_TOKEN"] != old {
+		test.Fatal("切换时不能修改原账号")
+	}
+	test.Run("save", func(child *testing.T) {
+		child.Setenv("QMC_OA_TOKEN", old)
+		if err := candidate.SaveLogin("example-att-new", true); err != nil {
+			child.Fatal(err)
+		}
+		check(&candidate)
+	})
+	saved, err := LoadFrom(path)
+	if err != nil || saved.Token != "example-att-new" || saved.Phone != "account-b" {
+		test.Fatal("切换账号影响了考勤登录")
+	}
+	check(saved)
+}
+
+func TestOAAccountSwitchDropsPendingToken(test *testing.T) {
+	path := writeEnvFile(test, "QMC_PHONE=account-a\nQMC_OA_TOKEN=old-oa\n")
+	cfg, err := LoadFrom(path)
+	if err != nil {
+		test.Fatal(err)
+	}
+	cfg.Set("QMC_OA_TOKEN", "old-oa")
+	if err := SaveValue(cfg, "QMC_PHONE", "account-b"); err != nil {
+		test.Fatal(err)
+	}
+	saved, err := LoadFrom(path)
+	if err != nil || cfg.OAToken != "" || cfg.Get("QMC_OA_TOKEN") != "" || saved.OAToken != "" {
+		test.Error("切换账号不能把旧账号待保存的 OA 凭据写入新账号")
+	}
+}
+
 func TestConfigProcesses(test *testing.T) {
 	if path := os.Getenv("QMC_TEST_LOCK_FILE"); path != "" {
 		cfg, err := LoadFrom(path)
