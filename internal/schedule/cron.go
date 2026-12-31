@@ -3,6 +3,7 @@ package schedule
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"qmc-attendance/internal/clock"
 	"qmc-attendance/internal/config"
@@ -50,6 +51,10 @@ func buildCronBlock(triggers []clock.Clock, projectDir, logDir string) string {
 	builder.WriteString(cronBlockStart + "\n")
 	for _, entry := range buildCronEntries(triggers, projectDir, logDir) {
 		builder.WriteString(entry + "\n")
+	}
+	// 指纹放在块内：装卸与体检都只读这一段，孤行会在卸载后残留。
+	if sum := cronFingerprintLine(projectDir); sum != "" {
+		builder.WriteString(sum + "\n")
 	}
 	builder.WriteString(cronBlockEnd + "\n")
 	return builder.String()
@@ -122,6 +127,33 @@ func removeCronBlockNamed(content, name string) string {
 
 // removeLegacyCronBlocks 把改名前留下的旧块从 crontab 内容里删掉。
 // 不清掉的话 crontab 里会同时留着新旧两段，一天打两次卡。
+// removeOrphanFingerprints 删掉本工具块外的指纹孤行：旧版本把指纹写在块外，
+// 升级后会残留并在卸载时漏删。只动带本工具标签的注释行。
+func removeOrphanFingerprints(content string) string {
+	var builder strings.Builder
+	inside := false
+	changed := false
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(trimmed, cronBlockStart):
+			inside = true
+		case strings.HasPrefix(trimmed, cronBlockEnd):
+			inside = false
+		case inside:
+		case strings.HasPrefix(trimmed, "# "+cronFingerprintLabel+" "):
+			// 旧版本把指纹写在块外：升级时迁移进块里，卸载时才不会残留孤行。
+			changed = true
+			continue
+		}
+		builder.WriteString(line + "\n")
+	}
+	if !changed {
+		return content
+	}
+	return strings.TrimRight(builder.String(), "\n")
+}
+
 func removeLegacyCronBlocks(content string) string {
 	for _, name := range legacyCronTaskNames {
 		content = removeCronBlockNamed(content, name)
@@ -206,17 +238,21 @@ func (b *cronBackend) Install() int {
 		fmt.Printf("%v\n", err)
 		return 1
 	}
+	// 任务命令会把输出重定向到日志目录：先建好（0700），否则 shell 可能
+	// 因打不开日志而根本没跑程序。
+	if err := os.MkdirAll(b.cfg.LogDir, 0o700); err != nil {
+		fmt.Printf("创建日志目录失败: %v\n", err)
+		return 1
+	}
 	current, err := b.store().List()
 	if err != nil {
 		fmt.Printf("读取 crontab 失败: %v\n", err)
 		return 1
 	}
-	current = removeLegacyCronBlocks(current)
+	current = removeOrphanFingerprints(removeLegacyCronBlocks(current))
 	triggers := triggerTimes(b.cfg, parseCronTriggers(current))
 	block := buildCronBlock(triggers, project, b.cfg.LogDir)
-	if sum := cronFingerprintLine(project); sum != "" {
-		block = strings.TrimSuffix(block, "\n") + "\n" + sum + "\n"
-	} else {
+	if !strings.Contains(block, cronFingerprintLabel) {
 		fmt.Printf("读取二进制指纹失败: %v\n", fingerprintTarget(project))
 		return 1
 	}
@@ -237,7 +273,7 @@ func (b *cronBackend) Uninstall() int {
 		fmt.Printf("读取 crontab 失败: %v\n", err)
 		return 1
 	}
-	cleaned := removeCronBlock(removeLegacyCronBlocks(current))
+	cleaned := removeCronBlock(removeOrphanFingerprints(removeLegacyCronBlocks(current)))
 	if cleaned == current {
 		fmt.Println("本来就没有安装")
 		return 0

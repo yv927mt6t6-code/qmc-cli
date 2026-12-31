@@ -116,6 +116,19 @@ func xmlEscape(value string) string {
 	return replacer.Replace(value)
 }
 
+// xmlUnescape 把任务定义 XML 文本还原成原始字符串，与 xmlEscape 对应。
+// 只处理那五个实体；不认识的实体保持原样，匹配不到就按不归属处理。
+func xmlUnescape(value string) string {
+	replacer := strings.NewReplacer(
+		"&amp;", "&",
+		"&lt;", "<",
+		"&gt;", ">",
+		"&quot;", `"`,
+		"&apos;", "'",
+	)
+	return replacer.Replace(value)
+}
+
 // schtasksBackend 用 Windows「任务计划程序」管定时任务。
 type schtasksBackend struct {
 	cfg *config.Config
@@ -156,7 +169,9 @@ func (b *schtasksBackend) Install() int {
 	fmt.Printf("已安装定时任务 → %s\n", taskLabel)
 	printTriggers(triggers)
 	fmt.Printf("  运行目录: %s\n", project)
-	b.removeLegacyTasks()
+	if b.removeLegacyTasks() > 0 {
+		fmt.Println("有旧任务没清干净，可再跑一次 qmc schedule install 重试")
+	}
 	if err := SaveBinaryFingerprint(tempFingerprintPath(), fingerprintTarget(project)); err != nil {
 		fmt.Printf("%v\n", err)
 		return 1
@@ -168,29 +183,70 @@ func (b *schtasksBackend) Install() int {
 func (b *schtasksBackend) Uninstall() int {
 	code, _ := b.runner()("/Query", "/TN", taskLabel)
 	if code != 0 {
+		// 当前任务不存在时也清确属本工具的旧任务；没清干净要报非零。
+		if b.removeLegacyTasks() > 0 {
+			fmt.Println("本来就没有安装")
+			return 1
+		}
 		fmt.Println("本来就没有安装")
 		return 0
 	}
+	failed := false
 	if code, output := b.runner()("/Delete", "/TN", taskLabel, "/F"); code != 0 {
 		fmt.Printf("删除任务失败: %s\n", output)
 		return 1
 	}
-	b.removeLegacyTasks()
+	if b.removeLegacyTasks() > 0 {
+		failed = true
+	}
 	fmt.Printf("已移除 %s\n", taskLabel)
 	_ = RemoveBinaryFingerprint(tempFingerprintPath())
+	if failed {
+		return 1
+	}
 	return 0
 }
 
 // removeLegacyTasks 删掉改名前留下的旧任务。
 // 不清掉的话任务计划程序里会同时留着新旧两个任务，一天打两次卡。
-func (b *schtasksBackend) removeLegacyTasks() {
+// 任务名只是候选：删之前还要核对任务定义里的命令确实是本工具的 cmd 包装，
+// 证据不足就保留并报告。读不出定义（权限、命令失败）也按不删处理。
+func (b *schtasksBackend) removeLegacyTasks() int {
+	failed := 0
 	for _, name := range findLegacyTaskNames(b.queryTaskNames()) {
+		code, output := b.runner()("/Query", "/TN", name, "/XML")
+		if code != 0 || !legacyTaskActionClaimed(schtasksActionStrings(output)) {
+			fmt.Printf("跳过疑似旧任务（读不出本工具命令，未删除）：%s\n", name)
+			continue
+		}
 		if code, output := b.runner()("/Delete", "/TN", name, "/F"); code != 0 {
 			fmt.Printf("删除旧任务 %s 失败: %s\n", name, output)
+			failed++
 			continue
 		}
 		fmt.Printf("已清理旧任务: %s\n", name)
 	}
+	return failed
+}
+
+// schtasksActionStrings 从任务定义 XML 里抠出会执行的命令串。
+// Command 是程序名，Arguments 里可能带本工具路径，两个都要看。
+// XML 是 Unescape 后再匹配：任务定义里存的是转义过的文本。
+func schtasksActionStrings(document string) []string {
+	var items []string
+	for _, tag := range []string{"Command", "Arguments"} {
+		start := strings.Index(document, "<"+tag+">")
+		if start < 0 {
+			continue
+		}
+		start += len(tag) + 2
+		end := strings.Index(document[start:], "</"+tag+">")
+		if end < 0 {
+			continue
+		}
+		items = append(items, xmlUnescape(document[start:start+end]))
+	}
+	return items
 }
 
 // queryTaskNames 列出任务计划程序里的任务名。

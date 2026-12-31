@@ -66,7 +66,8 @@ func FindAnomalies(days []api.HistoryDay, account, label string, now time.Time) 
 				continue
 			}
 			shift := ShiftName(record)
-			key := account + "|" + day.Date + "|" + shift + "|" + string(kind)
+			// 同方向不同正常时刻是两场：键里带上该场次的正常时刻。
+			key := account + "|" + day.Date + "|" + shift + "|" + record.NormalTime + "|" + string(kind)
 			if seen[key] {
 				continue
 			}

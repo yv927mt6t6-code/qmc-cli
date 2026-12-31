@@ -40,7 +40,15 @@ func buildSystemdService(projectDir, logDir string) string {
 	builder.WriteString("[Service]\n")
 	builder.WriteString("Type=oneshot\n")
 	builder.WriteString("WorkingDirectory=" + projectDir + "\n")
-	builder.WriteString("ExecStart=" + runtimeBinary(projectDir) + " att auto\n")
+	binary := runtimeBinary(projectDir)
+	quoted := binary
+	// systemd 的 ExecStart 会把带空格的路径拆参：含空格或特殊字符时
+	// 按它的转义规则整体加引号。%q 的转义与 systemd 兼容。
+	if strings.ContainsAny(quoted, " \"'\\") {
+		quoted = fmt.Sprintf("%q", quoted)
+	}
+	builder.WriteString("ExecStart=" + quoted + " att auto\n")
+
 	builder.WriteString("StandardOutput=append:" + filepath.Join(logDir, "systemd.out.log") + "\n")
 	builder.WriteString("StandardError=append:" + filepath.Join(logDir, "systemd.err.log") + "\n")
 	return builder.String()
@@ -105,6 +113,10 @@ func (b *systemdBackend) runner() commandRunner {
 
 // Install 写入 unit 文件并让 systemd 启用 timer。
 func (b *systemdBackend) Install() int {
+	if err := os.MkdirAll(b.cfg.LogDir, 0o700); err != nil {
+		fmt.Printf("创建日志目录失败: %v\n", err)
+		return 1
+	}
 	project := b.cfg.ProjectDir
 	if err := checkRuntimeDir(project, b.cfg.EnvFile); err != nil {
 		fmt.Printf("%v\n", err)
@@ -146,12 +158,19 @@ func (b *systemdBackend) Install() int {
 }
 
 // Uninstall 停用并删除 unit 文件。
+// 本机没有当前任务时也要把确属本工具的旧任务清掉：
+// 只装过旧版本、后来又卸载的机器上会留下旧 timer。
 func (b *systemdBackend) Uninstall() int {
 	dir := systemdUnitDir()
 	service := filepath.Join(dir, systemdUnitName+".service")
 	timer := filepath.Join(dir, systemdUnitName+".timer")
 	b.runner()("disable", "--now", systemdUnitName+".timer")
 	if !fileExists(service) && !fileExists(timer) {
+		// 当前任务不存在时只清确属本工具的旧 unit，出了问题要报非零。
+		if b.removeLegacyUnits(dir) {
+			fmt.Println("本来就没有安装")
+			return 1
+		}
 		fmt.Println("本来就没有安装")
 		return 0
 	}
@@ -173,9 +192,16 @@ func (b *systemdBackend) Uninstall() int {
 
 // removeLegacyUnits 停用并删掉改名前留下的旧 unit。
 // 不清掉的话 systemd 里会同时挂着新旧两个 timer，一天打两次卡。
-func (b *systemdBackend) removeLegacyUnits(dir string) {
+// 旧基名与当前基名不同，单元名本身就是归属证据；当前 unit 不在这里清。
+// 返回是否仍有旧 unit 没清掉（停用失败、删除失败都算），调用方决定要不要报错。
+func (b *systemdBackend) removeLegacyUnits(dir string) bool {
+	failed := false
 	for _, name := range legacySystemdUnitNames {
-		b.runner()("disable", "--now", name+".timer")
+		if code, _ := b.runner()("disable", "--now", name+".timer"); code != 0 && fileExists(filepath.Join(dir, name+".timer")) {
+			fmt.Printf("停用旧定时任务 %s 失败，未删除\n", name+".timer")
+			failed = true
+			continue
+		}
 		for _, path := range []string{
 			filepath.Join(dir, name+".service"),
 			filepath.Join(dir, name+".timer"),
@@ -185,12 +211,14 @@ func (b *systemdBackend) removeLegacyUnits(dir string) {
 			}
 			if err := os.Remove(path); err != nil {
 				fmt.Printf("清理旧定时任务 %s 失败: %v\n", path, err)
+				failed = true
 				continue
 			}
 			fmt.Printf("已清理旧定时任务: %s\n", path)
 		}
 	}
 	b.runner()("daemon-reload")
+	return failed
 }
 
 // Status 打印安装与加载状态。

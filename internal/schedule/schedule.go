@@ -252,6 +252,10 @@ func ParseTrigger(raw string) (clock.Clock, error) {
 
 // parseScheduleAt 把 .env 里的 QMC_SCHEDULE_AT 读成两个时刻；不合法返回 nil。
 func parseScheduleAt(raw string) []clock.Clock {
+	spec, _ := config.FindKey("QMC_SCHEDULE_AT")
+	if spec.ValidateValue(raw) != nil {
+		return nil
+	}
 	parsed, err := ParseScheduleAt(raw)
 	if err != nil || !parsed[0].Given || !parsed[1].Given {
 		return nil
