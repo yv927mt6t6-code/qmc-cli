@@ -50,32 +50,45 @@ func (c *AttendanceClient) attQuery(ctx context.Context, path string, payload ma
 	if referer == "" {
 		referer = webReferer("", "")
 	}
-	aesKey, rawBody, headers, err := c.encryptedRequest(payload, referer)
+	envelope, err := queryEnvelope(ctx, c.http, c.base, path, payload, referer, c.token, false)
 	if err != nil {
-		return nil, errors.New("考勤查询请求准备失败")
+		return nil, err
 	}
-	base := c.base
+	return envelope, attEnvelopeError(envelope)
+}
+
+// 两种应用只共享受控传输，目标白名单、身份及业务字段各自校验。
+func queryEnvelope(ctx context.Context, client *HTTPClient, base, path string, payload map[string]any, referer, token string, oa bool) (map[string]any, error) {
+	key, body, headers, err := encryptEnvelope(payload, referer, token)
+	if err != nil {
+		return nil, errors.New("查询请求准备失败")
+	}
 	if base == "" {
 		base = OAAPIBase
 	}
-	status, _, data, err := c.http.DoNoRedirect(ctx, http.MethodPost, base+path, headers, nil, rawBody)
+	status, _, data, err := client.DoNoRedirect(ctx, http.MethodPost, base+path, headers, nil, body)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		for _, kind := range []error{context.Canceled, context.DeadlineExceeded, ErrResponseTooLarge} {
+			if errors.Is(err, kind) {
+				return nil, kind
+			}
 		}
-		return nil, errors.New("考勤查询网络请求失败")
+		return nil, errors.New("查询网络请求失败")
 	}
 	if status != http.StatusOK {
+		if oa {
+			return nil, &OAError{code: status}
+		}
 		return nil, &attQueryStatus{status: status}
 	}
-	envelope, err := decryptBodyNumbers(strings.TrimSpace(string(data)), aesKey)
+	result, err := decryptBodyNumbers(strings.TrimSpace(string(data)), key)
 	if err != nil {
+		if oa {
+			return nil, ErrOAResponse
+		}
 		return nil, ErrAttQueryResponse
 	}
-	if err := attEnvelopeError(envelope); err != nil {
-		return nil, err
-	}
-	return envelope, nil
+	return result, nil
 }
 
 // attEnvelopeError 严格校验统一信封。
@@ -138,16 +151,6 @@ func attParseInt(text string) (int, bool) {
 	return int(number), true
 }
 
-// AttField 是通用字段提取出来的一条「键 → 文本」。
-type AttField struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-}
-
-// attUnverifiedStructure 是嵌套结构在输出里的占位说法：
-// 不展开，也不假装知道它是什么。
-const attUnverifiedStructure = "（结构未核实）"
-
 // attScalarText 把一个标量值转成文本；结构化的值不认。
 //
 // 数字按 json.Number 的原样文本输出，不经过 float64：
@@ -166,25 +169,4 @@ func attScalarText(value any) (string, bool) {
 		return strconv.FormatFloat(item, 'f', -1, 64), true
 	}
 	return "", false
-}
-
-// attGenericFields 把一个对象按通用规则抽成「键 → 文本」（键升序）。
-//
-// 规则只有三条：标量取原值并统一脱敏；嵌套结构只留占位；null 跳过。
-// 不给任何键起名字、不猜语义 —— 抽出来的东西只说明「服务端给了这些键」。
-func attGenericFields(object map[string]any) []AttField {
-	fields := make([]AttField, 0, len(object))
-	for _, key := range sortedKeys(object) {
-		value := object[key]
-		if value == nil {
-			continue
-		}
-		text, ok := attScalarText(value)
-		if !ok {
-			fields = append(fields, AttField{Key: key, Value: attUnverifiedStructure})
-			continue
-		}
-		fields = append(fields, AttField{Key: key, Value: MaskSensitive(text)})
-	}
-	return fields
 }

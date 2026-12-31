@@ -5,15 +5,13 @@ import "context"
 // ReminderConfig 是打卡提醒配置。
 //
 // 键名来自考勤 H5 的前端源码：它只读 workReminderTime、offDutyReminderTime
-// 与两个 *Desc 文案键。其它键前端没读过、语义未核实，一律原样键名放进 Extra，
-// 不给它们起中文名、不猜含义。
+// 与两个 *Desc 文案键。其它字段只计数。
 type ReminderConfig struct {
 	WorkReminderTime        string `json:"workReminderTime,omitempty"`
 	OffDutyReminderTime     string `json:"offDutyReminderTime,omitempty"`
 	WorkReminderTimeDesc    string `json:"workReminderTimeDesc,omitempty"`
 	OffDutyReminderTimeDesc string `json:"offDutyReminderTimeDesc,omitempty"`
-	// Extra 是前端没读过的其它键（键升序）。
-	Extra []AttField `json:"extra,omitempty"`
+	Hidden                  int    `json:"hiddenFields,omitempty"`
 }
 
 // ParseReminderConfig 解析 getUserConfigInfo 的响应。
@@ -33,19 +31,29 @@ func ParseReminderConfig(envelope map[string]any) (ReminderConfig, error) {
 		return ReminderConfig{}, ErrAttQueryResponse
 	}
 	config := ReminderConfig{}
-	for _, field := range attGenericFields(result) {
-		switch field.Key {
+	for key, v := range result {
+		var out *string
+		switch key {
 		case "workReminderTime":
-			config.WorkReminderTime = field.Value
+			out = &config.WorkReminderTime
 		case "offDutyReminderTime":
-			config.OffDutyReminderTime = field.Value
+			out = &config.OffDutyReminderTime
 		case "workReminderTimeDesc":
-			config.WorkReminderTimeDesc = field.Value
+			out = &config.WorkReminderTimeDesc
 		case "offDutyReminderTimeDesc":
-			config.OffDutyReminderTimeDesc = field.Value
+			out = &config.OffDutyReminderTimeDesc
 		default:
-			config.Extra = append(config.Extra, field)
+			config.Hidden++
+			continue
 		}
+		if v == nil {
+			continue
+		}
+		value, ok := attScalarText(v)
+		if !ok {
+			return ReminderConfig{}, ErrAttQueryResponse
+		}
+		*out = MaskSensitive(value)
 	}
 	return config, nil
 }

@@ -261,6 +261,8 @@ func reportDeferredLegacyJobs(home, project string) {
 
 // removeLegacyJobs 卸载并删掉改名前留下的旧任务。
 // 不清掉的话 launchd 里会同时挂着新旧两个任务，一天打两次卡。
+// 标识后缀只是候选：删之前还要核对 plist 的命令确实指向本工具，
+// 证据不足（别的程序、没有命令、读不出内容）就保留并报告。
 func (b *launchdBackend) removeLegacyJobs(home, project string) {
 	uid := os.Getuid()
 	dirs := []string{filepath.Join(home, "Library", "LaunchAgents")}
@@ -269,8 +271,12 @@ func (b *launchdBackend) removeLegacyJobs(home, project string) {
 	}
 	for _, dir := range dirs {
 		for _, label := range findLegacyPlistLabels(dir) {
-			b.runner()("bootout", fmt.Sprintf("gui/%d/%s", uid, label))
 			path := filepath.Join(dir, label+".plist")
+			if !launchdClaimsLegacyTask(path) {
+				fmt.Printf("跳过疑似旧任务（命令不是本工具，未删除）：%s\n", path)
+				continue
+			}
+			b.runner()("bootout", fmt.Sprintf("gui/%d/%s", uid, label))
 			if err := os.Remove(path); err != nil {
 				fmt.Printf("清理旧任务 %s 失败: %v\n", path, err)
 				continue

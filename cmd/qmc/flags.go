@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"io"
+	"strconv"
 	"strings"
 
 	"qmc-attendance/internal/api"
@@ -94,9 +95,9 @@ var commandNotes = map[string]string{
 	"att trip":            "只统计月历中的出差场次和涉及日期，不统计申请单数。",
 	"att outing":          "默认只查外出。加 --field 只查外勤，待生效的外勤打卡不计入。",
 	"att request":         "月度预检会联网发送时间和理由，本地结果含理由与人员显示名。仅月度 --submit 可进入正式模式，--dry-run 优先。月报尚不能确认未申请，当前逐条阻止提交。本机无记录不代表尚未申请，已提交不代表审批通过。单日模式不能提交。",
-	"att reapply-limits":  "只读：查补卡次数上限与已用次数。limitTimes 为 -1 表示无限制；剩余次数是本地按「上限 - 已用」算的，服务端未单独给。",
-	"att applications":    "只读：查当天已提交的申请，--date 必填（YYYY-MM-DD），当天过滤由服务端完成。条目按服务端文案展示，长数字串与常见敏感号码统一打码。",
-	"att reminder-config": "只读：查打卡提醒配置。前端只读过四个键，其余键原样列出并标注未核实；不改提醒设置。",
+	"att reapply-limits":  "只读查询补卡次数原始字段 limitTimes 和 recheckTimes，统计口径未核实。",
+	"att applications":    "只读：查当天已提交的申请，--date 必填（YYYY-MM-DD），当天过滤由服务端完成。字符串条目打码展示，对象条目只显示隐藏个数。",
+	"att reminder-config": "只读：查打卡提醒配置。前端只读过四个键，其余键只计数、不透传；不改提醒设置。",
 	"schedule": "定时任务的后端按操作系统自动选：macOS 用 launchd，Linux 用 systemd timer" +
 		"（机器上没有 systemd 就退回 crontab），Windows 用「任务计划程序」，其它 POSIX 用 crontab。",
 }
@@ -282,8 +283,8 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 
 	case "oa list":
 		set.oaType = flags.String("type", "pending", "列表口径：pending 待我审批 / mine 我发起的 / approved 已审批 / notice 我收到的")
-		set.oaPage = flags.Int("page", 1, "页码，从 1 开始（最多 100 页）")
-		set.oaSize = flags.Int("size", api.OADefaultPageSize, "每页条数（1-50）")
+		set.oaPage = decimalFlag(flags, "page", 1, "页码，从 1 开始（最多 100 页）")
+		set.oaSize = decimalFlag(flags, "size", api.OADefaultPageSize, "每页条数（1-50）")
 		set.oaTitle = flags.String("title", "", "按标题关键字筛选（最多 100 个字）")
 		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
@@ -739,4 +740,13 @@ func validContactFlags(args []string, flags *flag.FlagSet, options cli.Options) 
 		}
 	}
 	return !seen["confirm-clear"] || options.ContactsCache
+}
+
+func decimalFlag(flags *flag.FlagSet, name string, value int, help string) *int {
+	flags.Func(name, help, func(raw string) error {
+		n, err := strconv.Atoi(raw)
+		value = n
+		return err
+	})
+	return &value
 }

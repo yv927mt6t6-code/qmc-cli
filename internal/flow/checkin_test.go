@@ -21,10 +21,12 @@ type fakeCheckinClient struct {
 	submitErr  error
 	queryErr   error
 	queryState map[string]any
+	before     map[string]any
 }
 
 func (f *fakeCheckinClient) PickVerifiedLocation(ctx context.Context, state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error) {
 	f.picked++
+	f.before = state
 	if f.pickErr != nil {
 		return api.PickedLocation{}, f.pickErr
 	}
@@ -41,6 +43,9 @@ func (f *fakeCheckinClient) SubmitClock(ctx context.Context, lng, lat float64, c
 
 func (f *fakeCheckinClient) QueryClock(context.Context) (map[string]any, error) {
 	f.queries++
+	if f.submits == 0 && f.before != nil {
+		return map[string]any{"result": f.before}, nil
+	}
 	if f.queryErr != nil {
 		return nil, f.queryErr
 	}
@@ -165,8 +170,8 @@ func TestCheckinSubmitsInsideSlot(t *testing.T) {
 	if result.PlaceName != "星海广场" {
 		t.Errorf("该打在指定的考勤点，实际 %q", result.PlaceName)
 	}
-	if client.picked != 1 || client.submits != 1 || client.queries != 1 {
-		t.Errorf("该取点一次、提交一次、查一次状态，实际取点 %d 次 / 提交 %d 次 / 查询 %d 次",
+	if client.picked != 1 || client.submits != 1 || client.queries != 2 {
+		t.Errorf("该取点一次、提交一次、提交前后各查一次状态，实际取点 %d 次 / 提交 %d 次 / 查询 %d 次",
 			client.picked, client.submits, client.queries)
 	}
 }
@@ -221,7 +226,7 @@ func TestCheckinNotifyOnSuccessAndSuppressDryRun(t *testing.T) {
 	if err != nil || len(sent) != 1 {
 		t.Fatalf("成功该发一条通知：%v / %d", err, len(sent))
 	}
-	if sent[0].Title != "✅ 量子密信上班卡签到成功" || len(sent[0].Lines) == 0 {
+	if sent[0].Title != "⚠️ 签到已受理，待复核" || len(sent[0].Lines) == 0 {
 		t.Fatalf("通知标题或缺上下文：%+v", sent[0])
 	}
 	sent = nil
@@ -348,6 +353,12 @@ func TestCheckinNotifyOnPrecheckAndSubmitFailure(t *testing.T) {
 			})
 			if err == nil {
 				t.Fatal("该返回失败")
+			}
+			if item.name == "提交失败" {
+				if !errors.Is(err, ErrUnconfirmed) || len(sent) != 1 || sent[0].Title != "⚠️ 签到受理状态未知" {
+					t.Fatal(sent, err)
+				}
+				return
 			}
 			if len(sent) != 1 || sent[0].Title != "❌ 量子密信手动签到失败" {
 				t.Fatalf("该发一条失败通知：%v / %+v", err, sent)

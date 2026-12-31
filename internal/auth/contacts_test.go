@@ -52,7 +52,7 @@ func TestSyncContactsReturnsCountsFromLoginSync(t *testing.T) {
 
 	originalLogin := loginWithPassword
 	loginWithPassword = func(context.Context, *config.Config, string, string) (string, string, error) {
-		return "ticket", "token", nil
+		return "ticket", boundJWT("13800000000", "org-1"), nil
 	}
 	defer func() { loginWithPassword = originalLogin }()
 
@@ -101,7 +101,7 @@ func TestSyncContactsReportsSyncFailure(t *testing.T) {
 
 	originalLogin := loginWithPassword
 	loginWithPassword = func(context.Context, *config.Config, string, string) (string, string, error) {
-		return "ticket", "token", nil
+		return "ticket", boundJWT("13800000000", "org-1"), nil
 	}
 	defer func() { loginWithPassword = originalLogin }()
 
@@ -118,7 +118,7 @@ func TestSyncContactsReportsSyncFailure(t *testing.T) {
 	}
 	defer func() { contactsSync = originalSync }()
 
-	if token, err := EnsureToken(cfg, false); err != nil || token != "token" || cfg.Token != token {
+	if token, err := EnsureToken(cfg, false); err != nil || token != boundJWT("13800000000", "org-1") || cfg.Token != token {
 		t.Fatal("同步失败不应丢失新 token")
 	}
 	if _, err := SyncContacts(cfg); err == nil {
@@ -148,14 +148,6 @@ func TestIncompleteDepartmentTree(test *testing.T) {
 		}
 	}
 }
-func TestMaskedOutage(test *testing.T) {
-	for _, reason := range []string{"网络请求失败", "请求超时"} {
-		if !isServiceOutage(reason) {
-			test.Fatal("网络异常不应触发重新登录")
-		}
-	}
-}
-
 func TestWarmupAttemptsRenewal(test *testing.T) {
 	cfg, err := config.LoadFrom(test.TempDir() + "/.env")
 	if err != nil {

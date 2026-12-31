@@ -13,6 +13,11 @@ import (
 	"time"
 )
 
+// 单个响应预算包含密文的 base64 开销。全量通讯录也共用这个上限。
+const maxResponseBytes = 32 << 20
+
+var ErrResponseTooLarge = errors.New("响应超过 32 MiB 上限")
+
 type requestFailure struct{ cause error }
 
 func (failure requestFailure) Error() string {
@@ -114,7 +119,13 @@ func (h *HTTPClient) do(ctx context.Context, client *http.Client, method, endpoi
 	}
 	defer response.Body.Close()
 
-	data, err := io.ReadAll(response.Body)
+	if response.ContentLength > maxResponseBytes {
+		return response.StatusCode, response.Header, nil, ErrResponseTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
+	if len(data) > maxResponseBytes {
+		return response.StatusCode, response.Header, nil, ErrResponseTooLarge
+	}
 	if err != nil {
 		return response.StatusCode, response.Header, nil, fmt.Errorf("读取响应失败: %w", requestFailure{err})
 	}

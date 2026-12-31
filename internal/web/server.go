@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,7 @@ import (
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
 	"qmc-attendance/internal/flow"
-	"qmc-attendance/internal/log"
+
 	"qmc-attendance/internal/notify"
 	"qmc-attendance/internal/schedule"
 )
@@ -45,7 +46,13 @@ type statusState struct {
 	WorkDuration    string              `json:"work_duration,omitempty"`
 }
 
+type checkinPreview struct {
+	id      string
+	version [32]byte
+	issued  time.Time
+}
 type Server struct {
+	preview checkinPreview // checkinMu 保护单次确认
 	// mu 串行化配置更新和快照发布。每个请求用同一份只读快照访问外部服务。
 	mu             sync.Mutex
 	cfg            atomic.Pointer[config.Config]
@@ -58,7 +65,6 @@ type Server struct {
 	stateFor       func(context.Context, *config.Config) (map[string]any, error)
 	sendResult     func(*config.Config, notify.Message) bool
 	loginForToken  func(context.Context, *config.Config) (string, string, error)
-	loginSelfWrite func(context.Context, *config.Config, string, bool) error
 	prepareDetails func(context.Context, *config.Config) (contacts.FetchUserDetailFunc, error)
 	directory      directoryScope
 	monthlyClient  func(cfg *config.Config, token string) flow.MonthlyClient
@@ -73,11 +79,7 @@ func NewServer(cfg *config.Config, version string) *Server {
 		client: func(cfg *config.Config) flow.CheckinClient {
 			return api.NewAttendanceClient(cfg.Referer, cfg.Token, flow.APITimeout)
 		},
-		loginForToken: auth.LoginForTokenAndTicketContext,
-		loginSelfWrite: func(ctx context.Context, cfg *config.Config, ticket string, overwrite bool) error {
-			_, err := auth.LoginSelfWriter(ctx, cfg, ticket, overwrite)
-			return err
-		},
+		loginForToken:  auth.LoginForTokenAndTicketContext,
 		prepareDetails: auth.NewContactDetailsContext,
 		monthlyClient: func(cfg *config.Config, token string) flow.MonthlyClient {
 			return api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout)
@@ -326,7 +328,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parsed := api.ParseAttendanceState(state)
-	enriched := flow.EnrichStatus(cfg, state, flow.LocalOwnDepartment(cfg.ContactPath()))
+	enriched := flow.EnrichStatus(cfg, state, flow.LocalOwnDepartment(cfg))
 	result.Profile = enriched.Profile
 	result.Places = parsed.Locations
 	result.Records = api.ParseCheckinRecords(state)
@@ -356,8 +358,9 @@ func scheduleHealth(cfg *config.Config) (bool, string) {
 }
 
 type checkinRequest struct {
-	Place   string `json:"place"`
-	Confirm bool   `json:"confirm"`
+	PreviewID string `json:"previewId"`
+	Place     string `json:"place"`
+	Confirm   bool   `json:"confirm"`
 }
 
 type loginRequest struct {
@@ -384,21 +387,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请输入账号和密码")
 		return
 	}
-	candidate := current.Clone().ForLogin(user, request.Password)
-	loginTicket, loginToken, loginErr := s.loginForToken(r.Context(), &candidate)
+	candidate := current.ForLogin(user, request.Password)
+	_, loginToken, loginErr := s.loginForToken(r.Context(), &candidate)
 	if r.Context().Err() != nil {
 		return
 	}
 	if loginToken == "" || (loginErr != nil && !auth.ContactSyncFailed(loginToken, loginErr)) {
 		writeError(w, http.StatusUnauthorized, "登录失败：账号或密码不对，或服务不可用")
 		return
-	}
-	// 同步成功才认本人并写回；识别失败保持沉默，写回失败只记日志，
-	// 两者都不阻塞登录响应，也不回显凭据。
-	if loginErr == nil && s.loginSelfWrite != nil {
-		if writeErr := s.loginSelfWrite(r.Context(), &candidate, loginTicket, false); writeErr != nil {
-			log.Verbose(fmt.Sprintf("网页登录维护本人联系人 id：%v", writeErr))
-		}
 	}
 	if err := s.saveLogin(&candidate, loginToken); err != nil {
 		writeError(w, http.StatusInternalServerError, "登录成功，但保存 token 失败")
@@ -417,6 +413,14 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := s.cfg.Load()
+	// Handler 已对整个 /api/checkin 请求持有 checkinMu，竞争请求在入口即 409，
+	// 这里在锁内取走并清空预检标记，保证并发双 confirm 只有一个能匹配提交。
+	preview := s.preview
+	s.preview = checkinPreview{}
+	if request.Confirm && (preview.id == "" || preview.id != request.PreviewID) {
+		writeError(w, http.StatusConflict, "请重新预检后确认")
+		return
+	}
 	release, err := flow.BeginCheckin(cfg, !request.Confirm)
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
@@ -428,19 +432,33 @@ func (s *Server) handleCheckin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
+	now := s.now()
+	version := flow.CheckinVersion(cfg, state, now, strings.TrimSpace(request.Place))
+	if request.Confirm && (now.Before(preview.issued) || now.Sub(preview.issued) >= 2*time.Minute || version != preview.version) {
+		writeError(w, http.StatusConflict, "预检已过期或签到信息已变化，请重新预检")
+		return
+	}
 	result, checkErr := flow.Checkin(r.Context(), cfg, cfg.Token, state, flow.CheckinOptions{
 		PlaceName:  strings.TrimSpace(request.Place),
 		DryRun:     !request.Confirm,
-		Now:        s.now(),
+		Now:        now,
 		Clock:      s.now,
 		Client:     s.client(cfg),
 		SendResult: s.sendResult,
 	})
+	if errors.Is(checkErr, flow.ErrUnconfirmed) {
+		writeError(w, http.StatusBadGateway, flow.ErrUnconfirmed.Error())
+		return
+	}
 	if checkErr != nil {
 		writeError(w, http.StatusUnprocessableEntity, "签到预检失败: "+checkErr.Error())
 		return
 	}
 	response := map[string]any{"result": result, "confirmed": request.Confirm}
+	if !request.Confirm {
+		s.preview = checkinPreview{id: rand.Text(), issued: now, version: version}
+		response["previewId"] = s.preview.id
+	}
 	if request.Confirm && result.HasRecord {
 		response["review"] = result.Record
 	}
@@ -606,7 +624,7 @@ func (s *Server) todayState(ctx context.Context, cfg *config.Config) (*config.Co
 
 func (s *Server) ensureToken(ctx context.Context, cfg *config.Config) (*config.Config, bool, string) {
 	valid, reason := auth.TokenIsValid(cfg, cfg.Token, false)
-	if valid || !auth.HasCredential(cfg) {
+	if valid || auth.CheckIdentity(cfg) != nil || !auth.HasCredential(cfg) {
 		return cfg, valid, reason
 	}
 	// 仅过期凭据的续期相互等待，复用先完成的登录结果。

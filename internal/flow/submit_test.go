@@ -76,6 +76,57 @@ func TestDefiniteRejectionIsBounded(test *testing.T) {
 	}
 }
 
+// 明确拒绝后的每一轮重试都要重新过提交前 review：
+// 等待期间出现的跨窗口新记录必须让下一轮 beforePost 拦下来，不能拿旧判断继续提交。
+func TestDefiniteRejectionRerunsPreSubmitReview(test *testing.T) {
+	start := time.Date(2026, 12, 21, 8, 15, 0, 0, time.UTC)
+	reviewCalls := 0
+	beforePost := func(at time.Time) error {
+		reviewCalls++
+		if reviewCalls == 1 {
+			return nil
+		}
+		return errors.New("签到记录已变化，停止提交")
+	}
+	client := &fakeCheckinClient{submitErr: &api.SubmitRejected{Message: "拒绝"}}
+	attempt := submission{started: start, now: func() time.Time { return start }, beforePost: beforePost}
+	if _, err := attempt.submit(test.Context(), client, api.PickedLocation{}); err == nil || client.submits != 1 || reviewCalls != 2 {
+		test.Fatalf("重试前该重跑 beforePost 并拦下第二轮：提交 %d 次、review %d 次、err %v", client.submits, reviewCalls, err)
+	}
+}
+
+// 重试期跨窗口出现了新记录：beforePost 里的 autoRecordChanged 要发现并停手。
+func TestRetryStopsOnCrossWindowNewRecord(test *testing.T) {
+	start := time.Date(2026, 12, 21, 8, 15, 0, 0, time.UTC)
+	cfg := &config.Config{}
+	slot := 1
+	initial := map[string]any{"attCensusNodes": []any{}}
+	changed := map[string]any{"attCensusNodes": []any{
+		map[string]any{"shiftType": float64(slot), "id": "new-record", "dailyId": "today", "clockTime": "08:14:00", "clockDate": ""},
+	}}
+	calls := 0
+	client := &fakeCheckinClient{submitErr: &api.SubmitRejected{Message: "拒绝"}, queryState: changed}
+	version := CheckinVersion(cfg, initial, start, "示例园区")
+	beforePost := func(at time.Time) error {
+		calls++
+		if calls == 1 {
+			return nil
+		}
+		fresh, err := QueryState(test.Context(), client)
+		if err != nil {
+			return errors.New("提交前复查失败")
+		}
+		if version != CheckinVersion(cfg, fresh, at, "示例园区") || autoRecordChanged(slot, initial, fresh, start, at) {
+			return errors.New("签到记录已变化，停止提交")
+		}
+		return nil
+	}
+	attempt := submission{slot: slot, before: initial, started: start, now: func() time.Time { return start }, beforePost: beforePost}
+	if _, err := attempt.submit(test.Context(), client, api.PickedLocation{}); err == nil || client.submits != 1 || calls != 2 {
+		test.Fatalf("跨窗口新记录该拦下第二轮：提交 %d 次、review %d 次、err %v", client.submits, calls, err)
+	}
+}
+
 func TestConcurrentCheckinProcesses(test *testing.T) {
 	account := os.Getenv("QMC_TEST_ACCOUNT")
 	if account != "" {

@@ -85,7 +85,7 @@ func TestValidateValue(t *testing.T) {
 		{"MORNING_WINDOW_END", "08:20:30", true},
 		{"MORNING_WINDOW_END", "25:99", false},
 		{"QMC_SCHEDULE_AT", "08:15,19:20", true},
-		{"QMC_SCHEDULE_AT", "08:15", true},
+		{"QMC_SCHEDULE_AT", "08:15", false},
 		{"QMC_SCHEDULE_AT", "08:15,25:00", false},
 		{"QMC_SCHEDULE_AT", "08:15,,19:20", false},
 		{"QMC_PLACE_NAME", "示例园区", true},

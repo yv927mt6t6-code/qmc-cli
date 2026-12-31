@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// 路径、空请求体与四个前端读过的键都要对；其它键原样进 Extra。
+// 路径、空请求体与四个前端读过的键都要对；其它键只计数。
 func TestFetchReminderConfigRoundTrip(t *testing.T) {
 	stub := &attQueryStub{body: `{"success":true,"result":{"workReminderTime":"08:30","workReminderTimeDesc":"上班前 10 分钟",` +
 		`"offDutyReminderTime":"18:00","offDutyReminderTimeDesc":"下班后 5 分钟","unknownKey":"示例值"}}`}
@@ -27,8 +27,8 @@ func TestFetchReminderConfigRoundTrip(t *testing.T) {
 		reminder.OffDutyReminderTime != "18:00" || reminder.OffDutyReminderTimeDesc != "下班后 5 分钟" {
 		t.Errorf("四个键解析不对：%+v", reminder)
 	}
-	if len(reminder.Extra) != 1 || reminder.Extra[0].Key != "unknownKey" || reminder.Extra[0].Value != "示例值" {
-		t.Errorf("未核实的键应原样进 Extra：%+v", reminder.Extra)
+	if reminder.Hidden != 1 {
+		t.Fatal(reminder)
 	}
 }
 
@@ -38,7 +38,7 @@ func TestParseReminderConfigNullResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseReminderConfig: %v", err)
 	}
-	if reminder.WorkReminderTime != "" || reminder.OffDutyReminderTimeDesc != "" || len(reminder.Extra) != 0 {
+	if reminder.WorkReminderTime != "" || reminder.OffDutyReminderTimeDesc != "" || reminder.Hidden != 0 {
 		t.Errorf("null 应解析成空配置：%+v", reminder)
 	}
 }
@@ -59,15 +59,8 @@ func TestParseReminderConfigMasksValues(t *testing.T) {
 	if reminder.WorkReminderTimeDesc != "联系 138****1111" {
 		t.Errorf("手机号应打码：%q", reminder.WorkReminderTimeDesc)
 	}
-	values := map[string]string{}
-	for _, field := range reminder.Extra {
-		values[field.Key] = field.Value
-	}
-	if values["other"] != oaHidden {
-		t.Errorf("19 位编号应整体隐藏：%q", values["other"])
-	}
-	if values["nested"] != attUnverifiedStructure {
-		t.Errorf("嵌套结构只该留占位：%q", values["nested"])
+	if reminder.Hidden != 2 {
+		t.Fatal(reminder)
 	}
 }
 

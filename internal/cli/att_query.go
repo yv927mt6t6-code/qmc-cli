@@ -20,7 +20,7 @@ type AttQueryReader interface {
 
 // OpenAttQuery 取登录态并造考勤客户端；测试里换成假实现。
 var OpenAttQuery = func(cfg *config.Config, probe bool) (AttQueryReader, error) {
-	token, err := AuthEnsureToken(cfg, probe)
+	token, err := auth.ExistingToken(cfg, probe)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func attQueryClient(cfg *config.Config, options Options) (AttQueryReader, int, b
 		case errors.Is(err, auth.ErrWrongPassword):
 			fmt.Fprintf(os.Stderr, "%s。别连续重试，可能会锁账号。\n", auth.ErrWrongPassword)
 		default:
-			fmt.Fprintln(os.Stderr, "考勤身份验证失败，请检查登录状态")
+			fmt.Fprintln(os.Stderr, "考勤身份验证失败，请清理旧凭据并运行 qmc login")
 		}
 		return nil, 1, false
 	}

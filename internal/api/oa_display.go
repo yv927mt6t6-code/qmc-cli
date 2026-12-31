@@ -25,6 +25,9 @@ func oaDisplayFor(record map[string]any) oaDisplay {
 			if key == "initiatorRealName" || key == "realName" || key == "realname" {
 				replacement = oaPerson(raw)
 			}
+			if replacement == oaHidden && len(raw) < 5 && strings.Trim(raw, "0123456789") == "" {
+				continue
+			}
 			pairs = append(pairs, raw, replacement)
 		}
 	}
@@ -53,6 +56,16 @@ func oaFieldAllowed(key string) bool {
 }
 
 func oaHiddenComponent(item map[string]any) bool {
+	// 未声明的元数据可能把同一人员、附件或凭据复制到 value，整块隐藏。
+	for key := range item {
+		switch key {
+		case "type", "componentType", "fieldType", "controlType", "widget", "label", "value", "text", "displayValue", "fieldData", "key", "fieldKey", "name", "props", "colName":
+		default:
+			if !oaFieldAllowed(key) {
+				return true
+			}
+		}
+	}
 	for _, key := range []string{"type", "componentType", "fieldType", "controlType", "widget"} {
 		if item[key] == nil {
 			continue

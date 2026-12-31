@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -59,9 +60,9 @@ func TestAuthorizationFlow(t *testing.T) {
 						status = 404
 					}
 				case "GET " + api.SealAuthorizePath:
-					status, location = 302, "https://example.invalid/login"
-					if tc.mode == "direct" {
-						location = "https://example.invalid/return?code=example%2B&state=fixture"
+					status, location = 302, api.SealBase+api.SealLoginPath
+					if calls == 6 && tc.mode != "missing code" || tc.mode == "direct" {
+						location = api.AttendanceRedirectURI + "?other=?code=wrong&code=example%2B&state=" + api.AttendanceState
 					}
 				case "GET " + api.SealLoginPath:
 					if tc.mode != "missing csrf" {
@@ -73,12 +74,7 @@ func TestAuthorizationFlow(t *testing.T) {
 						body = `{"code":401,"msg":"sentinel"}`
 					}
 				case "POST " + api.SealLoginPath:
-					status, location = 302, "https://example.invalid/next"
-				case "GET /next":
-					status, location = 302, "https://example.invalid/return?code=example%2B"
-					if tc.mode == "missing code" {
-						location = "https://example.invalid/return?ticket=sentinel"
-					}
+					status, location = 302, api.SealBase+api.SealAuthorizePath+"?client_id="+api.AttendanceClientID+"&redirect_uri="+url.QueryEscape(api.AttendanceRedirectURI)
 				default:
 					return nil, errors.New("意外请求")
 				}
@@ -88,11 +84,11 @@ func TestAuthorizationFlow(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Header: headers, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})
-			code, state, err := newSealLogin(&config.Config{}, "example-ticket").obtainOAuthCode(ctx)
+			code, state, err := newSealLogin(&config.Config{ClientID: api.AttendanceClientID}, "example-ticket").obtainOAuthCode(ctx)
 			if calls != tc.calls || code != tc.code || (err == nil) != (tc.code != "") || isTicketExpired(err) != tc.expired {
 				t.Fatalf("请求次数 %d，授权结果或错误分类异常 %v", calls, err)
 			}
-			if tc.mode == "direct" && state != "fixture" {
+			if tc.mode == "direct" && state != api.AttendanceState {
 				t.Fatal("应使用跳转返回的 state")
 			}
 			if tc.mode == "cancel" && !errors.Is(err, context.Canceled) {

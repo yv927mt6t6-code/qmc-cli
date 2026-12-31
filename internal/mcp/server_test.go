@@ -267,8 +267,8 @@ func TestReadOnlyModeRejectsContactRefresh(t *testing.T) {
 }
 
 func TestToolStatusIncludesProfileAndTodaySummary(t *testing.T) {
-	server := newTestServer(t, "QMC_ATTENDANCE_TOKEN=test-token\n"+
-		"QMC_ORG_ID=org-0001\nQMC_ORG_NAME=示例科技\nQMC_OWN_CONTACT_ID=contact-self\n")
+	server := newTestServer(t, "QMC_ATTENDANCE_TOKEN=header.eyJleHAiOjQxMDI0NDQ4MDAsImNsaWVudF9pZCI6ImtxZGtfYXBwIiwidXNlck5hbWUiOiIxMzgwMDAwMDAwMCIsImNvbXBhbnlJZCI6Im9yZy0wMDAxIn0.signature\nQMC_ORG_ID=org-0001\nQMC_ORG_NAME=示例科技\nQMC_OWN_CONTACT_ID=contact-self\n")
+	server.readOnly = true
 	server.stateFor = func(string) (map[string]any, error) {
 		return map[string]any{
 			"userInfo": map[string]any{"realname": "张三", "companyId": "org-0001", "departName": "接口技术部"},

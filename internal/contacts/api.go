@@ -314,3 +314,8 @@ func directoryID(v any) string {
 	}
 	return ""
 }
+
+// Matches 要求人员标识匹配。已知组织时也必须返回同一组织。
+func (d *UserDetail) Matches(id, org string) bool {
+	return d != nil && strings.TrimSpace(id) != "" && d.UserID == id && (org == "" || d.OrgID == org)
+}

@@ -330,7 +330,7 @@ func TestStaticPageGuardsCheckinAndSensitiveFields(t *testing.T) {
 	_, submit, found := strings.Cut(source, "async function submitCheckin()")
 	submit = strings.Split(submit, "function currentAttendanceMonth")[0]
 	guard := strings.Index(submit, `if(!state.preview||state.preview.placeName!==$('place').value)return`)
-	write := strings.Index(submit, `post('/api/checkin',{place,confirm:true})`)
+	write := strings.Index(submit, `post('/api/checkin',{place,confirm:true,previewId})`)
 	if !found || guard < 0 || write <= guard || strings.Count(source, "confirm:true") != 1 {
 		t.Fatal("仅可在核对当前预检地点并明确确认后提交一次")
 	}

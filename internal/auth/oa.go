@@ -5,14 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
+
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
 	"strings"
 	"time"
 )
 
-var ErrOAIdentity = errors.New("OA 凭据不适用于当前应用或账号，请检查 QMC_OA_TOKEN")
+var ErrOAIdentity = errors.New("登录凭据 JWT 与应用、账号或组织不匹配，请核对 QMC_OA_TOKEN、QMC_ATTENDANCE_TOKEN 并运行 qmc login")
 
 // oaLoginWithPassword 是个变量，测试里换成假的：登录链要联网，单元测试不许联网。
 var oaLoginWithPassword = loginByPasswordForOA
@@ -25,6 +25,9 @@ var oaLoginWithPassword = loginByPasswordForOA
 //   - 不碰考勤 token，不改考勤登录态，也不触发通讯录同步。
 func EnsureOAToken(ctx context.Context, cfg *config.Config) (string, error) {
 	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := CheckIdentity(cfg); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(cfg.OAToken) != "" {
@@ -62,6 +65,11 @@ func EnsureOAToken(ctx context.Context, cfg *config.Config) (string, error) {
 }
 
 func checkOAToken(raw string, cfg *config.Config, now int64) (string, bool, error) {
+	return checkToken(raw, cfg, api.OAClientID, now)
+}
+
+// 只做票面矛盾检测。授权仍由服务端决定。
+func checkToken(raw string, cfg *config.Config, clientID string, now int64) (string, bool, error) {
 	token := strings.TrimSpace(raw)
 	if len(token) >= 7 && strings.EqualFold(token[:7], "Bearer ") {
 		token = strings.TrimSpace(token[7:])
@@ -82,11 +90,11 @@ func checkOAToken(raw string, cfg *config.Config, now int64) (string, bool, erro
 	}
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.UseNumber()
-	if decoder.Decode(&claims) != nil || claims.ClientID != api.OAClientID {
+	if decoder.Decode(&claims) != nil || claims.ClientID != clientID {
 		return "", false, ErrOAIdentity
 	}
 	phone := strings.TrimSpace(cfg.Phone)
-	if strings.TrimSpace(claims.UserName) == "" || phone != "" && claims.UserName != phone {
+	if strings.TrimSpace(claims.UserName) == "" || phone != "" && claims.UserName != phone || phone == "" && clientID == api.OAClientID {
 		return "", false, ErrOAIdentity
 	}
 	var company string
@@ -103,7 +111,7 @@ func checkOAToken(raw string, cfg *config.Config, now int64) (string, bool, erro
 		return "", false, ErrOAIdentity
 	}
 	expiry, err := claims.Expiry.Int64()
-	if err != nil || expiry <= 0 || company != "" && cfg.OrgID != "" && company != cfg.OrgID {
+	if err != nil || expiry <= 0 || cfg.OrgID != "" && company != cfg.OrgID {
 		return "", false, ErrOAIdentity
 	}
 	return token, expiry <= now, nil
@@ -146,35 +154,4 @@ func oaAuthorizeCode(ctx context.Context, cfg *config.Config, ticket string) (st
 	login.redirectURI = api.OARedirectURI
 	login.http = api.NewNoRedirectHTTPClient(loginTimeout)
 	return login.obtainOAuthCode(ctx)
-}
-
-func (login *sealLogin) validOALocation(location, target string) bool {
-	if login.redirectURI != api.OARedirectURI {
-		return true
-	}
-	if target == api.SealBase+api.SealLoginPath && strings.HasPrefix(location, "/") {
-		location = api.SealBase + location
-	}
-	parsed, err := url.Parse(location)
-	if err != nil || parsed.User != nil || parsed.Fragment != "" || parsed.Scheme+"://"+parsed.Host+parsed.EscapedPath() != target {
-		return false
-	}
-	params, err := url.ParseQuery(parsed.RawQuery)
-	if err != nil || params.Has("state") && params.Get("state") != login.state {
-		return false
-	}
-	for _, key := range []string{"code", "state", "client_id", "redirect_uri"} {
-		if len(params[key]) > 1 {
-			return false
-		}
-	}
-	switch target {
-	case api.OARedirectURI:
-		return strings.TrimSpace(params.Get("code")) != ""
-	case api.SealBase + api.SealLoginPath:
-		return !params.Has("code")
-	case api.SealBase + api.SealAuthorizePath:
-		return params.Get("client_id") == login.clientID && params.Get("redirect_uri") == login.redirectURI
-	}
-	return false
 }

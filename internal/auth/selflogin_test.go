@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,11 @@ import (
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
 )
+
+func boundJWT(phone, org string) string {
+	payload := fmt.Sprintf(`{"exp":4102444800,"client_id":%q,"userName":%q,"companyId":%q}`, api.OAuthClientID, phone, org)
+	return "header." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".signature"
+}
 
 // loadSelfLoginEnv 建一份带账号的临时 .env。
 func loadSelfLoginEnv(t *testing.T) *config.Config {
@@ -34,7 +41,7 @@ func TestLoginAndSyncContactsWritesOwnContactID(t *testing.T) {
 	cfg := loadSelfLoginEnv(t)
 	originalLogin := loginWithPassword
 	loginWithPassword = func(context.Context, *config.Config, string, string) (string, string, error) {
-		return "ticket", "token", nil
+		return "ticket", boundJWT("13800000000", "org-1"), nil
 	}
 	t.Cleanup(func() { loginWithPassword = originalLogin })
 	originalOrg := fetchOrg
@@ -56,6 +63,12 @@ func TestLoginAndSyncContactsWritesOwnContactID(t *testing.T) {
 	if _, _, _, err := loginAndSyncContacts(t.Context(), cfg, false); err != nil {
 		t.Fatalf("登录链：%v", err)
 	}
+	if _, present := cfg.FileValue("QMC_OWN_CONTACT_ID"); present {
+		t.Fatal("提前写盘")
+	}
+	if err := cfg.SaveLogin(boundJWT(cfg.Phone, cfg.OrgID), true); err != nil {
+		t.Fatal(err)
+	}
 	value, _ := cfg.FileValue("QMC_OWN_CONTACT_ID")
 	if value != "9009" {
 		t.Fatalf("登录链该写回本人 id，实际 %q", value)
@@ -75,7 +88,7 @@ func TestLoginAndSyncContactsKeepsDifferentOwnContactID(t *testing.T) {
 	cfg := writeSelfEnv(t, "QMC_PHONE=13800000000\nQMC_PASSWORD=example\nQMC_ORG_ID=org-1\nQMC_OWN_CONTACT_ID=kept\n")
 	originalLogin := loginWithPassword
 	loginWithPassword = func(context.Context, *config.Config, string, string) (string, string, error) {
-		return "ticket", "token", nil
+		return "ticket", boundJWT("13800000000", "org-1"), nil
 	}
 	t.Cleanup(func() { loginWithPassword = originalLogin })
 	originalOrg := fetchOrg
@@ -107,7 +120,7 @@ func TestLoginAndSyncContactsKeepsSilentWhenSelfUnknown(t *testing.T) {
 	cfg := writeSelfEnv(t, "QMC_PHONE=13800000000\nQMC_PASSWORD=example\nQMC_ORG_ID=org-1\nQMC_OWN_CONTACT_ID=kept\n")
 	originalLogin := loginWithPassword
 	loginWithPassword = func(context.Context, *config.Config, string, string) (string, string, error) {
-		return "ticket", "token", nil
+		return "ticket", boundJWT("13800000000", "org-1"), nil
 	}
 	t.Cleanup(func() { loginWithPassword = originalLogin })
 	originalOrg := fetchOrg

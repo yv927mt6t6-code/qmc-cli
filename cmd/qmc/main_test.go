@@ -1034,3 +1034,29 @@ func TestAutoIsCompatNotMoved(t *testing.T) {
 		t.Errorf("qmc auto 该指向 qmc att auto，实际 %q", compatCommands["auto"])
 	}
 }
+
+// mcp-serve 的协议帧走标准输出，其余一律走标准错误：
+// 坏配置的报错也必须改道 stderr，不得污染 stdout（审查报告 16）。
+func TestMCPServeBrokenConfigKeepsStdoutClean(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, []byte("1 行不是键值对\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QMC_ENV_FILE", path)
+	t.Setenv("QMC_PROJECT_DIR", dir)
+	t.Setenv("QMC_LOG_DIR", filepath.Join(dir, "logs"))
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	var code int
+	stdout, stderr := captureBoth(t, func() { code = run([]string{"mcp-serve", "--read-only"}) })
+	if code != 1 {
+		t.Errorf("坏配置该返回 1，实际 %d", code)
+	}
+	if stdout != "" {
+		t.Errorf("坏配置的报错不许进 stdout：%q", stdout)
+	}
+	if !strings.Contains(stderr, "加载配置失败") {
+		t.Errorf("报错该落在 stderr：%q", stderr)
+	}
+}

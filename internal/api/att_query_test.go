@@ -149,42 +149,24 @@ func TestAttScalarTextKeepsLargeNumbersExact(t *testing.T) {
 	}
 }
 
-// 通用字段提取：标量脱敏、嵌套留占位、null 跳过、键升序。
-func TestAttGenericFields(t *testing.T) {
-	fields := attGenericFields(map[string]any{
-		"title":   "补卡申请 13800001111",
-		"id":      json.Number("1234567890123456789"),
-		"enabled": true,
-		"empty":   nil,
-		"nested":  map[string]any{"userId": "private-test-secret"},
-		"list":    []any{"private-test-secret"},
-	})
-	var keys []string
-	for _, field := range fields {
-		keys = append(keys, field.Key)
+func TestPrivateQueryFields(t *testing.T) {
+	obj := map[string]any{"pAssWord": "ab", "employeeId": "xyz", "realName": "张三", "accessToken\x1b": "A4", "secret": json.Number("1234567890123456789")}
+	reminders, err := ParseReminderConfig(map[string]any{"result": obj})
+	if err != nil || reminders.Hidden != len(obj) {
+		t.Fatal(reminders, err)
 	}
-	if strings.Join(keys, ",") != "enabled,id,list,nested,title" {
-		t.Fatalf("键应升序且跳过 null，实际 %v", keys)
+	apps, err := ParseApplications(map[string]any{"result": []any{obj}})
+	if err != nil || apps[0].Hidden != len(obj) {
+		t.Fatal(apps, err)
 	}
-	values := map[string]string{}
-	for _, field := range fields {
-		values[field.Key] = field.Value
-	}
-	if values["title"] != "补卡申请 138****1111" {
-		t.Errorf("手机号应打码：%q", values["title"])
-	}
-	if values["id"] != oaHidden || strings.Contains(values["id"], "e+") {
-		t.Errorf("19 位编号应整体隐藏且不出现浮点写法：%q", values["id"])
-	}
-	if values["enabled"] != "true" {
-		t.Errorf("布尔值应转成文本：%q", values["enabled"])
-	}
-	if values["nested"] != attUnverifiedStructure || values["list"] != attUnverifiedStructure {
-		t.Errorf("嵌套结构只该留占位：%q / %q", values["nested"], values["list"])
-	}
-	for _, field := range fields {
-		if strings.Contains(field.Value, "private-test-secret") {
-			t.Errorf("字段 %s 泄露了敏感内容", field.Key)
+	data, _ := json.Marshal([]any{apps, reminders})
+	for k := range obj {
+		if strings.Contains(string(data), k) {
+			t.Fatal("unknown key")
 		}
+	}
+	obj["nested"] = []any{map[string]any{"value": "ab"}}
+	if _, err := ParseApplications(map[string]any{"result": []any{"ok", obj}}); err == nil {
+		t.Fatal("nested")
 	}
 }

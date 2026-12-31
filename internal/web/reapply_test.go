@@ -21,7 +21,7 @@ type monthlyMock struct {
 	missing int
 }
 
-const reapplyToken = "header.eyJleHAiOjE3OTk5OTk5OTl9.signature"
+const reapplyToken = testToken
 const reapplyEnv = "QMC_PHONE=13800000000\n"
 
 func reapplyTokenConfig(t *testing.T) *config.Config {
@@ -82,7 +82,7 @@ func (mock *monthlyMock) SubmitMonthlyReapply(context.Context, string, api.Month
 
 func TestReapplyPreviewRequiresExistingValidToken(t *testing.T) {
 	created := false
-	server := NewServer(testConfig(t, "QMC_ATTENDANCE_TOKEN=header.eyJleHAiOjF9.signature\nQMC_PHONE=13800000000\n"), "test")
+	server := NewServer(testConfig(t, "QMC_ATTENDANCE_TOKEN="+expiredToken+"\nQMC_PHONE=13800000000\n"), "test")
 	server.now = func() time.Time { return time.Date(2026, 12, 23, 8, 20, 0, 0, time.Local) }
 	server.monthlyClient = func(*config.Config, string) flow.MonthlyClient {
 		created = true

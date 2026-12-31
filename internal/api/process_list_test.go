@@ -57,30 +57,17 @@ func TestFetchApplicationsEmptyList(t *testing.T) {
 	}
 }
 
-// 条目是对象时只做通用标量提取：键名照抄，值脱敏，19 位编号不经过 float64。
+// 条目是对象时只做通用标量提取：只报告数量。
 func TestFetchApplicationsObjectItems(t *testing.T) {
-	stub := &attQueryStub{body: `{"success":true,"result":[{"id":1234567890123456789,"title":"补卡申请","phone":"13800001111","node":{"name":"示例"}}]}`}
+	stub := &attQueryStub{body: `{"success":true,"result":[{"id":1234567890123456789,"title":"补卡申请","phone":"13800001111","employeeId":"AB"}]}`}
 	server := stub.start(t)
 	client := NewAttendanceClientForBase(server.URL, "", "token", time.Second)
 	items, err := client.FetchApplications(t.Context(), "2026-12-30")
 	if err != nil {
 		t.Fatalf("FetchApplications: %v", err)
 	}
-	if len(items) != 1 || items[0].Text != "" || len(items[0].Fields) != 4 {
-		t.Fatalf("对象条目应抽成字段：%+v", items)
-	}
-	values := map[string]string{}
-	for _, field := range items[0].Fields {
-		values[field.Key] = field.Value
-	}
-	if values["id"] != oaHidden {
-		t.Errorf("19 位编号应整体隐藏，实际 %q", values["id"])
-	}
-	if values["phone"] != "138****1111" || values["title"] != "补卡申请" {
-		t.Errorf("字段值不对：%v", values)
-	}
-	if values["node"] != attUnverifiedStructure {
-		t.Errorf("嵌套结构只该留占位：%q", values["node"])
+	if len(items) != 1 || items[0].Text != "" || items[0].Hidden != 4 {
+		t.Fatal(items)
 	}
 	encoded, err := json.Marshal(items[0])
 	if err != nil || strings.Contains(string(encoded), "e+") || strings.Contains(string(encoded), "1234567890123456789") {

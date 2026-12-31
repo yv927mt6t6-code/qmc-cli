@@ -171,7 +171,7 @@ func TestCheckinRefreshesConfigAndRejectsOverlap(t *testing.T) {
 }
 
 func TestRenewalReusesTokenForPendingRequests(t *testing.T) {
-	server := NewServer(testConfig(t, strings.Replace(testEnv, testToken, "expired", 1)), "test")
+	server := NewServer(testConfig(t, strings.Replace(testEnv, testToken, expiredToken, 1)), "test")
 	calls := 0
 	server.loginForToken = func(context.Context, *config.Config) (string, string, error) {
 		calls++
@@ -180,14 +180,14 @@ func TestRenewalReusesTokenForPendingRequests(t *testing.T) {
 	previous := server.cfg.Load()
 	for range 2 {
 		got, valid, _ := server.ensureToken(t.Context(), previous)
-		if !valid || got.Token != testToken || previous.Token != "expired" || calls != 1 {
+		if !valid || got.Token != testToken || previous.Token != expiredToken || calls != 1 {
 			t.Fatal("持有同一过期快照的请求应共享一次续期结果")
 		}
 	}
 }
 
 func TestFailedRenewalKeepsSnapshot(t *testing.T) {
-	initial := strings.Replace(testEnv, testToken, "expired", 1) + "QMC_ORG_ID=example-org\n"
+	initial := strings.Replace(testEnv, testToken, expiredToken, 1) + "QMC_ORG_ID=example-org\n"
 	server := NewServer(testConfig(t, initial), "test")
 	server.loginForToken = func(_ context.Context, candidate *config.Config) (string, string, error) {
 		candidate.OrgID = "other-org"

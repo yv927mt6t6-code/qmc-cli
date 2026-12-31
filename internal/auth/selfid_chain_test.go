@@ -37,7 +37,7 @@ func TestLoginSelfWriterAccountSwitchClearsThenWrites(t *testing.T) {
 	if _, err := LoginSelfWriter(t.Context(), &candidate, "ticket", false); err != nil {
 		t.Fatalf("新账号首次写入：%v", err)
 	}
-	if value, _ := candidate.FileValue("QMC_OWN_CONTACT_ID"); value != "7007" {
+	if value := candidate.OwnContactID; value != "7007" {
 		t.Fatalf("新账号该写新值，实际 %q", value)
 	}
 	if _, err := os.Stat(candidate.EnvFile); err != nil {

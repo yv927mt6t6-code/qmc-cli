@@ -47,9 +47,9 @@ func stubAttQueryEntry(t *testing.T, reader *fakeAttQueryEntry) {
 // 三个入口都要真的走到各自的业务入口：路径、参数与脱敏输出。
 func TestRunAttQueryCommands(t *testing.T) {
 	emptyEnv(t)
-	remaining := 2
+
 	reader := &fakeAttQueryEntry{
-		limits: api.ReapplyLimits{LimitTimes: 3, RecheckTimes: 1, Remaining: &remaining},
+		limits: api.ReapplyLimits{LimitTimes: 3, RecheckTimes: 1},
 		items:  []api.AttApplication{{Text: "补卡申请 上班卡 审批中 138****1111"}},
 		reminder: api.ReminderConfig{
 			WorkReminderTime: "08:30", WorkReminderTimeDesc: "上班前 10 分钟",
@@ -61,7 +61,7 @@ func TestRunAttQueryCommands(t *testing.T) {
 			t.Fatalf("reapply-limits code = %d", code)
 		}
 	})
-	if !strings.Contains(stdout, "上限：3 次") || !strings.Contains(stdout, "剩余：2 次") || stderr != "" {
+	if !strings.Contains(stdout, "limitTimes: 3") || !strings.Contains(stdout, "recheckTimes: 1") || stderr != "" {
 		t.Fatalf("reapply-limits 输出错误：stdout=%q stderr=%q", stdout, stderr)
 	}
 

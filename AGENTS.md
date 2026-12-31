@@ -25,20 +25,20 @@
 - 后端按平台自动选，四个后端共用一套子命令（install / uninstall / status / print）：
   macOS → launchd，Linux → systemd 用户级 timer（没有 systemd 就退回 crontab），
   Windows → 任务计划程序，其它 POSIX → crontab。用 `schedule.BackendName()` 拿本机后端名。
-- launchd 配置在 `com.qmc.auto-sign.plist`，安装到 `~/Library/LaunchAgents/`；
-  systemd 单元在 `~/.config/systemd/user/qmc-auto-sign.{service,timer}`；
-  crontab 里本工具的任务被 `# >>> qmc-auto-sign >>>` / `# <<< qmc-auto-sign <<<` 包着，装卸只动这一段。
+- launchd 配置在 `com.qmc.cli.plist`，安装到 `~/Library/LaunchAgents/`；
+  systemd 单元在 `~/.config/systemd/user/qmc-cli.{service,timer}`；
+  crontab 里本工具的任务被 `# >>> qmc-cli >>>` / `# <<< qmc-cli <<<` 包着，装卸只动这一段。
 - **改任务标识时要把旧标识清掉**：`internal/schedule/legacy.go` 记着改名前的旧标识，
   装卸时会顺手卸载并删除它们。新旧两个任务同时挂着的话，一天会打两次卡。
   旧标识带个人前缀，所以 launchd 那份只记结尾（`legacyLabelSuffixes`），
   按模式去认旧任务；Windows 那份靠列任务名再按结尾挑。
 - **标识只有一处定义**：在 `internal/taskid`（`Label` / `Short` / `LogDirName`）。
   launchd 任务名、Windows 任务名、systemd unit 名、crontab 块标记、
-  日志目录 `~/.com.qmc.auto-sign` 都从它来，别处不要另抄一份。
+  日志目录 `~/.com.qmc.cli` 都从它来，别处不要另抄一份。
 - 改动触发时刻后要重新加载：launchd 用 `launchctl bootout` + `bootstrap`，
   systemd 用 `systemctl --user daemon-reload` + `enable --now`，
   或者直接重跑 `qmc schedule install`（各后端都会先卸载再装）。
-- 触发时刻填的是**唤醒时刻**，实际签到时间由 `internal/workday` 的 `Plan()` 在随机窗口内决定。唤醒时刻可以比窗口起点早（当前上班 08:15 唤醒 / 08:18–08:25 随机），但提前量不能超过 `WINDOW_LEAD_SECONDS`（默认 600 秒）。超了会被当成「不是这一轮」而立即执行，随机延迟失效。
+- 触发时刻填的是**唤醒时刻**，实际签到时间由 `internal/workday` 的 `Plan()` 在随机窗口内决定。唤醒时刻可以比窗口起点早（当前上班 08:15 唤醒 / 08:05–08:20 随机），但提前量不能超过 `WINDOW_LEAD_SECONDS`（默认 600 秒）。超了会被当成「不是这一轮」而立即执行，随机延迟失效。
 - 窗口常量写在 `.env`，改窗口无需重载定时任务。
 - plist 有三份需保持一致：工作区（版本源）、`~/Library/LaunchAgents/`（生效）、部署目录
   （`make install` 的 `DEPLOY_DIR`，默认 `$(HOME)/Projects/python/test`）。
@@ -148,7 +148,7 @@
 - 改到平台专属代码，再跑一遍交叉编译：`GOOS=linux go build ./... && GOOS=windows go build ./...`。
   Linux 的 cron 后端可以在容器里真跑：`docker run --rm alpine:3.20 sh -c '...'`
   （Alpine 自带 busybox crontab）。systemd 的 unit 文件用 `systemd-analyze verify` 校验语法。
-- 改完构建相关的东西，跑一次 `make size-check`：二进制超过 `MAX_SIZE`（默认 7.0 MB）会直接失败；
+- 改完构建相关的东西，跑一次 `make size-check`：二进制超过 `MAX_SIZE`（arm64 默认 12 MB，amd64 用 `MAX_SIZE_AMD64` 默认 14 MB）会直接失败；
   Makefile 默认带 `GOEXPERIMENT=nojsonv2`（`encoding/json` 换回 v1 实现，省 400 多 KB）。
 - **CI 在 `.github/workflows/build.yml`**：交叉编译 darwin / linux / windows × amd64 / arm64
   六个平台，每个平台一个 artifact，打 `v*` 标签时额外发 GitHub Release。

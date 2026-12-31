@@ -168,7 +168,7 @@ func (s *Server) fetchPhone(w http.ResponseWriter, r *http.Request, cfg *config.
 		writeError(w, http.StatusForbidden, "联系人详情不完整，无法核对身份")
 		return ""
 	}
-	if detail.UserID != req.ID || detail.OrgID != cfg.OrgID {
+	if !detail.Matches(req.ID, cfg.OrgID) {
 		writeError(w, http.StatusForbidden, "联系人详情与当前通讯录不匹配")
 		return ""
 	}

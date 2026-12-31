@@ -91,13 +91,13 @@ func analysisToken(cfg *config.Config, options Options) (string, int, bool) {
 // printJSONResult 输出机器结果：写出失败按普通错误返回非零，不再回退到 Go 值打印。
 func printJSONResult(options Options, value any) int {
 	if err := printJSON(value); err != nil {
-		return analysisProblem(options, "JSON 写出失败", 1)
+		return 1
 	}
 	return 0
 }
 
 func analysisProblem(options Options, message string, code int) int {
-	if options.JSONOut || options.Format == "json" {
+	if options.JSONOut || options.Format == "json" || options.Format == "csv" {
 		fmt.Fprintln(os.Stderr, message)
 	} else {
 		fmt.Println(message)
@@ -254,11 +254,8 @@ func calendarColor(options Options) bool {
 
 // RunExport 导出逐场次考勤记录（CSV 或 JSON），只含考勤必需字段。
 func RunExport(cfg *config.Config, options Options) int {
-	if strings.EqualFold(strings.TrimSpace(options.Format), "json") {
-		// --format json 的标准输出只装 JSON：过程日志一律走标准错误。
-		log.SetOutput(os.Stderr)
-		defer log.SetOutput(nil)
-	}
+	log.SetOutput(os.Stderr)
+	defer log.SetOutput(nil)
 	now := CensusMonthOf()
 	format := strings.ToLower(strings.TrimSpace(options.Format))
 	if format == "" {

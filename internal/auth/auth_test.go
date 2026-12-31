@@ -83,10 +83,10 @@ func TestHasTokenAndCredential(t *testing.T) {
 	}
 }
 
-// 造一个只带 exp 的 JWT，够 TokenIsValid 判断有效期用。
+// 造一个带应用与身份 的 JWT，够 TokenIsValid 判断有效期用。
 func makeJWT(t *testing.T, exp int64) string {
 	t.Helper()
-	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"exp":` + strconv.FormatInt(exp, 10) + `}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"client_id":"kqdk_app","userName":"13800000000","exp":` + strconv.FormatInt(exp, 10) + `}`))
 	return "eyJhbGciOiJIUzI1NiJ9." + payload + ".c2ln"
 }
 
@@ -174,37 +174,6 @@ func TestJWTExpiryAcceptsStringExp(t *testing.T) {
 	}
 }
 
-// 服务端/网络临时故障的特征串才当「服务不可用」，
-// token 无效这种业务错误不能算进去，否则会白等一轮。
-func TestIsServiceOutage(t *testing.T) {
-	for _, reason := range []string{
-		"HTTP 503 Service Temporarily Unavailable",
-		"connection refused",
-		"connection reset by peer",
-		"unexpected EOF",
-		"Client.Timeout exceeded",
-		"proxyconnect tcp: dial tcp: i/o timeout",
-		"no such host",
-		"network is unreachable",
-		"Mismatched hr",
-	} {
-		if !isServiceOutage(reason) {
-			t.Errorf("%q 该算服务不可用", reason)
-		}
-	}
-
-	for _, reason := range []string{
-		"token 已过期",
-		"接口探测失败: 403 Forbidden",
-		"换取考勤 token 失败: 用户名或密码错误",
-		"",
-	} {
-		if isServiceOutage(reason) {
-			t.Errorf("%q 不该算服务不可用", reason)
-		}
-	}
-}
-
 func TestLoginCancellationStopsBeforeSync(t *testing.T) {
 	originalLogin, originalOrg, originalSync := loginWithPassword, fetchOrg, contactsSync
 	t.Cleanup(func() { loginWithPassword, fetchOrg, contactsSync = originalLogin, originalOrg, originalSync })
@@ -224,7 +193,7 @@ func TestLoginCancellationStopsBeforeSync(t *testing.T) {
 			}
 			loginWithPassword = func(got context.Context, cfg *config.Config, phone, password string) (string, string, error) {
 				visit(got, "password")
-				return "ticket", "example", nil
+				return "ticket", boundJWT("example", "example-org"), nil
 			}
 			fetchOrg = func(got context.Context, cfg *config.Config, ticket string) (api.OrgInfo, error) {
 				visit(got, "organization")
@@ -253,9 +222,9 @@ func TestRenewalPasswordFailurePreservesExistingToken(t *testing.T) {
 	if token, err := EnsureToken(cfg, false); token != "" || !errors.Is(err, ErrWrongPassword) {
 		t.Fatal("缺少旧凭据时应透传密码错误")
 	}
-	cfg.Token = "example-expired"
-	if token, err := EnsureToken(cfg, false); token != cfg.Token || err != nil {
-		t.Fatal("续期失败时旧凭据应保留")
+	cfg.Token = oaJWT(api.OAuthClientID, cfg.Phone, 1)
+	if token, err := EnsureToken(cfg, false); token != "" || !errors.Is(err, ErrWrongPassword) {
+		t.Fatal("续期失败时禁止回退过期凭据")
 	}
 }
 
@@ -268,7 +237,7 @@ func TestTokenOnlyCannotRenewOrChangeAccount(t *testing.T) {
 	}
 	cfg := &config.Config{Token: "example-invalid-token"}
 	before := cfg.AccountKey()
-	if token, err := EnsureToken(cfg, false); err != nil || token != "example-invalid-token" || cfg.AccountKey() != before {
+	if token, err := EnsureToken(cfg, false); err == nil || token != "" || cfg.AccountKey() != before {
 		t.Fatalf("纯 token 回退造成身份变化 %v", err)
 	}
 }

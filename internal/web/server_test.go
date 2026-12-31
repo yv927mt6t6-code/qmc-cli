@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,12 +21,14 @@ import (
 )
 
 type fakeCheckinClient struct {
+	before    map[string]any
 	submitErr error
 	submits   int
 	queries   int
 }
 
 func (f *fakeCheckinClient) PickVerifiedLocation(ctx context.Context, state map[string]any, ratio float64, placeName string, jitter bool, tries int, expectShift int) (api.PickedLocation, error) {
+	f.before = state
 	return api.PickedLocation{
 		Lng:    121.4,
 		Lat:    30.9,
@@ -44,6 +47,9 @@ func (f *fakeCheckinClient) SubmitClock(ctx context.Context, lng, lat float64, c
 
 func (f *fakeCheckinClient) QueryClock(context.Context) (map[string]any, error) {
 	f.queries++
+	if f.before != nil {
+		return map[string]any{"result": f.before}, nil
+	}
 	return map[string]any{}, nil
 }
 
@@ -140,7 +146,8 @@ func postJSON(t *testing.T, url, body string) (int, string) {
 	return response.StatusCode, string(payload)
 }
 
-const testToken = "eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjQxMDI0NDQ4MDB9.c2ln"
+const testToken = "header.eyJjbGllbnRfaWQiOiAia3Fka19hcHAiLCAidXNlck5hbWUiOiAiMTM4MDAwMDAwMDAiLCAiY29tcGFueUlkIjogImV4YW1wbGUtb3JnIiwgImV4cCI6IDQxMDI0NDQ4MDB9.signature"
+const expiredToken = "header.eyJjbGllbnRfaWQiOiAia3Fka19hcHAiLCAidXNlck5hbWUiOiAiMTM4MDAwMDAwMDAiLCAiY29tcGFueUlkIjogImV4YW1wbGUtb3JnIiwgImV4cCI6IDF9.signature"
 const testEnv = "QMC_ATTENDANCE_TOKEN=" + testToken + "\n" +
 	"QMC_PHONE=13800000000\n" +
 	"QMC_PASSWORD=" + "测试" + "专用" + "密码\n"
@@ -211,7 +218,7 @@ func TestCheckinPreviewRendersFallbacks(t *testing.T) {
 
 func TestConfirmedCheckinSubmitsAndReviews(t *testing.T) {
 	server, client := testServer(t, testEnv)
-	code, body := postJSON(t, server.URL+"/api/checkin", `{"place":"示例园区","confirm":true}`)
+	code, body := postJSON(t, server.URL+"/api/checkin", confirmBody(t, server.URL))
 	if code != http.StatusOK {
 		t.Fatalf("确认提交该返回 200，实际 %d：%s", code, body)
 	}
@@ -231,21 +238,21 @@ func TestWebManualCheckinNotifications(t *testing.T) {
 		t.Fatalf("预检不该发通知：%d / %s / %d", code, body, len(*sent))
 	}
 
-	code, body = postJSON(t, server.URL+"/api/checkin", `{"place":"示例园区","confirm":true}`)
+	code, body = postJSON(t, server.URL+"/api/checkin", confirmBody(t, server.URL))
 	if code != http.StatusOK || client.submits != 1 || len(*sent) != 1 {
 		t.Fatalf("确认提交该发一条通知：%d / %s / %d", code, body, len(*sent))
 	}
-	if (*sent)[0].Title != "✅ 量子密信上班卡签到成功" {
+	if (*sent)[0].Title != "⚠️ 签到已受理，待复核" {
 		t.Fatalf("成功通知标题不对：%+v", (*sent)[0])
 	}
 
 	*sent = nil
 	client.submitErr = errors.New("示例提交失败")
-	code, _ = postJSON(t, server.URL+"/api/checkin", `{"place":"示例园区","confirm":true}`)
-	if code != http.StatusUnprocessableEntity || len(*sent) != 1 {
+	code, _ = postJSON(t, server.URL+"/api/checkin", confirmBody(t, server.URL))
+	if code != http.StatusBadGateway || len(*sent) != 1 {
 		t.Fatalf("确认失败该发一条通知：%d / %d", code, len(*sent))
 	}
-	if (*sent)[0].Title != "❌ 量子密信手动签到失败" || !strings.Contains(RenderForTest((*sent)[0]), "示例提交失败") {
+	if (*sent)[0].Title != "⚠️ 签到受理状态未知" || strings.Contains(RenderForTest((*sent)[0]), "示例提交失败") {
 		t.Fatalf("失败通知内容不对：%+v", (*sent)[0])
 	}
 }
@@ -369,14 +376,14 @@ func TestStatusUsesOrgNameForCompanyFallback(t *testing.T) {
 }
 
 func TestStatusIncludesProfileIDsAndTodaySummary(t *testing.T) {
-	server, _ := testServer(t, testEnv+"\nQMC_ORG_ID=org-0001\nQMC_ORG_NAME=示例科技\n")
+	server, _ := testServer(t, testEnv+"\nQMC_ORG_ID=example-org\nQMC_ORG_NAME=示例科技\n")
 	code, body := get(t, server.URL+"/api/status")
 	if code != http.StatusOK {
 		t.Fatalf("状态读取该返回 200，实际 %d：%s", code, body)
 	}
 	for _, want := range []string{
 		`"company":"示例科技"`,
-		`"company_id":"org-0001"`,
+		`"company_id":"example-org"`,
 		`"depart_id":""`,
 		`"today_summary"`,
 		`"need_checkin":false`,
@@ -474,7 +481,7 @@ func TestCanceledRequestStopsState(t *testing.T) {
 }
 
 func TestCanceledRenewalSkipsQueue(t *testing.T) {
-	initial := strings.Replace(testEnv, testToken, "expired", 1)
+	initial := strings.Replace(testEnv, testToken, expiredToken, 1)
 	server := NewServer(testConfig(t, initial), "test")
 	server.renewing <- struct{}{}
 	defer func() { <-server.renewing }()
@@ -492,5 +499,63 @@ func TestCanceledRenewalSkipsQueue(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("已取消的续期不应等待其他请求")
+	}
+}
+
+func confirmBody(t *testing.T, base string) string {
+	t.Helper()
+	code, body := postJSON(t, base+"/api/checkin", `{"place":"示例园区"}`)
+	var data struct {
+		PreviewID string `json:"previewId"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &data) != nil || data.PreviewID == "" {
+		t.Fatal(code, body)
+	}
+	return `{"place":"示例园区","confirm":true,"previewId":"` + data.PreviewID + `"}`
+}
+func TestPreviewSingleUse(t *testing.T) {
+	s, client := testServer(t, testEnv)
+	body := confirmBody(t, s.URL)
+	for i, want := range []int{200, 409} {
+		if status, _ := postJSON(t, s.URL+"/api/checkin", body); status != want || client.submits != 1 {
+			t.Fatal(i, status, client.submits)
+		}
+	}
+}
+
+// 并发双 confirm 只许提交一次：同一个 previewId 被两个请求同时拿走时，
+// 后到的必须在锁里发现标记已被清空，落到 409，绝不能都提交。
+func TestConcurrentConfirmSingleSubmit(t *testing.T) {
+	s, client := testServer(t, testEnv)
+	body := confirmBody(t, s.URL)
+	const workers = 8
+	codes := make([]int, workers)
+	var start, done sync.WaitGroup
+	start.Add(1)
+	done.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(i int) {
+			defer done.Done()
+			start.Wait()
+			codes[i], _ = postJSON(t, s.URL+"/api/checkin", body)
+		}(i)
+	}
+	start.Done()
+	done.Wait()
+	successes := 0
+	for i, status := range codes {
+		if status == 200 {
+			successes++
+			continue
+		}
+		if status != 409 {
+			t.Fatalf("第 %d 个 confirm 该是 200 或 409，实际 %d", i, status)
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("并发双 confirm 只许一个成功，实际 %d 个 200：%v", successes, codes)
+	}
+	if client.submits != 1 {
+		t.Fatalf("并发双 confirm 只许提交一次，实际 %d 次", client.submits)
 	}
 }

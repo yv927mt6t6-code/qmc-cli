@@ -141,29 +141,7 @@ func (c *OAClient) post(ctx context.Context, path string, payload map[string]any
 }
 
 func (client *OAClient) send(ctx context.Context, path string, payload map[string]any, referer, token string) (map[string]any, error) {
-	aesKey, rawBody, headers, err := encryptEnvelope(payload, referer, token)
-	if err != nil {
-		return nil, errors.New("OA 请求准备失败")
-	}
-	base := client.base
-	if base == "" {
-		base = OAAPIBase
-	}
-	status, _, data, err := client.http.DoNoRedirect(ctx, http.MethodPost, base+path, headers, nil, rawBody)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, errors.New("OA 网络请求失败")
-	}
-	if status != http.StatusOK {
-		return nil, &OAError{code: status}
-	}
-	result, err := decryptBodyNumbers(strings.TrimSpace(string(data)), aesKey)
-	if err != nil {
-		return nil, ErrOAResponse
-	}
-	return result, nil
+	return queryEnvelope(ctx, client.http, client.base, path, payload, referer, token, true)
 }
 
 var ErrOAResponse = errors.New("OA 响应格式错误或数据不完整")
@@ -257,6 +235,20 @@ func (c *OAClient) ListTasks(ctx context.Context, kind OAListKind, page, size in
 	if err != nil {
 		return nil, err
 	}
+	result, err := oaObject(envelope)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"pageNo", "current", "currentPage", "pageNum"} {
+		if v, present := result[key]; present {
+			if n, ok := attInt(v); !ok || n != page {
+				return nil, ErrOAResponse
+			}
+		}
+	}
+	if records, _ := result["records"].([]any); len(records) > size {
+		return nil, ErrOAResponse
+	}
 	return ParseOATaskRecords(envelope)
 }
 
@@ -292,6 +284,17 @@ func (c *OAClient) ActionRecords(ctx context.Context, processInstanceID string) 
 	})
 	if err != nil {
 		return nil, err
+	}
+	result, err := oaObject(envelope)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"processInstanceId", "procInstId"} {
+		if v, present := result[key]; present {
+			if id, ok := oaID(v); !ok || id != processInstanceID {
+				return nil, ErrOAResponse
+			}
+		}
 	}
 	return ParseOAActionRecords(envelope)
 }
@@ -381,9 +384,9 @@ func ParseOATaskRecords(envelope map[string]any) ([]OATaskRecord, error) {
 		}
 		items = append(items, OATaskRecord{
 			Title:             title,
-			LaunchTime:        display(record["launchTime"]),
+			LaunchTime:        oaText(record["launchTime"]),
 			InitiatorRealName: oaPerson(record["initiatorRealName"]),
-			ApproveResult:     display(record["approveResult"]),
+			ApproveResult:     oaText(record["approveResult"]),
 			ApproveResultDesc: display(record["approveResultDesc"]),
 			FormModelCode:     modelCode,
 			FormInstID:        formID,
@@ -442,8 +445,8 @@ func ParseOADetail(envelope map[string]any) (*OADetail, error) {
 	detail := &OADetail{
 		FormInstID:        formID,
 		Title:             display(result["title"]),
-		InitiationTime:    display(result["initiationTime"]),
-		ApproveResult:     display(result["approveResult"]),
+		InitiationTime:    oaText(result["initiationTime"]),
+		ApproveResult:     oaText(result["approveResult"]),
 		ApproveResultDesc: display(result["approveResultDesc"]),
 		Fields:            display.fields(data, oaFieldLabels(assembly)),
 	}
@@ -555,12 +558,12 @@ func ParseOAActionRecords(envelope map[string]any) (*OAActionRecords, error) {
 		entry := OANode{
 			NodeName:     display(node["nodeName"]),
 			NodeType:     display(node["nodeType"]),
-			Status:       display(node["nodeStauts"]),
+			Status:       oaText(node["nodeStauts"]),
 			StatusDesc:   display(node["nodeStautsDesc"]),
 			Operators:    operators,
 			Opinion:      display(node["opinion"]),
 			Remark:       display(node["remark"]),
-			ApprovalTime: display(node["approvalTime"]),
+			ApprovalTime: oaText(node["approvalTime"]),
 		}
 		if entry.NodeName == "" && entry.NodeType == "" && entry.Status == "" && entry.StatusDesc == "" {
 			return nil, ErrOAResponse

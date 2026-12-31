@@ -490,8 +490,8 @@ func TestOARecursiveProjection(test *testing.T) {
 		"duration":  map[string]any{"label": "附件", "value": sensitive},
 		"hours":     map[string]any{"type": "userPicker", "text": sensitive},
 		"startDate": map[string]any{"value": "/download/" + sensitive},
-		"reason": []any{map[string]any{
-			"userId": sensitive, "value": long, "password": sensitive, "avatar": sensitive,
+		"reason": []any{long, map[string]any{
+			"userId": sensitive, "value": sensitive, "password": sensitive, "avatar": sensitive,
 			"text": "+8613800001111", "extra": map[string]any{"value": sensitive},
 		}},
 		"remark": "https://example.invalid/download?ticket=" + sensitive,

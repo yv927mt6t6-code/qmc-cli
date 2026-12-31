@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"qmc-attendance/internal/api"
 	"strconv"
 	"strings"
@@ -52,14 +53,14 @@ var AllowedKeys = []KeySpec{
 	{Key: "QMC_OWN_CONTACT_ID", Group: "账号与登录", Description: "本人联系人 id，补号时使用；登录同步后自动写入", Secret: true},
 	{Key: "QMC_ORG_ID", Group: "账号与登录", Description: "当前组织 id，qmc login 会自动写入"},
 	{Key: "QMC_ORG_NAME", Group: "账号与登录", Description: "当前组织名称，qmc login 会自动写入"},
-	{Key: "QMC_ATTENDANCE_REFERER", Group: "账号与登录", Description: "请求头里的 referer，一般不用改"},
+	{Key: "QMC_ATTENDANCE_REFERER", Group: "账号与登录", Description: "请求头里的 referer，一般不用改", Secret: true},
 
 	{Key: "QMC_PLACE_NAME", Group: "签到点与坐标", Description: "默认签到用的考勤点名称"},
 	{Key: "QMC_LOCATION_JITTER", Group: "签到点与坐标", Description: "是否在考勤点半径内随机取坐标", Kind: KindBool, Default: DefaultLocationJitter},
 	{Key: "QMC_LOCATION_JITTER_RATIO", Group: "签到点与坐标", Description: "随机偏移占半径的比例", Kind: KindFloat, Default: DefaultJitterRatio},
 
 	{Key: "TELEGRAM_BOT_TOKEN", Group: "通知", Description: "Telegram Bot token", Secret: true},
-	{Key: "TELEGRAM_CHAT_ID", Group: "通知", Description: "Telegram 会话 id"},
+	{Key: "TELEGRAM_CHAT_ID", Group: "通知", Description: "Telegram 会话 id", Secret: true},
 	{Key: "NOTIFY_CHANNEL", Group: "通知", Description: "用哪个通知渠道：telegram / feishu / dingtalk", Kind: KindEnum, Choices: NotifyChannels, Default: DefaultNotifyChannel},
 	{Key: "FEISHU_WEBHOOK_URL", Group: "通知", Description: "飞书自定义机器人 webhook 地址", Secret: true},
 	{Key: "FEISHU_SECRET", Group: "通知", Description: "飞书机器人签名密钥，留空不签名", Secret: true},
@@ -133,20 +134,30 @@ func (s KeySpec) ValidateValue(value string) error {
 			return fmt.Errorf("只能是 1/0、true/false、yes/no、on/off")
 		}
 	case KindInt:
-		if _, err := strconv.Atoi(value); err != nil {
+		n, err := strconv.Atoi(value)
+		if s.Key == "MORNING_SLOT_END_HOUR" && (n < 1 || n > 23) {
+			return fmt.Errorf("小时应在 1 到 23 之间")
+		}
+		if s.Key == "WINDOW_LEAD_SECONDS" && (n < 0 || n >= 86400) {
+			return fmt.Errorf("提前量须在一天内")
+		}
+		if err != nil {
 			return fmt.Errorf("必须是整数")
 		}
 	case KindFloat:
-		if _, err := strconv.ParseFloat(value, 64); err != nil {
-			return fmt.Errorf("必须是数字")
+		if n, err := strconv.ParseFloat(value, 64); err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > 1 {
+			return fmt.Errorf("必须是 0 到 1 的有限数")
 		}
 	case KindTime:
 		if !isClockValue(value) {
 			return fmt.Errorf("必须是「时:分」形式，例如 08:30")
 		}
 	case KindTimeList:
+		if strings.Count(value, ",") != 1 {
+			return fmt.Errorf("请填写上班和下班两个触发时刻")
+		}
 		for _, item := range strings.Split(value, ",") {
-			if !isClockValue(strings.TrimSpace(item)) {
+			if _, err := time.Parse("15:04", strings.TrimSpace(item)); err != nil {
 				return fmt.Errorf("每一项都必须是「时:分」形式，用逗号分隔，例如 08:15,19:20")
 			}
 		}

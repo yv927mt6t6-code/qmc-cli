@@ -184,15 +184,15 @@ func TestResolvePhoneNumberPersistsFirstCompleteField(t *testing.T) {
 		t.Fatalf("关闭 SQLite 失败: %v", err)
 	}
 
-	phone, err := ResolvePhoneNumber(&UserDetail{Phone: "13800000001", PhoneNumber: "13900000001"}, "contact-1", envFile)
+	phone, err := ResolvePhoneNumber(&UserDetail{UserID: "contact-1", Phone: "13800000001", PhoneNumber: "13900000001"}, "contact-1", envFile)
 	if err != nil || phone != "13800000001" {
 		t.Fatalf("phone 字段应优先: phone=%q err=%v", phone, err)
 	}
-	phone, err = ResolvePhoneNumber(&UserDetail{PhoneNumber: "13900000002"}, "contact-1", envFile)
+	phone, err = ResolvePhoneNumber(&UserDetail{UserID: "contact-1", PhoneNumber: "13900000002"}, "contact-1", envFile)
 	if err != nil || phone != "13900000002" {
 		t.Fatalf("phoneNumber 字段应兜底: phone=%q err=%v", phone, err)
 	}
-	phone, err = ResolvePhoneNumber(&UserDetail{HidePhone: "138****0001"}, "contact-1", envFile)
+	phone, err = ResolvePhoneNumber(&UserDetail{UserID: "contact-1", HidePhone: "138****0001"}, "contact-1", envFile)
 	if err != nil || phone != "" {
 		t.Fatalf("脱敏字段不应落库: phone=%q err=%v", phone, err)
 	}
@@ -274,7 +274,7 @@ func TestPhoneBackfillSkipsKnownNumbersAndThrottles(t *testing.T) {
 	requested := []string{}
 	backfill, err := OpenPhoneBackfillSync(cfg, time.Millisecond, func(contactID string) (*UserDetail, error) {
 		requested = append(requested, contactID)
-		return &UserDetail{Phone: "1370000000" + contactID[len(contactID)-1:]}, nil
+		return &UserDetail{UserID: contactID, OrgID: cfg.OrgID, Phone: "1370000000" + contactID[len(contactID)-1:]}, nil
 	})
 	if err != nil {
 		t.Fatalf("准备批量补齐失败: %v", err)
@@ -414,7 +414,7 @@ func TestFillMissingPhonesReusesAccountStore(t *testing.T) {
 			case "missing":
 				return nil, errors.New("示例失败")
 			case "last":
-				return &UserDetail{UserID: id, PhoneNumber: "13800000004"}, nil
+				return &UserDetail{UserID: id, OrgID: snapshot.OrgID, PhoneNumber: "13800000004"}, nil
 			}
 			return &UserDetail{UserID: id, OrgID: snapshot.OrgID, Phone: "13800000005"}, nil
 		}, nil

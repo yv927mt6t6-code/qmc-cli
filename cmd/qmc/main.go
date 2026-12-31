@@ -111,6 +111,10 @@ func run(args []string) int {
 		command, input = resolved, rest
 	}
 
+	if command == "mcp-serve" || command == "att export" {
+		log.SetOutput(os.Stderr)
+		defer log.SetOutput(nil)
+	}
 	state, slotQuery := slotStates[command]
 	oaQuery := strings.HasPrefix(command, "oa ")
 	attQuery := attQueryCommands[command]
@@ -138,7 +142,7 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, "补卡参数错误，未提交")
 			return 2
 		}
-		if slotQuery || oaQuery {
+		if slotQuery || oaQuery || attQuery {
 			fmt.Fprintf(os.Stderr, "参数错误，请查看 qmc %s --help\n", command)
 			return 2
 		}
@@ -204,7 +208,7 @@ func run(args []string) int {
 			fmt.Fprintf(os.Stderr, "加载配置失败: %v\n", err)
 			return 1
 		}
-		fmt.Printf("加载配置失败: %v\n", err)
+		fmt.Fprintf(os.Stderr, "加载配置失败: %v\n", err)
 		return 1
 	}
 
@@ -434,7 +438,7 @@ func usageTo(writer io.Writer) {
   qmc att export      导出逐场次考勤记录（--format csv|json，只含考勤必需字段）
   qmc att status      查今天的签到记录
   qmc att list        列出可签到的考勤点
-  qmc att reapply-limits   查补卡次数上限与已用次数（只读，不发起申请）
+  qmc att reapply-limits   查补卡次数原始字段，口径未核实（只读，不发起申请）
   qmc att applications --date 2026-12-30   查当天已提交的申请（只读，不提交、不审批）
   qmc att reminder-config  查打卡提醒配置（只读，不改提醒设置）
   qmc contacts         看联系人部门树（--dept 看某个部门，--search 搜人，--lookup-phone 按手机号精确反查）
@@ -500,7 +504,7 @@ func attUsageTo(writer io.Writer) {
   qmc att calendar   月历与状态图例（--month、--no-color、--json）
   qmc att export     导出 CSV / JSON（--month、--days、--week、--year、--format）
   qmc att request    补卡申请（月度联网预检与申请、单日离线演练）
-  qmc att reapply-limits   查补卡次数上限与已用次数（只读）
+  qmc att reapply-limits   查补卡次数原始字段，口径未核实（只读）
   qmc att applications     查当天已提交的申请（--date YYYY-MM-DD，必填；只读）
   qmc att reminder-config  查打卡提醒配置（只读）
 

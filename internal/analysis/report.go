@@ -153,11 +153,13 @@ func Summarize(days []api.HistoryDay, period Period, deductMinutes int, missingM
 		}
 		stats.ExpectedDays++
 		complete, late, early := true, false, false
-		missing := make(map[int]bool)
+		// 同一天同方向可能有多个节点（正常时刻不同）：按场次 + 正常时刻计数，
+		// 不把两个缺卡场次合并成一场。
+		missing := make(map[string]bool)
 		for _, record := range day.Records {
 			switch Classify(record, day.Date, now) {
 			case StatusMissing:
-				missing[record.ShiftType] = true
+				missing[fmt.Sprintf("%d|%s", record.ShiftType, record.NormalTime)] = true
 			case StatusLate:
 				late = true
 			case StatusEarly:
