@@ -368,6 +368,10 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc contacts --diff` | 查最近一次完整同步差异（首次同步只建基线） |
 | `qmc contacts --cache` | 预览当前账号缓存清理；加 `--confirm-clear` 真删 |
 | `qmc contacts --json` | 结构化输出：部门树、人、所属部门、计数 |
+| `qmc oa count` | 待我审批的数量（办公单据，只读） |
+| `qmc oa list` | 查单据列表（`--type pending\|mine\|approved\|notice`，`--page`、`--size`、`--title`） |
+| `qmc oa detail --form-inst-id <formInstId> [--form-key <formModelCode>]` | 查单据详情（表单数据）；只读，不提交 |
+| `qmc oa flow --process-instance-id <流程实例id>` | 查审批流转记录；只读，不审批 |
 | `qmc att checkin --at <地点>` | 在指定考勤点签到 |
 | `qmc configs` | 看 `.env` 里的配置项与当前值 |
 | `qmc configs --set KEY=VALUE` | 改一项配置（只认清单里的名字） |
@@ -391,6 +395,18 @@ qmc schedule install             # 装定时任务，到点自动签到
 例如，同一天上班和下班都标为请假，结果为 2 个场次、1 个日期。不能据此推算申请单数、
 请假天数、余额或审批进度。月历不完整时查询失败，详见[使用说明](docs/使用说明.md)第 4.5.3 节。
 
+`qmc oa` 是办公（OA）单据的**只读**查询：待我审批的数量、四类列表、单据详情与审批流转记录。
+它与考勤是两套凭据，OA 凭据默认不落盘，也不会改考勤登录态；
+没有提交、审批、撤回、标已读与附件下载，详见[使用说明](docs/使用说明.md)第 4.13 节。
+文本和 JSON 只展示允许的字段，姓名与常见敏感号码会打码。以下标识均为虚构值；
+请从同一条列表记录复制 `formInstId`、可选的 `formModelCode` 和 `processInstanceId`，不要用 `taskId` 替代：
+
+```sh
+qmc oa list --type pending --json
+qmc oa detail --form-inst-id 1234567890123456789 --form-key leave_sample
+qmc oa flow --process-instance-id 9876543210987654321
+```
+
 常用参数：
 
 | 参数 | 支持的命令 | 作用 |
@@ -398,7 +414,7 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `--dry-run` | `att auto` / `att checkin` / `att status` / `doctor` / `notify-test` | 只演练，不真的提交 |
 | `--no-delay` | `att auto` | 跳过随机等待，立刻执行 |
 | `--no-probe` | `att auto` / `att status` / `att list` / `att leave` / `att corrected` / `att trip` / `att outing` / `doctor` / `notify-test` | 不探测 token 可用性，直接用现成的 |
-| `--json` | `att` / `att status` / `att list` / `att leave` / `att corrected` / `att trip` / `att outing` / `doctor` / `notify-test` / `contacts` / `configs` | 以 JSON 输出，便于脚本消费 |
+| `--json` | `att` / `att status` / `att list` / `att leave` / `att corrected` / `att trip` / `att outing` / `doctor` / `notify-test` / `contacts` / `configs` / `oa count` / `oa list` / `oa detail` / `oa flow` | 以 JSON 输出，便于脚本消费 |
 | `--refresh` | `contacts` | 先重新登录并整表重建联系人数据，再查询 |
 | `--show-phone` | `contacts` | 显示完整手机号（默认打码） |
 | `--verbose` | 除 `version` 外的全部子命令 | 输出更多过程信息 |
