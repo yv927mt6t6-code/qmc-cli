@@ -356,6 +356,9 @@ qmc schedule install             # 装定时任务，到点自动签到
 | `qmc att export` | 导出逐场次考勤 CSV / JSON（`--format`），只含考勤必需字段 |
 | `qmc att list --use <地点>` | 选一个考勤点设为默认（写进 `.env` 的 `QMC_PLACE_NAME`） |
 | `qmc att request --date 2026-01 --dry-run` | 按月联网预检补卡，默认不提交（`--submit` 才进入正式申请） |
+| `qmc att reapply-limits` | 查补卡次数上限与已用次数（只读）；`limitTimes=-1` 表示无限制，剩余次数是本地算的 |
+| `qmc att applications --date 2026-12-30` | 查当天已提交的申请（只读，`--date` 必填，空列表输出 `[]`） |
+| `qmc att reminder-config` | 查打卡提醒配置（只读，不改提醒设置；未核实键原样列出） |
 | `qmc contacts` | 看联系人部门树：每层部门名 + 直属人数 + 含子部门人数 |
 | `qmc contacts --dept <部门名或部门ID>` | 列出该部门的人（部门名支持部分匹配，匹配到多个会列出候选） |
 | `qmc contacts --dept <部门名> --recursive` | 连子部门的人一起列 |
@@ -397,7 +400,7 @@ qmc schedule install             # 装定时任务，到点自动签到
 
 `qmc oa` 是办公（OA）单据的**只读**查询：待我审批的数量、四类列表、单据详情与审批流转记录。
 它与考勤是两套凭据，OA 凭据默认不落盘，也不会改考勤登录态；
-没有提交、审批、撤回、标已读与附件下载，详见[使用说明](docs/使用说明.md)第 4.13 节。
+没有提交、审批、撤回、标已读与附件下载，详见[使用说明](docs/使用说明.md)第 4.14 节。
 文本和 JSON 只展示允许的字段，姓名与常见敏感号码会打码。以下标识均为虚构值；
 请从同一条列表记录复制 `formInstId`、可选的 `formModelCode` 和 `processInstanceId`，不要用 `taskId` 替代：
 
@@ -407,14 +410,28 @@ qmc oa detail --form-inst-id 1234567890123456789 --form-key leave_sample
 qmc oa flow --process-instance-id 9876543210987654321
 ```
 
+`qmc att` 还有三条考勤侧的**只读**查询：补卡次数上限与已用次数、某一天已提交的申请、
+打卡提醒配置。它们复用现有登录态与同一套加密通道，不引入新凭据；
+请求都是单次查询，不重试、不分页，也不提交、不审批、不打卡。
+补卡次数的剩余值是本地按「上限 - 已用」算的，服务端没有单独给这个值；
+申请列表按服务端给出的条目展示，长数字串与常见敏感号码统一打码；
+提醒配置里前端没读过的键原样列出并标注「语义未核实」。
+详见[使用说明](docs/使用说明.md)第 4.13 节。以下示例中的号码与编号均为虚构值：
+
+```sh
+qmc att reapply-limits --json
+qmc att applications --date 2026-12-30 --json
+qmc att reminder-config --json
+```
+
 常用参数：
 
 | 参数 | 支持的命令 | 作用 |
 | --- | --- | --- |
 | `--dry-run` | `att auto` / `att checkin` / `att status` / `doctor` / `notify-test` | 只演练，不真的提交 |
 | `--no-delay` | `att auto` | 跳过随机等待，立刻执行 |
-| `--no-probe` | `att auto` / `att status` / `att list` / `att leave` / `att corrected` / `att trip` / `att outing` / `doctor` / `notify-test` | 不探测 token 可用性，直接用现成的 |
-| `--json` | `att` / `att status` / `att list` / `att leave` / `att corrected` / `att trip` / `att outing` / `doctor` / `notify-test` / `contacts` / `configs` / `oa count` / `oa list` / `oa detail` / `oa flow` | 以 JSON 输出，便于脚本消费 |
+| `--no-probe` | `att auto` / `att status` / `att list` / `att reapply-limits` / `att applications` / `att reminder-config` / `att leave` / `att corrected` / `att trip` / `att outing` / `doctor` / `notify-test` | 不探测 token 可用性，直接用现成的 |
+| `--json` | `att` / `att status` / `att list` / `att reapply-limits` / `att applications` / `att reminder-config` / `att leave` / `att corrected` / `att trip` / `att outing` / `doctor` / `notify-test` / `contacts` / `configs` / `oa count` / `oa list` / `oa detail` / `oa flow` | 以 JSON 输出，便于脚本消费 |
 | `--refresh` | `contacts` | 先重新登录并整表重建联系人数据，再查询 |
 | `--show-phone` | `contacts` | 显示完整手机号（默认打码） |
 | `--verbose` | 除 `version` 外的全部子命令 | 输出更多过程信息 |

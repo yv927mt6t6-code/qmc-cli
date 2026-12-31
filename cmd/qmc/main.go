@@ -113,12 +113,19 @@ func run(args []string) int {
 
 	state, slotQuery := slotStates[command]
 	oaQuery := strings.HasPrefix(command, "oa ")
+	attQuery := attQueryCommands[command]
 	flags, set := newFlagSet(command)
 	if oaQuery && !validOAArgs(input, flags) {
 		fmt.Fprintln(os.Stderr, "参数错误：OA 查询不接受位置参数、重复选项或缺失值，请查看 qmc oa --help")
 		return 2
 	}
-	if !oaQuery && command != "att request" {
+	if attQuery && !validAttQueryArgs(input, flags) {
+		fmt.Fprintf(os.Stderr, "参数错误：考勤只读查询不接受位置参数、重复选项或缺失值，请查看 qmc %s --help\n", command)
+		return 2
+	}
+	// 考勤只读查询与 OA 一样，只认自己注册过的开关；
+	// 这里不做 --set 的两步改写，免得未注册的 --set 混进它们。
+	if !oaQuery && !attQuery && command != "att request" {
 		input = normalizeSetArgs(input)
 	}
 	positional, err := parseFlags(flags, input)
@@ -178,7 +185,7 @@ func run(args []string) int {
 		attUsageTo(os.Stderr)
 		return 2
 	}
-	if slotQuery || oaQuery || options.JSONOut {
+	if slotQuery || oaQuery || attQuery || options.JSONOut {
 		log.SetOutput(os.Stderr)
 		defer log.SetOutput(nil)
 	}
@@ -186,6 +193,10 @@ func run(args []string) int {
 	cfg, err := config.Load()
 	if err != nil {
 		if oaQuery {
+			fmt.Fprintln(os.Stderr, "加载配置失败，请检查配置文件的格式及权限")
+			return 1
+		}
+		if attQuery {
 			fmt.Fprintln(os.Stderr, "加载配置失败，请检查配置文件的格式及权限")
 			return 1
 		}
@@ -248,6 +259,9 @@ func run(args []string) int {
 
 	case "att export":
 		return cli.RunExport(cfg, options)
+
+	case "att reapply-limits", "att applications", "att reminder-config":
+		return cli.RunAttQuery(cfg, options, strings.TrimPrefix(command, "att "))
 
 	case "contacts":
 		return cli.RunContacts(cfg, options)
@@ -420,6 +434,9 @@ func usageTo(writer io.Writer) {
   qmc att export      导出逐场次考勤记录（--format csv|json，只含考勤必需字段）
   qmc att status      查今天的签到记录
   qmc att list        列出可签到的考勤点
+  qmc att reapply-limits   查补卡次数上限与已用次数（只读，不发起申请）
+  qmc att applications --date 2026-12-30   查当天已提交的申请（只读，不提交、不审批）
+  qmc att reminder-config  查打卡提醒配置（只读，不改提醒设置）
   qmc contacts         看联系人部门树（--dept 看某个部门，--search 搜人，--lookup-phone 按手机号精确反查）
   qmc contacts --sync-phones  批量补齐缺失手机号（每次请求间隔 2 秒）
   qmc contacts --status       查同步时间、缓存年龄与缓存数量
@@ -483,6 +500,9 @@ func attUsageTo(writer io.Writer) {
   qmc att calendar   月历与状态图例（--month、--no-color、--json）
   qmc att export     导出 CSV / JSON（--month、--days、--week、--year、--format）
   qmc att request    补卡申请（月度联网预检与申请、单日离线演练）
+  qmc att reapply-limits   查补卡次数上限与已用次数（只读）
+  qmc att applications     查当天已提交的申请（--date YYYY-MM-DD，必填；只读）
+  qmc att reminder-config  查打卡提醒配置（只读）
 
 用法：
   qmc att [参数]

@@ -29,6 +29,16 @@ var knownCommands = []string{
 var attCommands = []string{
 	"auto", "status", "list", "checkin", "history", "request",
 	"leave", "corrected", "trip", "outing", "anomalies", "report", "calendar", "export",
+	"reapply-limits", "applications", "reminder-config",
+}
+
+// attQueryCommands 是考勤侧的只读查询子命令：
+// 补卡次数上限、当日已提交申请、打卡提醒配置。
+// 这三条只查不写，参数也只认自己那几个开关。
+var attQueryCommands = map[string]bool{
+	"att reapply-limits":  true,
+	"att applications":    true,
+	"att reminder-config": true,
 }
 
 // oaCommands 是 qmc oa 下的子命令。
@@ -76,14 +86,17 @@ var removedCommands = map[string]string{
 
 // commandNotes 是某些子命令需要额外补一句的话。
 var commandNotes = map[string]string{
-	"oa list":       "将 formInstId 与 formModelCode 传给 oa detail --form-inst-id 和 --form-key；processInstanceId 用于 oa flow --process-instance-id。不要用任务 id 替代。",
-	"oa detail":     "从同一条列表记录取 formInstId 和 formModelCode：qmc oa detail --form-inst-id 1234567890123456789 --form-key leave_sample",
-	"oa flow":       "传入列表里的 processInstanceId，不要用表单实例或任务 id。",
-	"att leave":     "只统计月历中的请假场次和涉及日期，不能据此计算请假天数、假期余额或申请单数。",
-	"att corrected": "只查月历中已标记为补卡（正常）的场次，不查审批状态，也不提交补卡申请。",
-	"att trip":      "只统计月历中的出差场次和涉及日期，不统计申请单数。",
-	"att outing":    "默认只查外出。加 --field 只查外勤，待生效的外勤打卡不计入。",
-	"att request":   "月度预检会联网发送时间和理由，本地结果含理由与人员显示名。仅月度 --submit 可进入正式模式，--dry-run 优先。月报尚不能确认未申请，当前逐条阻止提交。本机无记录不代表尚未申请，已提交不代表审批通过。单日模式不能提交。",
+	"oa list":             "将 formInstId 与 formModelCode 传给 oa detail --form-inst-id 和 --form-key；processInstanceId 用于 oa flow --process-instance-id。不要用任务 id 替代。",
+	"oa detail":           "从同一条列表记录取 formInstId 和 formModelCode：qmc oa detail --form-inst-id 1234567890123456789 --form-key leave_sample",
+	"oa flow":             "传入列表里的 processInstanceId，不要用表单实例或任务 id。",
+	"att leave":           "只统计月历中的请假场次和涉及日期，不能据此计算请假天数、假期余额或申请单数。",
+	"att corrected":       "只查月历中已标记为补卡（正常）的场次，不查审批状态，也不提交补卡申请。",
+	"att trip":            "只统计月历中的出差场次和涉及日期，不统计申请单数。",
+	"att outing":          "默认只查外出。加 --field 只查外勤，待生效的外勤打卡不计入。",
+	"att request":         "月度预检会联网发送时间和理由，本地结果含理由与人员显示名。仅月度 --submit 可进入正式模式，--dry-run 优先。月报尚不能确认未申请，当前逐条阻止提交。本机无记录不代表尚未申请，已提交不代表审批通过。单日模式不能提交。",
+	"att reapply-limits":  "只读：查补卡次数上限与已用次数。limitTimes 为 -1 表示无限制；剩余次数是本地按「上限 - 已用」算的，服务端未单独给。",
+	"att applications":    "只读：查当天已提交的申请，--date 必填（YYYY-MM-DD），当天过滤由服务端完成。条目按服务端文案展示，长数字串与常见敏感号码统一打码。",
+	"att reminder-config": "只读：查打卡提醒配置。前端只读过四个键，其余键原样列出并标注未核实；不改提醒设置。",
 	"schedule": "定时任务的后端按操作系统自动选：macOS 用 launchd，Linux 用 systemd timer" +
 		"（机器上没有 systemd 就退回 crontab），Windows 用「任务计划程序」，其它 POSIX 用 crontab。",
 }
@@ -347,6 +360,17 @@ func newFlagSet(command string) (*flag.FlagSet, *flagSet) {
 		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
 		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
 
+	case "att reapply-limits", "att reminder-config":
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
+	case "att applications":
+		set.date = flags.String("date", "", "查哪一天已提交的申请（YYYY-MM-DD，必填）")
+		set.jsonOut = flags.Bool("json", false, "以 JSON 输出，便于脚本消费")
+		set.noProbe = flags.Bool("no-probe", false, "不探测 token 可用性，直接用现成的")
+		set.verbose = flags.Bool("verbose", false, "输出更多过程信息")
+
 	case "att request":
 		set.date = flags.String("date", "", "YYYY-MM 按月联网查询和预检；YYYY-MM-DD 单日演练")
 		set.shift = flags.String("shift", "", "补哪个场次：上班 / 下班")
@@ -596,7 +620,21 @@ func (s *flagSet) verboseEnabled() bool {
 	return s.verbose != nil && *s.verbose
 }
 
+// validOAArgs 校验 OA 只读查询的参数。
 func validOAArgs(args []string, flags *flag.FlagSet) bool {
+	return validFlagOnlyArgs(args, flags)
+}
+
+// validAttQueryArgs 校验考勤只读查询的参数，规则与 OA 一样：
+// 只接受已注册的开关，不接受位置参数、重复选项与缺失值。
+func validAttQueryArgs(args []string, flags *flag.FlagSet) bool {
+	return validFlagOnlyArgs(args, flags)
+}
+
+// validFlagOnlyArgs 只放行「已注册的开关 + 它的值」：
+// 位置参数、未知开关、重复开关、缺值、值长得像开关的一律拒绝。
+// --help / -h 只在它排在最后时放行，交给后面的解析去出用法。
+func validFlagOnlyArgs(args []string, flags *flag.FlagSet) bool {
 	seen := make(map[string]bool)
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
