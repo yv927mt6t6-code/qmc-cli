@@ -150,7 +150,7 @@ func TestSendFeishuUsesTextPayloadAndSignature(t *testing.T) {
 		FeishuSecret:     "secret",
 	}
 	before := time.Now().Unix()
-	if !Send(cfg, "测试消息") {
+	if Send(cfg, "测试消息") != OutcomeSent {
 		t.Fatal("飞书通知该发送成功")
 	}
 	after := time.Now().Unix()
@@ -193,7 +193,7 @@ func TestSendDingTalkUsesTextPayloadAndSignature(t *testing.T) {
 		DingTalkSecret:     "secret",
 	}
 	before := time.Now().UnixMilli()
-	if !Send(cfg, "测试消息") {
+	if Send(cfg, "测试消息") != OutcomeSent {
 		t.Fatal("钉钉通知该发送成功")
 	}
 	after := time.Now().UnixMilli()
@@ -237,11 +237,11 @@ func TestSkipsUnconfiguredChannelWithoutFallback(t *testing.T) {
 	_, requests := startWebhookServer(t, http.StatusOK, "{}")
 	cfg := &config.Config{NotifyChannel: config.ChannelFeishu, TelegramToken: "token", TelegramChatID: "chat"}
 	output := captureLog(t, func() {
-		if Send(cfg, "测试消息") {
-			t.Fatal("没配 webhook 时该返回 false")
+		if Send(cfg, "测试消息") != OutcomeNotConfigured {
+			t.Fatal("没配 webhook 时该记未配置，而不是发送失败")
 		}
 	})
-	if !strings.Contains(output, "未配置 Feishu 凭据") {
+	if !strings.Contains(output, "Feishu 缺 FEISHU_WEBHOOK_URL") {
 		t.Fatalf("没配渠道时该输出明确跳过日志：%s", output)
 	}
 	if len(*requests) != 0 {
@@ -273,7 +273,7 @@ func TestWebhookFailureRedactsURLAndToken(t *testing.T) {
 		item.cfg.FeishuWebhookURL = endpoint
 		item.cfg.DingTalkWebhookURL = endpoint
 		output := captureLog(t, func() {
-			if Send(item.cfg, "测试消息") {
+			if Send(item.cfg, "测试消息") != OutcomeFailed {
 				t.Fatalf("%s 该发送失败", item.name)
 			}
 		})
@@ -299,8 +299,8 @@ func TestWebhookNetworkErrorRedactsURLAndToken(t *testing.T) {
 		DingTalkSecret:     "secret",
 	}
 	output := captureLog(t, func() {
-		if Send(cfg, "测试消息") {
-			t.Fatal("请求失败时该返回 false")
+		if Send(cfg, "测试消息") != OutcomeFailed {
+			t.Fatal("请求失败时该记发送失败")
 		}
 	})
 	if strings.Contains(output, "access_token") || strings.Contains(output, server.URL) {
@@ -334,7 +334,7 @@ func TestWebhookBusinessFailure(test *testing.T) {
 	for _, response := range []string{`{"errcode":123,"errmsg":"demo-sensitive"}`, `{"code":123}`, `<html>error</html>`} {
 		server, _ := startWebhookServer(test, http.StatusOK, response)
 		output := captureLog(test, func() {
-			if postWebhook(test.Context(), "Feishu", server.URL, map[string]string{}) {
+			if postWebhook(test.Context(), "Feishu", server.URL, map[string]string{}) != OutcomeFailed {
 				test.Error("业务失败不应报告通知成功")
 			}
 		})

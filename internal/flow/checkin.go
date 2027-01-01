@@ -37,7 +37,7 @@ type CheckinOptions struct {
 	Client CheckinClient
 	// SendResult 是手动签到通知用的发送函数，nil 表示用默认的单渠道通知。
 	// 测试注入假实现，免得单元测试打到通知平台。
-	SendResult func(*config.Config, notify.Message) bool
+	SendResult func(*config.Config, notify.Message) notify.Outcome
 }
 
 // CheckinClient 是手动签到流程用到的接口。

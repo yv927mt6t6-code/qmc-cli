@@ -108,7 +108,7 @@ func TestResolveCheckinPlace(t *testing.T) {
 func TestCheckinErrorsAreDistinguishable(t *testing.T) {
 	cfg := &config.Config{}
 	client := &fakeCheckinClient{}
-	noopSender := func(cfg *config.Config, message notify.Message) bool { return true }
+	noopSender := func(cfg *config.Config, message notify.Message) notify.Outcome { return notify.OutcomeSent }
 	// 固定时刻：中不在任何场次里，判定结果不受跑测试时的真实时间影响。
 	noon := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
 
@@ -152,7 +152,7 @@ func TestCheckinErrorsAreDistinguishable(t *testing.T) {
 // 在有效时段里就该走完整流程：取点、提交、再查一次今日状态。
 func TestCheckinSubmitsInsideSlot(t *testing.T) {
 	client := &fakeCheckinClient{}
-	noopSender := func(cfg *config.Config, message notify.Message) bool { return true }
+	noopSender := func(cfg *config.Config, message notify.Message) notify.Outcome { return notify.OutcomeSent }
 	state := map[string]any{
 		"effectiveTime": []any{"07:00-09:30"},
 		"userInfo": map[string]any{
@@ -179,7 +179,7 @@ func TestCheckinSubmitsInsideSlot(t *testing.T) {
 // --dry-run 只演练不提交。
 func TestCheckinDryRunDoesNotSubmit(t *testing.T) {
 	client := &fakeCheckinClient{}
-	noopSender := func(cfg *config.Config, message notify.Message) bool { return true }
+	noopSender := func(cfg *config.Config, message notify.Message) notify.Outcome { return notify.OutcomeSent }
 	state := map[string]any{
 		"effectiveTime": []any{"07:00-09:30"},
 		"userInfo": map[string]any{
@@ -218,9 +218,9 @@ func TestCheckinNotifyOnSuccessAndSuppressDryRun(t *testing.T) {
 	_, err := Checkin(t.Context(), &config.Config{}, "not-a-jwt", state, CheckinOptions{
 		Now:    morning,
 		Client: &fakeCheckinClient{},
-		SendResult: func(cfg *config.Config, message notify.Message) bool {
+		SendResult: func(cfg *config.Config, message notify.Message) notify.Outcome {
 			sent = append(sent, message)
-			return true
+			return notify.OutcomeSent
 		},
 	})
 	if err != nil || len(sent) != 1 {
@@ -234,9 +234,9 @@ func TestCheckinNotifyOnSuccessAndSuppressDryRun(t *testing.T) {
 		Now:    morning,
 		DryRun: true,
 		Client: &fakeCheckinClient{},
-		SendResult: func(cfg *config.Config, message notify.Message) bool {
+		SendResult: func(cfg *config.Config, message notify.Message) notify.Outcome {
 			sent = append(sent, message)
-			return true
+			return notify.OutcomeSent
 		},
 	})
 	if err != nil || len(sent) != 0 {
@@ -346,9 +346,9 @@ func TestCheckinNotifyOnPrecheckAndSubmitFailure(t *testing.T) {
 			_, err := Checkin(t.Context(), &config.Config{}, "", item.state, CheckinOptions{
 				Now:    item.now,
 				Client: item.client,
-				SendResult: func(cfg *config.Config, message notify.Message) bool {
+				SendResult: func(cfg *config.Config, message notify.Message) notify.Outcome {
 					sent = append(sent, message)
-					return true
+					return notify.OutcomeSent
 				},
 			})
 			if err == nil {

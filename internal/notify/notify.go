@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // notifyTimeout 发送通知的超时。
@@ -31,13 +33,14 @@ func truncateRunes(text string, limit int) string {
 	return string(runes[:limit]) + "…"
 }
 
-// Send 发一条已经渲染好的文本到指定渠道；渠道没配凭据或发送失败返回 false。
+// Send 发一条已经渲染好的文本到指定渠道，返回发送结果：
+// 已发出、渠道没配凭据（一个请求都没发）、或尝试发送但失败。
 // 业务结果请用 SendResult，别在这里手工拼 HTML 或纯文本。
-func Send(cfg *config.Config, message string) bool {
+func Send(cfg *config.Config, message string) Outcome {
 	return send(context.Background(), cfg, message)
 }
 
-func send(ctx context.Context, cfg *config.Config, message string) bool {
+func send(ctx context.Context, cfg *config.Config, message string) Outcome {
 	switch cfg.NotifyChannel {
 	case config.ChannelFeishu:
 		return sendFeishu(ctx, cfg, message)
@@ -48,14 +51,15 @@ func send(ctx context.Context, cfg *config.Config, message string) bool {
 	}
 }
 
-// SendResult 发一条结构化签到结果到 .env 里选中的渠道。
+// SendResult 发一条结构化签到结果到 .env 里选中的渠道，返回发送结果。
 // 渲染在这一步做：Telegram 用 HTML，飞书与钉钉用纯文本；
-// 这样纯文本渠道不会收到 <b> 这类标签。渠道没配凭据或发送失败返回 false。
-func SendResult(cfg *config.Config, message Message) bool {
+// 这样纯文本渠道不会收到 <b> 这类标签。
+// 渠道没配凭据时返回 OutcomeNotConfigured：没发过请求，不算发送失败。
+func SendResult(cfg *config.Config, message Message) Outcome {
 	return SendResultContext(context.Background(), cfg, message)
 }
 
-func SendResultContext(ctx context.Context, cfg *config.Config, message Message) bool {
+func SendResultContext(ctx context.Context, cfg *config.Config, message Message) Outcome {
 	return send(ctx, cfg, renderResultText(cfg, message))
 }
 
@@ -67,59 +71,129 @@ func renderResultText(cfg *config.Config, message Message) string {
 	return RenderPlain(message)
 }
 
-// SendTelegram 发一条 Telegram 通知；没配凭据或发送失败返回 false。
-func SendTelegram(ctx context.Context, cfg *config.Config, message string) bool {
-	if cfg.TelegramToken == "" || cfg.TelegramChatID == "" {
-		log.Info("⚠️ 未配置 Telegram 凭据，跳过通知")
-		return false
+// CheckConfigured 检查当前选中的通知渠道配置能不能用：
+// 能用时返回 true 与空串；不能用时返回 false 与脱敏的原因
+// （缺哪个配置项、地址格式哪里不对）。
+// 发送与 doctor 都用它，保证「能不能发」只有一套判断，不会各说各话。
+func CheckConfigured(cfg *config.Config) (bool, string) {
+	switch cfg.NotifyChannel {
+	case config.ChannelFeishu:
+		return feishuConfigProblem(cfg)
+	case config.ChannelDingTalk:
+		return dingtalkConfigProblem(cfg)
+	default:
+		return telegramConfigProblem(cfg)
 	}
-	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", cfg.TelegramToken)
+}
+
+// telegramConfigProblem 看 Telegram 的配置能不能用：
+// token 与会话 id 都要填，token 里也不能有非法转义（那样连地址都拼不出来）。
+func telegramConfigProblem(cfg *config.Config) (bool, string) {
+	missing := []string{}
+	if strings.TrimSpace(cfg.TelegramToken) == "" {
+		missing = append(missing, "TELEGRAM_BOT_TOKEN")
+	}
+	if strings.TrimSpace(cfg.TelegramChatID) == "" {
+		missing = append(missing, "TELEGRAM_CHAT_ID")
+	}
+	if len(missing) > 0 {
+		return false, "缺 " + strings.Join(missing, " / ")
+	}
+	if _, ok := telegramEndpoint(cfg.TelegramToken); !ok {
+		return false, "TELEGRAM_BOT_TOKEN 格式无效"
+	}
+	return true, ""
+}
+
+// feishuConfigProblem 看飞书机器人配置能不能用：地址要填，格式也要对。
+func feishuConfigProblem(cfg *config.Config) (bool, string) {
+	if cfg.FeishuWebhookURL == "" {
+		return false, "缺 FEISHU_WEBHOOK_URL"
+	}
+	if _, err := parseWebhookURL(cfg.FeishuWebhookURL); err != nil {
+		return false, "FEISHU_WEBHOOK_URL 地址无效"
+	}
+	return true, ""
+}
+
+// dingtalkConfigProblem 看钉钉机器人配置能不能用：地址要填，格式也要对。
+func dingtalkConfigProblem(cfg *config.Config) (bool, string) {
+	if cfg.DingTalkWebhookURL == "" {
+		return false, "缺 DINGTALK_WEBHOOK_URL"
+	}
+	if _, err := parseWebhookURL(cfg.DingTalkWebhookURL); err != nil {
+		return false, "DINGTALK_WEBHOOK_URL 地址无效"
+	}
+	return true, ""
+}
+
+// telegramEndpoint 拼出 Telegram 的发送地址。
+// token 里若有非法百分号转义，地址在本地就拼不出来：
+// 这是配置不可用，不是发送失败，所以本地先拦一道。
+func telegramEndpoint(token string) (string, bool) {
+	// token 里若有 Unicode 空白、控制字符或 ? #，拼出来的地址会指向别的地方：
+	// 这种情况本地就该拦下来。
+	for _, r := range token {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '?' || r == '#' {
+			return "", false
+		}
+	}
+	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", token)
+	if _, err := url.Parse(endpoint); err != nil {
+		return "", false
+	}
+	return endpoint, true
+}
+
+// SendTelegram 发一条 Telegram 通知，返回发送结果。
+func SendTelegram(ctx context.Context, cfg *config.Config, message string) Outcome {
+	if ok, reason := telegramConfigProblem(cfg); !ok {
+		log.Info(fmt.Sprintf("⚠️ Telegram %s，本次没发通知", reason))
+		return OutcomeNotConfigured
+	}
+	endpoint, _ := telegramEndpoint(cfg.TelegramToken)
 	payload := map[string]any{"chat_id": cfg.TelegramChatID, "text": message, "parse_mode": "HTML"}
 	return postWebhook(ctx, "Telegram", endpoint, payload)
 }
 
-// sendFeishu 发一条飞书自定义机器人通知；没配 webhook 或发送失败返回 false。
-func sendFeishu(ctx context.Context, cfg *config.Config, message string) bool {
-	if cfg.FeishuWebhookURL == "" {
-		log.Info("⚠️ 未配置 Feishu 凭据，跳过通知")
-		return false
+// sendFeishu 发一条飞书自定义机器人通知，返回发送结果。
+func sendFeishu(ctx context.Context, cfg *config.Config, message string) Outcome {
+	if ok, reason := feishuConfigProblem(cfg); !ok {
+		log.Info(fmt.Sprintf("⚠️ Feishu %s，本次没发通知", reason))
+		return OutcomeNotConfigured
 	}
 	// 飞书的签名放请求体里，地址本身不动；这里只校验地址能不能用。
-	if _, err := parseWebhookURL(cfg.FeishuWebhookURL); err != nil {
-		log.Info("⚠️ Feishu 请求地址无效，跳过通知")
-		return false
-	}
 	payload := feishuPayload(message, cfg.FeishuSecret, time.Now().Unix())
 	return postWebhook(ctx, "Feishu", cfg.FeishuWebhookURL, payload)
 }
 
-// sendDingTalk 发一条钉钉自定义机器人通知；没配 webhook 或发送失败返回 false。
-func sendDingTalk(ctx context.Context, cfg *config.Config, message string) bool {
-	if cfg.DingTalkWebhookURL == "" {
-		log.Info("⚠️ 未配置 DingTalk 凭据，跳过通知")
-		return false
+// sendDingTalk 发一条钉钉自定义机器人通知，返回发送结果。
+func sendDingTalk(ctx context.Context, cfg *config.Config, message string) Outcome {
+	if ok, reason := dingtalkConfigProblem(cfg); !ok {
+		log.Info(fmt.Sprintf("⚠️ DingTalk %s，本次没发通知", reason))
+		return OutcomeNotConfigured
 	}
 	// 钉钉的签名放 URL 查询参数里。
 	endpoint, err := dingtalkSignedURL(cfg.DingTalkWebhookURL, cfg.DingTalkSecret, time.Now().UnixMilli())
 	if err != nil {
-		log.Info("⚠️ DingTalk 请求地址无效，跳过通知")
-		return false
+		log.Info("⚠️ DingTalk DINGTALK_WEBHOOK_URL 地址无效，本次没发通知")
+		return OutcomeNotConfigured
 	}
 	payload := map[string]any{"msgtype": "text", "text": map[string]any{"content": message}}
 	return postWebhook(ctx, "DingTalk", endpoint, payload)
 }
 
-// postWebhook 发 webhook 请求并按渠道名记日志。
-func postWebhook(ctx context.Context, name, endpoint string, payload any) bool {
+// postWebhook 发 webhook 请求并按渠道名记日志，返回发送结果。
+func postWebhook(ctx context.Context, name, endpoint string, payload any) Outcome {
 	client := api.NewHTTPClient(notifyTimeout)
 	status, _, data, err := client.DoJSON(ctx, http.MethodPost, endpoint, map[string]string{"Content-Type": "application/json"}, payload, "")
 	if err != nil {
 		log.Info(name + " 请求失败")
-		return false
+		return OutcomeFailed
 	}
 	if status != http.StatusOK {
 		log.Info(fmt.Sprintf("⚠️ %s 发送失败 HTTP %d", name, status))
-		return false
+		return OutcomeFailed
 	}
 	var result struct {
 		OK         bool `json:"ok"`
@@ -131,23 +205,23 @@ func postWebhook(ctx context.Context, name, endpoint string, payload any) bool {
 		switch name {
 		case "Telegram":
 			if result.OK {
-				return true
+				return OutcomeSent
 			}
 		case "DingTalk":
 			if result.ErrCode != nil && *result.ErrCode == 0 {
-				return true
+				return OutcomeSent
 			}
 		case "Feishu":
 			if result.Code == nil {
 				result.Code = result.StatusCode
 			}
 			if result.Code != nil && *result.Code == 0 {
-				return true
+				return OutcomeSent
 			}
 		}
 	}
 	log.Info(name + " 通知未获成功确认")
-	return false
+	return OutcomeFailed
 }
 
 // escapeHTML 转义 Telegram HTML 模式里的特殊字符。

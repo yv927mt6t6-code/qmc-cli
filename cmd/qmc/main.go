@@ -112,8 +112,11 @@ func run(args []string) int {
 	}
 
 	if command == "mcp-serve" || command == "att export" {
+		// 先保存调用者原来的日志目标，退出时还原：调用方（测试、嵌入场景）
+		// 可能自己设置过日志目标，别把它们的设置丢掉。
+		previous := log.Current()
 		log.SetOutput(os.Stderr)
-		defer log.SetOutput(nil)
+		defer log.SetOutput(previous)
 	}
 	state, slotQuery := slotStates[command]
 	oaQuery := strings.HasPrefix(command, "oa ")
@@ -190,8 +193,10 @@ func run(args []string) int {
 		return 2
 	}
 	if slotQuery || oaQuery || attQuery || options.JSONOut {
-		log.SetOutput(os.Stderr)
-		defer log.SetOutput(nil)
+		if previous := log.Current(); previous == nil {
+			log.SetOutput(os.Stderr)
+			defer log.SetOutput(nil)
+		}
 	}
 
 	cfg, err := config.Load()

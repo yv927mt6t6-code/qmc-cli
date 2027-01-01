@@ -108,9 +108,9 @@ func testServerWithNotify(t *testing.T, initial string) (*httptest.Server, *fake
 	}
 	server.now = func() time.Time { return time.Date(2026, 12, 23, 8, 20, 0, 0, time.Local) }
 	sent := []notify.Message{}
-	server.sendResult = func(cfg *config.Config, message notify.Message) bool {
+	server.sendResult = func(cfg *config.Config, message notify.Message) notify.Outcome {
 		sent = append(sent, message)
-		return true
+		return notify.OutcomeSent
 	}
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)

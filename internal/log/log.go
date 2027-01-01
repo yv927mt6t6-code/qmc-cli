@@ -22,6 +22,12 @@ func SetOutput(writer io.Writer) {
 	output = writer
 }
 
+// Current 返回当前设置的日志输出位置；没设置过时返回 nil。
+// 调用方临时改输出位置后，用它把原来的目标恢复回去。
+func Current() io.Writer {
+	return output
+}
+
 // writer 返回当前该写到哪：没设置过就写标准输出。
 func writer() io.Writer {
 	if output != nil {
