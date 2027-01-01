@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"qmc-attendance/internal/auth"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
+	"qmc-attendance/internal/log"
 	"qmc-attendance/internal/notify"
 	"strings"
 	"testing"
@@ -35,7 +37,18 @@ func captureStdout(t *testing.T, fn func()) string {
 	return string(data)
 }
 
+// useStatusClock 固定 status 的时刻与工作日判定：
+// 测试不联网，也不依赖跑测试那天是工作日还是休息日。
+func useStatusClock(t *testing.T, now time.Time, isWorkday bool, dayType string) {
+	t.Helper()
+	originalNow, originalWorkday := statusNow, statusWorkday
+	statusNow = func() time.Time { return now }
+	statusWorkday = func(*config.Config, time.Time) (bool, string) { return isWorkday, dayType }
+	t.Cleanup(func() { statusNow, statusWorkday = originalNow, originalWorkday })
+}
+
 func TestPrintCheckinRecordsProfileAndSummary(t *testing.T) {
+	useStatusClock(t, time.Date(2026, 12, 21, 8, 20, 0, 0, time.UTC), true, "工作日")
 	state := map[string]any{
 		"userInfo": map[string]any{
 			"realname": "张三", "departName": "接口技术部", "companyId": "org-0001",
@@ -65,6 +78,7 @@ func TestPrintCheckinRecordsProfileAndSummary(t *testing.T) {
 }
 
 func TestPrintCheckinRecordsJSON(t *testing.T) {
+	useStatusClock(t, time.Date(2026, 12, 21, 8, 20, 0, 0, time.UTC), true, "工作日")
 	state := map[string]any{
 		"userInfo": map[string]any{"realname": "张三", "companyId": "org-0001"},
 		"attCensusNodes": []any{
@@ -164,6 +178,7 @@ func TestRunActionDoctorWithoutToken(t *testing.T) {
 
 // 签到记录要一行一条地打出来，缺字段也不能崩。
 func TestPrintCheckinRecords(t *testing.T) {
+	useStatusClock(t, time.Date(2026, 12, 21, 8, 20, 0, 0, time.UTC), true, "工作日")
 	state := map[string]any{
 		"userInfo": map[string]any{"realname": "张三", "departName": "技术部"},
 		"attCensusNodes": []any{
@@ -189,6 +204,113 @@ func TestPrintCheckinRecords(t *testing.T) {
 	})
 	if !strings.Contains(empty, "还没有签到记录") {
 		t.Errorf("没有记录时该说明白：%q", empty)
+	}
+}
+
+// 法定节假日当天：服务端没有未签场次时说不需要签到，
+// 仍有未签场次（公司节假日排班）时如实说明，不劝用户不签。
+func TestPrintCheckinRecordsOnHoliday(t *testing.T) {
+	useStatusClock(t, time.Date(2027, 1, 1, 8, 20, 0, 0, time.UTC), false, "节假日（示例节日）")
+	pending := map[string]any{
+		"userInfo": map[string]any{"realname": "张三", "departName": "技术部", "companyId": "org-0001"},
+		"attCensusNodes": []any{
+			map[string]any{"shiftType": float64(1), "shiftTypeText": "上班", "normalTime": "08:30:00"},
+			map[string]any{"shiftType": float64(2), "shiftTypeText": "下班", "normalTime": "17:30:00"},
+		},
+	}
+	clocked := map[string]any{
+		"userInfo": map[string]any{"realname": "张三", "departName": "技术部", "companyId": "org-0001"},
+		"attCensusNodes": []any{
+			map[string]any{"shiftType": float64(1), "shiftTypeText": "上班", "clockTime": "08:20:00", "normalTime": "08:30:00"},
+			map[string]any{"shiftType": float64(2), "shiftTypeText": "下班", "clockTime": "18:05:00", "normalTime": "17:30:00"},
+		},
+	}
+	cfg := &config.Config{OrgID: "org-0001", OrgName: "示例科技"}
+
+	// 服务端仍有未签场次：如实说明，不能劝用户不签。
+	output := captureStdout(t, func() { printCheckinRecords(pending, cfg, nil, false) })
+	if !strings.Contains(output, "今日为节假日（示例节日），考勤组仍有未签场次（上班、下班），如需签到请自行确认。") {
+		t.Errorf("节假日有未签场次时应如实说明：%q", output)
+	}
+	if strings.Contains(output, "不需要签到") {
+		t.Errorf("有未签场次时不该说不需要签到：%q", output)
+	}
+
+	// 服务端没有未签场次：可以说不需要签到。
+	done := captureStdout(t, func() { printCheckinRecords(clocked, cfg, nil, false) })
+	if !strings.Contains(done, "今日为节假日（示例节日），不需要签到。") {
+		t.Errorf("节假日没有未签场次时应说明不需要签到：%q", done)
+	}
+	if strings.Contains(done, "还需要签到") {
+		t.Errorf("节假日不该再提示还需要签到：%q", done)
+	}
+
+	// 一条记录都没有时要说「今日暂无打卡记录」，不能说「已全部完成」。
+	empty := captureStdout(t, func() {
+		printCheckinRecords(map[string]any{"userInfo": map[string]any{"realname": "张三"}}, cfg, nil, false)
+	})
+	if !strings.Contains(empty, "今日暂无打卡记录。") {
+		t.Errorf("节假日没有记录时应给中性摘要：%q", empty)
+	}
+	if strings.Contains(empty, "不需要签到") {
+		t.Errorf("零记录时不该断言不需要签到：%q", empty)
+	}
+	if strings.Contains(empty, "已全部完成") {
+		t.Errorf("没有记录时不该说已全部完成：%q", empty)
+	}
+
+	var payload map[string]any
+	jsonOutput := captureStdout(t, func() { printCheckinRecords(pending, cfg, nil, true) })
+	if err := json.Unmarshal([]byte(jsonOutput), &payload); err != nil {
+		t.Fatalf("状态 JSON 不合法: %v：%s", err, jsonOutput)
+	}
+	summary := payload["today_summary"].(map[string]any)
+	if summary["need_checkin"] != true || !strings.Contains(summary["text"].(string), "仍有未签场次") {
+		t.Fatalf("节假日的 today_summary 不对: %v", summary)
+	}
+}
+
+// 工作日但服务端零记录时：只说今天暂无打卡记录，不能出现「已全部完成」。
+func TestPrintCheckinRecordsWithoutRecords(t *testing.T) {
+	useStatusClock(t, time.Date(2026, 12, 21, 8, 20, 0, 0, time.UTC), true, "工作日")
+	cfg := &config.Config{OrgID: "org-0001", OrgName: "示例科技"}
+	output := captureStdout(t, func() {
+		printCheckinRecords(map[string]any{"userInfo": map[string]any{"realname": "张三"}}, cfg, nil, false)
+	})
+	if strings.Contains(output, "已全部完成") {
+		t.Errorf("零记录时不该说已全部完成：%q", output)
+	}
+	if !strings.Contains(output, "今日暂无打卡记录。") {
+		t.Errorf("零记录时应说明暂无打卡记录：%q", output)
+	}
+
+	var payload map[string]any
+	jsonOutput := captureStdout(t, func() {
+		printCheckinRecords(map[string]any{"userInfo": map[string]any{"realname": "张三"}}, cfg, nil, true)
+	})
+	if err := json.Unmarshal([]byte(jsonOutput), &payload); err != nil {
+		t.Fatalf("状态 JSON 不合法: %v：%s", err, jsonOutput)
+	}
+	summary := payload["today_summary"].(map[string]any)
+	if summary["need_checkin"] != false || summary["text"] != "今日暂无打卡记录。" {
+		t.Fatalf("零记录的 today_summary 不对: %v", summary)
+	}
+}
+
+// status 的 JSON 分支临时把日志改到标准错误，结束后要恢复调用者原来的目标。
+func TestPrintCheckinRecordsRestoresLogTarget(t *testing.T) {
+	buffer := &bytes.Buffer{}
+	previous := log.Current()
+	log.SetOutput(buffer)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	printCheckinRecords(map[string]any{"userInfo": map[string]any{"realname": "张三"}}, &config.Config{}, nil, true)
+	if log.Current() != buffer {
+		t.Fatal("JSON 分支结束后该恢复调用者的日志目标")
+	}
+	log.Info("恢复之后这一行")
+	if !strings.Contains(buffer.String(), "恢复之后这一行") {
+		t.Fatalf("日志该回到调用者的目标：%q", buffer.String())
 	}
 }
 

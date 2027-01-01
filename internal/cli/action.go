@@ -17,6 +17,15 @@ import (
 
 // RunAction 处理 doctor / status / notify-test。
 func RunAction(cfg *config.Config, action string, options Options) int {
+	// notify-test 先看通知配置能不能用：配置不可用就直接失败返回，
+	// 不去查考勤、查节假日，也不探测考勤凭据 —— 这条路径一个请求都不该发。
+	// 演练只看预览，允许配置还没配好。
+	if action == "notify-test" && !options.DryRun {
+		if ok, reason := notify.CheckConfigured(cfg); !ok {
+			printNotifyUnusable(cfg, reason, options)
+			return 1
+		}
+	}
 	token := cfg.Token
 	valid, reason := auth.TokenIsValid(cfg, token, !options.NoProbe)
 	if valid {
@@ -73,6 +82,13 @@ var queryStatus = func(cfg *config.Config, token string) (map[string]any, error)
 	return flow.QueryState(context.Background(), api.NewAttendanceClient(cfg.Referer, token, flow.APITimeout))
 }
 
+// statusNow 与 statusWorkday 让 status 的节假日判定可注入：
+// 测试不联网，也不依赖跑测试那天是工作日还是休息日。
+var (
+	statusNow                            = time.Now
+	statusWorkday flow.StatusWorkdayFunc = workday.CheckAt
+)
+
 // runStatus 打印今天的签到记录。
 func runStatus(cfg *config.Config, token string, options Options) int {
 	state, err := queryStatus(cfg, token)
@@ -88,7 +104,13 @@ func runStatus(cfg *config.Config, token string, options Options) int {
 
 // printCheckinRecords 打印今天的签到记录；jsonOut 为真时输出结构化结果。
 func printCheckinRecords(state map[string]any, cfg *config.Config, ownDepartment flow.OwnDepartmentFunc, jsonOut bool) {
-	enriched := flow.EnrichStatus(cfg, state, ownDepartment)
+	if jsonOut {
+		// --json 时标准输出只能有 JSON：节假日判定的兜底提示改走标准错误。
+		previous := log.Current()
+		log.SetOutput(os.Stderr)
+		defer log.SetOutput(previous)
+	}
+	enriched := flow.EnrichStatusAt(cfg, state, ownDepartment, statusNow(), statusWorkday)
 	profile := enriched.Profile
 	records := api.ParseCheckinRecords(state)
 	if jsonOut {
@@ -100,26 +122,26 @@ func printCheckinRecords(state map[string]any, cfg *config.Config, ownDepartment
 		api.OrDash(profile.Depart), api.OrDash(profile.DepartID))
 	if len(records) == 0 {
 		fmt.Println("  （今天还没有签到记录）")
-		return
-	}
-	for _, record := range records {
-		fmt.Printf("  %s  %s  %s", record.Shift, api.OrDash(record.ClockTime), record.State)
-		if record.NormalTime != "" {
-			fmt.Printf("  正常时间 %s", record.NormalTime)
+	} else {
+		for _, record := range records {
+			fmt.Printf("  %s  %s  %s", record.Shift, api.OrDash(record.ClockTime), record.State)
+			if record.NormalTime != "" {
+				fmt.Printf("  正常时间 %s", record.NormalTime)
+			}
+			if record.Offset != "" && record.Offset != "与正常时间一致" {
+				fmt.Printf("  · %s", record.Offset)
+			}
+			if record.OutWork {
+				fmt.Print("  · 外勤")
+			}
+			if record.Way != "" {
+				fmt.Printf("  · %s", record.Way)
+			}
+			if record.Address != "" {
+				fmt.Printf("  · %s", record.Address)
+			}
+			fmt.Println()
 		}
-		if record.Offset != "" && record.Offset != "与正常时间一致" {
-			fmt.Printf("  · %s", record.Offset)
-		}
-		if record.OutWork {
-			fmt.Print("  · 外勤")
-		}
-		if record.Way != "" {
-			fmt.Printf("  · %s", record.Way)
-		}
-		if record.Address != "" {
-			fmt.Printf("  · %s", record.Address)
-		}
-		fmt.Println()
 	}
 	fmt.Println(enriched.Summary.Text)
 }
@@ -128,24 +150,33 @@ func printCheckinRecords(state map[string]any, cfg *config.Config, ownDepartment
 // 一次只发一个渠道：NOTIFY_CHANNEL 选谁就发谁，不自动换渠道。
 func printNotifyChannel(cfg *config.Config) {
 	label := notifyChannelLabel(cfg.NotifyChannel)
-	fmt.Printf("通知渠道：%s（凭据%s）\n", label, map[bool]string{true: "已配置", false: "未配置"}[notifyReady(cfg)])
-}
-func notifyReady(cfg *config.Config) bool {
-	ready := false
-	switch cfg.NotifyChannel {
-	case config.ChannelFeishu:
-		ready = cfg.FeishuWebhookURL != ""
-	case config.ChannelDingTalk:
-		ready = cfg.DingTalkWebhookURL != ""
-	default:
-		ready = cfg.TelegramToken != "" && cfg.TelegramChatID != ""
+	ok, reason := notify.CheckConfigured(cfg)
+	if ok {
+		fmt.Printf("通知渠道：%s（配置可用）\n", label)
+		return
 	}
-	return ready
+	fmt.Printf("通知渠道：%s（配置不可用：%s）\n", label, reason)
+}
+
+// notifyReady 判断当前通知渠道的配置能不能用（缺凭据或地址不对都算不能用）。
+func notifyReady(cfg *config.Config) bool {
+	ok, _ := notify.CheckConfigured(cfg)
+	return ok
 }
 
 // runNotifyTest 发一条示例通知，确认当前选中的通知渠道是通的。
 // 没有坐标也能跑：照样查一次今日状态，预览里省略坐标与考勤点。
+// 只有真发出去才退出 0：配置不可用（缺凭据、地址格式不对）或发送失败都退出 1，
+// 文本与 JSON 两种模式的退出码一致。
 func runNotifyTest(cfg *config.Config, options Options, token string) int {
+	// 先看通知配置能不能用：不可用就直接失败，
+	// 后面查考勤、查节假日、发通知这些请求一个都不该发。
+	if !options.DryRun {
+		if ok, reason := notify.CheckConfigured(cfg); !ok {
+			printNotifyUnusable(cfg, reason, options)
+			return 1
+		}
+	}
 	state, err := queryStatus(cfg, token)
 	if err != nil {
 		if options.JSONOut {
@@ -157,27 +188,62 @@ func runNotifyTest(cfg *config.Config, options Options, token string) int {
 	}
 	if options.DryRun {
 		if options.JSONOut {
-			printJSON(map[string]any{"sent": false, "dry_run": true})
+			printJSON(map[string]any{"sent": false, "result": "未发送（演练）", "reason": "演练未发送",
+				"channel": notifyChannelLabel(cfg.NotifyChannel), "dry_run": true})
 		} else {
 			fmt.Println("演练完成，已跳过通知发送")
 		}
 		return 0
 	}
 	notification := notifyPreview(cfg, token, state, time.Now())
-	sent := notify.SendResult(cfg, notification)
+	outcome := notify.SendResult(cfg, notification)
+	reason := notifyOutcomeReason(cfg, outcome)
 	if options.JSONOut {
-		printJSON(map[string]any{"sent": sent, "dry_run": false})
-		if !sent {
+		printJSON(map[string]any{"sent": outcome == notify.OutcomeSent, "result": outcome.String(), "reason": reason,
+			"channel": notifyChannelLabel(cfg.NotifyChannel), "dry_run": false})
+		if outcome != notify.OutcomeSent {
 			return 1
 		}
 		return 0
 	}
-	if !sent {
-		fmt.Printf("通知发送: 失败（未配置 %s 凭据？）\n", notifyChannelLabel(cfg.NotifyChannel))
-		return 1
+	switch outcome {
+	case notify.OutcomeSent:
+		fmt.Println("通知发送: 成功")
+		return 0
+	case notify.OutcomeNotConfigured:
+		// 配置不可用：一个请求都没发出去，别写成「发送失败」。
+		fmt.Printf("通知发送: 未发送（%s），请在 .env 里补齐或改正后再试\n", reason)
+	default:
+		fmt.Printf("通知发送: 发送失败（%s），请检查凭据与网络\n", notifyChannelLabel(cfg.NotifyChannel))
 	}
-	fmt.Println("通知发送: 成功")
-	return 0
+	return 1
+}
+
+// notifyOutcomeReason 说明这次通知为什么没发出去：
+// 配置不可用时给出缺哪项或地址哪里不对，发送失败时说明是平台拒收或网络异常。
+func notifyOutcomeReason(cfg *config.Config, outcome notify.Outcome) string {
+	switch outcome {
+	case notify.OutcomeNotConfigured:
+		if _, reason := notify.CheckConfigured(cfg); reason != "" {
+			return reason
+		}
+		return "渠道配置不可用"
+	case notify.OutcomeSent:
+		return ""
+	default:
+		return "平台拒收或网络异常"
+	}
+}
+
+// printNotifyUnusable 打印「通知配置不可用」并退出：
+// 文本说清缺哪项、地址哪里不对，JSON 与正常模式字段一致。
+func printNotifyUnusable(cfg *config.Config, reason string, options Options) {
+	if options.JSONOut {
+		printJSON(map[string]any{"sent": false, "result": notify.OutcomeNotConfigured.String(), "reason": reason,
+			"channel": notifyChannelLabel(cfg.NotifyChannel), "dry_run": false})
+		return
+	}
+	fmt.Printf("通知发送: 未发送（%s），请在 .env 里补齐或改正后再试\n", reason)
 }
 
 func notifyPreview(cfg *config.Config, token string, state map[string]any, now time.Time) notify.Message {
