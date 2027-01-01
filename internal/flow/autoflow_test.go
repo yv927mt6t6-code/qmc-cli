@@ -40,7 +40,7 @@ func TestAutoDryRunAllBranches(test *testing.T) {
 					return "example", nil
 				},
 				client: func(*config.Config, string) CheckinClient { return client },
-				notify: func(*config.Config, notify.Message) bool { sent++; return true },
+				notify: func(*config.Config, notify.Message) notify.Outcome { sent++; return notify.OutcomeSent },
 			}
 			code := runAuto(cfg, AutoOptions{DryRun: true, NoDelay: true}, services)
 			if sent != 0 || warmed != 0 || client.submits != 0 {
@@ -146,7 +146,7 @@ func TestAutoWaitAndRecheckUnderLock(t *testing.T) {
 				workday:   func(*config.Config) (bool, string) { return true, "示例" },
 				token:     func(*config.Config, bool) (string, error) { return "example", nil },
 				client:    func(*config.Config, string) CheckinClient { return client },
-				notify: func(*config.Config, notify.Message) bool {
+				notify: func(*config.Config, notify.Message) notify.Outcome {
 					release, err := BeginCheckin(cfg, false)
 					if err != nil {
 						t.Fatal("发送通知时不应占用凭据锁")
@@ -157,7 +157,7 @@ func TestAutoWaitAndRecheckUnderLock(t *testing.T) {
 						t.Fatal("发送通知时不应占用考勤身份锁")
 					}
 					unlock()
-					return true
+					return notify.OutcomeSent
 				},
 			}
 			code := runAuto(cfg, AutoOptions{NoDelay: noDelay}, services)

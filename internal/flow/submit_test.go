@@ -168,7 +168,7 @@ func TestManualRepeatStillAllowed(test *testing.T) {
 	state := reviewState(1, "08:01:00", "")
 	state["userInfo"] = map[string]any{"groupPlaceList": []any{map[string]any{"placeName": "示例园区", "lng": "121.4", "lat": "30.9"}}}
 	client := &fakeCheckinClient{queryState: state}
-	options := CheckinOptions{Now: time.Date(2026, 12, 21, 8, 20, 0, 0, time.UTC), Client: client, SendResult: func(*config.Config, notify.Message) bool { return true }}
+	options := CheckinOptions{Now: time.Date(2026, 12, 21, 8, 20, 0, 0, time.UTC), Client: client, SendResult: func(*config.Config, notify.Message) notify.Outcome { return notify.OutcomeSent }}
 	release, err := lockAttendance(cfg, state)
 	if err != nil {
 		test.Fatal(err)

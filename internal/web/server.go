@@ -63,7 +63,7 @@ type Server struct {
 	mux            *http.ServeMux
 	client         func(*config.Config) flow.CheckinClient
 	stateFor       func(context.Context, *config.Config) (map[string]any, error)
-	sendResult     func(*config.Config, notify.Message) bool
+	sendResult     func(*config.Config, notify.Message) notify.Outcome
 	loginForToken  func(context.Context, *config.Config) (string, string, error)
 	prepareDetails func(context.Context, *config.Config) (contacts.FetchUserDetailFunc, error)
 	directory      directoryScope

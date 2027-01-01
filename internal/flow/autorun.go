@@ -10,6 +10,7 @@ import (
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/log"
+	"qmc-attendance/internal/notify"
 	"qmc-attendance/internal/runstore"
 )
 
@@ -26,6 +27,8 @@ type autoRun struct {
 	account string
 	now     func() time.Time
 	record  runstore.Run
+	// notifyAttempts 记这次运行实际调用过几次通知发送；0 次表示压根没尝试过。
+	notifyAttempts int
 }
 
 // openAutoRun 写入启动记录；记录库打不开时返回错误，由调用方决定是否继续。
@@ -98,15 +101,15 @@ func (r *autoRun) mark(outcome string, slot int, reason string) {
 	r.record.Outcome, r.record.Slot, r.record.Reason = outcome, slot, reason
 }
 
-// setNotify 记下通知是否发出去。
-func (r *autoRun) setNotify(sent bool) {
+// sendNotify 发出这条通知并记下结果：调用过就算一次尝试。
+// 通知层给的是三态结果（已发出 / 渠道没配凭据 / 发了没成功），原样记进执行记录，
+// 免得把「压根没发」记成「发送失败」。
+func (r *autoRun) sendNotify(send func() notify.Outcome) {
 	if r == nil {
 		return
 	}
-	r.record.Notify = "发送失败"
-	if sent {
-		r.record.Notify = "已发送"
-	}
+	r.notifyAttempts++
+	r.record.Notify = send().String()
 }
 
 // finish 收尾：把结果补到启动记录上。记录库写不进去只写日志，不影响已完成的签到。
@@ -116,6 +119,15 @@ func (r *autoRun) finish() {
 	}
 	if r.record.Outcome == "" {
 		r.record.Outcome = runstore.StatusIncomplete
+	}
+	// 压根没尝试发通知的运行（锁被占用等）写明「未发送」，
+	// 别留一个空字段看着像故障，也别把没发出去说成发送失败。
+	if r.notifyAttempts == 0 && r.record.Notify == "" {
+		if r.record.Outcome == runstore.StatusSkipped {
+			r.record.Notify = "未发送（跳过）"
+		} else {
+			r.record.Notify = "未发送"
+		}
 	}
 	r.record.EndedAt = r.now()
 	if err := r.store.FinishRun(r.account, r.record); err != nil {

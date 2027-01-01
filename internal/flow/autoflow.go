@@ -43,8 +43,9 @@ type autoServices struct {
 	warmup     func(*config.Config, float64) (string, string)
 	token      func(*config.Config, bool) (string, error)
 	client     func(*config.Config, string) CheckinClient
-	notify     func(*config.Config, notify.Message) bool
-	openStore  func(*config.Config) (*runstore.Store, error)
+	// notify 发出通知并回报结果：已发出 / 渠道没配凭据 / 发了没成功。
+	notify    func(*config.Config, notify.Message) notify.Outcome
+	openStore func(*config.Config) (*runstore.Store, error)
 }
 
 // RunAuto 是 qmc att auto 的主流程。
@@ -93,7 +94,9 @@ func runAuto(cfg *config.Config, options AutoOptions, services autoServices) int
 	var pending *notify.ResultOptions
 	defer func() {
 		if pending != nil && !options.DryRun {
-			run.setNotify(services.notify(cfg, notify.BuildResultMessage(*pending)))
+			// 这里确实调用了发送：结果原样记进执行记录，
+			// 压根没走到这一步的运行由 finish 记成「未发送」。
+			run.sendNotify(func() notify.Outcome { return services.notify(cfg, notify.BuildResultMessage(*pending)) })
 		}
 		run.finish()
 	}()

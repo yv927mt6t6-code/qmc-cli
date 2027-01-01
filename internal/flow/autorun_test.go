@@ -77,9 +77,9 @@ func (env *pauseEnv) services(t *testing.T) autoServices {
 		warmup:  func(*config.Config, float64) (string, string) { return "", "" },
 		token:   func(*config.Config, bool) (string, error) { return "example", nil },
 		client:  func(*config.Config, string) CheckinClient { return env.client },
-		notify: func(_ *config.Config, message notify.Message) bool {
+		notify: func(_ *config.Config, message notify.Message) notify.Outcome {
 			env.sent = append(env.sent, message)
-			return true
+			return notify.OutcomeSent
 		},
 		openStore: env.openStore(t),
 	}
@@ -280,7 +280,7 @@ func TestManualCheckinIgnoresPauseRules(t *testing.T) {
 	state := reviewState(1, "", "")
 	state["userInfo"] = map[string]any{"groupPlaceList": []any{map[string]any{"placeName": "示例园区", "lng": "121.4", "lat": "30.9"}}}
 	client := &fakeCheckinClient{queryState: state}
-	options := CheckinOptions{Now: now, Client: client, SendResult: func(*config.Config, notify.Message) bool { return true }}
+	options := CheckinOptions{Now: now, Client: client, SendResult: func(*config.Config, notify.Message) notify.Outcome { return notify.OutcomeSent }}
 	result, err := Checkin(context.Background(), env.config(), "", state, options)
 	if err != nil || client.submits != 1 {
 		t.Fatalf("手动签到不应受暂停规则影响：%v %v", result, err)
@@ -390,5 +390,77 @@ func TestAutoRecordsBusyLocks(t *testing.T) {
 		if code != 1 || env.client.submits != 0 || len(runs) != 1 || runs[0].Outcome != runstore.StatusSkipped || runs[0].Reason == "" || runs[0].Slot != api.ShiftOnDuty || runs[0].EndedAt.IsZero() {
 			t.Fatalf("冲突记录错误 %+v", runs)
 		}
+	}
+}
+
+// 通知结果要分清四种情况：发出去了、渠道没配凭据、尝试了但失败、压根没尝试发送。
+// 跳过的运行没提交，但跳过通知如果发了失败，也得留下失败痕迹。
+func TestAutoNotifyOutcomeDistinguishesAttempt(t *testing.T) {
+	for _, mode := range []string{"holiday failed", "holiday sent", "holiday unconfigured", "paused failed", "lock", "submitted failed"} {
+		t.Run(mode, func(t *testing.T) {
+			env := &pauseEnv{now: time.Date(2026, 12, 30, 8, 20, 0, 0, time.UTC)}
+			services := env.services(t)
+			attempts := 0
+			services.notify = func(_ *config.Config, message notify.Message) notify.Outcome {
+				env.sent = append(env.sent, message)
+				attempts++
+				switch mode {
+				case "holiday failed", "paused failed", "submitted failed":
+					return notify.OutcomeFailed
+				case "holiday unconfigured":
+					// 渠道没配凭据：一个请求都没发出去，不能记成发送失败。
+					return notify.OutcomeNotConfigured
+				default:
+					return notify.OutcomeSent
+				}
+			}
+			var unlock func()
+			switch mode {
+			case "holiday failed", "holiday sent", "holiday unconfigured":
+				services.workday = func(*config.Config) (bool, string) { return false, "节假日（示例节日）" }
+			case "paused failed":
+				services.openStore = func(cfg *config.Config) (*runstore.Store, error) {
+					store, err := env.openStore(t)(cfg)
+					if err == nil {
+						day := env.now.Format(time.DateOnly)
+						if _, _, err := store.AddPause(cfg.AccountKey(), runstore.PauseRule{From: day, To: day}, day); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return store, err
+				}
+			case "lock":
+				var err error
+				unlock, err = BeginCheckin(env.config(), false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unlock()
+			}
+			runAuto(env.config(), AutoOptions{NoDelay: true}, services)
+			runs := env.runs(t)
+			if len(runs) != 1 {
+				t.Fatalf("应记下一条执行记录：%+v", runs)
+			}
+			wantNotify, wantAttempts := "发送失败", 1
+			switch mode {
+			case "holiday sent":
+				wantNotify = "已发送"
+			case "holiday unconfigured":
+				wantNotify = "未发送（配置不可用）"
+			case "lock":
+				// 锁被占用：压根没尝试发送，不该记成发送失败。
+				wantNotify, wantAttempts = "未发送（跳过）", 0
+			}
+			if runs[0].Notify != wantNotify {
+				t.Fatalf("%s: 通知该记 %q，实际 %+v", mode, wantNotify, runs[0])
+			}
+			if attempts != wantAttempts {
+				t.Fatalf("%s: 通知尝试次数应为 %d，实际 %d", mode, wantAttempts, attempts)
+			}
+			if mode != "submitted failed" && runs[0].Outcome != runstore.StatusSkipped {
+				t.Fatalf("%s: 应记成跳过：%+v", mode, runs[0])
+			}
+		})
 	}
 }

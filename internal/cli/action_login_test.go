@@ -7,9 +7,11 @@ import (
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/contacts"
 	"testing"
+	"time"
 )
 
 func TestRunActionKeepsTokenWhenContactSyncFails(test *testing.T) {
+	useStatusClock(test, time.Date(2026, 12, 21, 8, 20, 0, 0, time.UTC), true, "工作日")
 	cfg, err := config.LoadFrom(filepath.Join(test.TempDir(), ".env"))
 	if err != nil {
 		test.Fatal(err)
