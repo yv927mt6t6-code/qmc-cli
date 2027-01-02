@@ -912,7 +912,10 @@ cd /path/to/qmc
 
 - 凭据只写 `.env`，代码、文档、定时任务配置里不出现真实值。
 - `.env` 权限保持 `600`。
-- 改完先 `gofmt -l .`、`go vet ./...`、`go test ./...`。
+- 改完先跑 `gofmt -l .`、`go vet ./...`、`go test ./...`，保留 Go 默认的包间并行。
+  要重跑全部用例，用 `go test -count=1 ./...` 或 `make test`，构建缓存仍可复用。
+- 会获取签到锁的测试包在 `TestMain` 中用 `netguard.RunIsolated(m.Run)` 禁止外网并分配独立临时目录。
+  验证同一账号跨进程互斥时，子进程要继承父进程的临时目录和用户主目录。
 - 单元测试不许联网：`internal/netguard` 在 `TestMain` 里把 `http.DefaultTransport`
   换成挡板，指向外网的请求立刻失败（回环地址放行，httptest 还能用）。
   要发请求的地方用接口注入（`flow.CheckinClient`），测试传假实现。

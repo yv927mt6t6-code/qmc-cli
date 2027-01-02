@@ -1,16 +1,28 @@
 package flow
 
 import (
+	"flag"
 	"net/http"
 	"os"
 	"qmc-attendance/internal/netguard"
 	"testing"
 )
 
-// TestMain 禁掉外网：单元测试不许访问真实服务器，
-// 指向外网的请求会立刻失败，而不是偷偷打到生产接口上。
-// 本地 httptest 服务器（回环地址）不受影响。
+// 只有父测试显式传入专属回执路径时才是子进程，外层环境变量不能切换角色。
+var checkinChildMarker = flag.String("qmc-checkin-marker", "", "签到锁子进程的成功回执路径")
+
+const (
+	checkinRoleEnv = "QMC_TEST_CHECKIN_ROLE"
+	sharedLocks    = "shared"
+	isolatedLocks  = "isolated"
+)
+
 func TestMain(m *testing.M) {
-	http.DefaultTransport = netguard.Deny(http.DefaultTransport)
-	os.Exit(m.Run())
+	flag.Parse()
+	// 只有验证真实跨进程互斥的子进程要继承父进程的锁目录。
+	if *checkinChildMarker != "" && os.Getenv(checkinRoleEnv) == sharedLocks {
+		http.DefaultTransport = netguard.Deny(http.DefaultTransport)
+		os.Exit(m.Run())
+	}
+	os.Exit(netguard.RunIsolated(m.Run))
 }
