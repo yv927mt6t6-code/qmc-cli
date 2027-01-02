@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"qmc-attendance/internal/api"
 	"qmc-attendance/internal/config"
 	"qmc-attendance/internal/notify"
+	"regexp"
 	"testing"
 	"time"
 )
@@ -89,9 +91,13 @@ func TestDefiniteRejectionRerunsPreSubmitReview(test *testing.T) {
 		return errors.New("签到记录已变化，停止提交")
 	}
 	client := &fakeCheckinClient{submitErr: &api.SubmitRejected{Message: "拒绝"}}
-	attempt := submission{started: start, now: func() time.Time { return start }, beforePost: beforePost}
-	if _, err := attempt.submit(test.Context(), client, api.PickedLocation{}); err == nil || client.submits != 1 || reviewCalls != 2 {
-		test.Fatalf("重试前该重跑 beforePost 并拦下第二轮：提交 %d 次、review %d 次、err %v", client.submits, reviewCalls, err)
+	var waited time.Duration
+	attempt := submission{started: start, beforePost: beforePost,
+		now:   func() time.Time { return start.Add(waited) },
+		sleep: func(d time.Duration) { waited += d },
+	}
+	if _, err := attempt.submit(test.Context(), client, api.PickedLocation{}); err == nil || client.submits != 1 || reviewCalls != 2 || waited != 5*time.Second {
+		test.Fatalf("重试前该重跑 beforePost 并拦下第二轮：提交 %d 次、review %d 次、退避 %v、err %v", client.submits, reviewCalls, waited, err)
 	}
 }
 
@@ -121,36 +127,78 @@ func TestRetryStopsOnCrossWindowNewRecord(test *testing.T) {
 		}
 		return nil
 	}
-	attempt := submission{slot: slot, before: initial, started: start, now: func() time.Time { return start }, beforePost: beforePost}
-	if _, err := attempt.submit(test.Context(), client, api.PickedLocation{}); err == nil || client.submits != 1 || calls != 2 {
-		test.Fatalf("跨窗口新记录该拦下第二轮：提交 %d 次、review %d 次、err %v", client.submits, calls, err)
+	var waited time.Duration
+	attempt := submission{slot: slot, before: initial, started: start, beforePost: beforePost,
+		now:   func() time.Time { return start.Add(waited) },
+		sleep: func(d time.Duration) { waited += d },
+	}
+	if _, err := attempt.submit(test.Context(), client, api.PickedLocation{}); err == nil || client.submits != 1 || calls != 2 || waited != 5*time.Second {
+		test.Fatalf("跨窗口新记录该拦下第二轮：提交 %d 次、review %d 次、退避 %v、err %v", client.submits, calls, waited, err)
+	}
+}
+
+func runCheckinChild(t *testing.T, role, account string) {
+	t.Helper()
+	marker := filepath.Join(t.TempDir(), "checkin.ok")
+	child := exec.CommandContext(t.Context(), os.Args[0],
+		"-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-qmc-checkin-marker="+marker)
+	child.Env = append(os.Environ(), checkinRoleEnv+"="+role, "QMC_TEST_ACCOUNT="+account)
+	out, err := child.CombinedOutput()
+	if err != nil {
+		t.Fatalf("签到锁子进程 %s 失败 %v，输出 %s", role, err, out)
+	}
+	// -test.run 没选中任何测试时退出码也是 0，必须收到目标测试完成断言后的回执。
+	if data, err := os.ReadFile(marker); err != nil || string(data) != t.Name() {
+		t.Fatalf("签到锁子进程 %s 缺少匹配的成功回执，读取错误 %v，输出 %s", role, err, out)
+	}
+}
+
+func confirmCheckinChild(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile(*checkinChildMarker, []byte(t.Name()), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestConcurrentCheckinProcesses(test *testing.T) {
-	account := os.Getenv("QMC_TEST_ACCOUNT")
-	if account != "" {
-		cfg := &config.Config{Phone: account}
-		if code := runAuto(cfg, AutoOptions{NoDelay: true}, autoServices{now: time.Now, openStore: testRunStore(test)}); code != 1 {
+	const appID = "example-app"
+	if *checkinChildMarker != "" {
+		cfg := &config.Config{Phone: os.Getenv("QMC_TEST_ACCOUNT"), AppID: appID}
+		now := func() time.Time { return time.Date(2026, 12, 21, 8, 15, 0, 0, time.UTC) }
+		if code := runAuto(cfg, AutoOptions{NoDelay: true}, autoServices{now: now, openStore: testRunStore(test)}); code != 1 {
 			test.Fatal("并发自动签到不应进入业务流程")
 		}
 		if _, err := BeginCheckin(cfg, false); !errors.Is(err, ErrConcurrentCheckin) {
 			test.Fatal("冲突应立即返回")
 		}
+		if _, err := lockAttendance(cfg, nil); !errors.Is(err, ErrConcurrentCheckin) {
+			test.Fatalf("同一考勤身份应跨进程互斥，实际 %v", err)
+		}
+		otherApp := &config.Config{Phone: cfg.Phone, AppID: "another-example-app"}
+		release, err := BeginCheckin(otherApp, false)
+		if err != nil {
+			test.Fatalf("同账号不同 AppID 应能获取各自的凭据锁，实际 %v", err)
+		}
+		defer release()
+		if _, err := lockAttendance(otherApp, nil); !errors.Is(err, ErrConcurrentCheckin) {
+			test.Fatalf("不同 AppID 的同一考勤身份仍应互斥，实际 %v", err)
+		}
+		confirmCheckinChild(test)
 		return
 	}
-	cfg := &config.Config{Phone: test.TempDir()}
+	cfg := &config.Config{Phone: test.TempDir(), AppID: appID}
 	release, err := BeginCheckin(cfg, false)
 	if err != nil {
 		test.Fatal(err)
 	}
 	defer release()
-	child := exec.Command(os.Args[0], "-test.run=^TestConcurrentCheckinProcesses$")
-	child.Env = append(os.Environ(), "QMC_TEST_ACCOUNT="+cfg.Phone)
-	if err := child.Run(); err != nil {
+	unlock, err := lockAttendance(cfg, nil)
+	if err != nil {
 		test.Fatal(err)
 	}
-	other, err := BeginCheckin(&config.Config{Phone: cfg.Phone + "-other"}, false)
+	defer unlock()
+	runCheckinChild(test, sharedLocks, cfg.Phone)
+	other, err := BeginCheckin(&config.Config{Phone: cfg.Phone + "-other", AppID: appID}, false)
 	if err != nil {
 		test.Fatal(err)
 	}
@@ -161,6 +209,21 @@ func TestConcurrentCheckinProcesses(test *testing.T) {
 		test.Fatal("主动再次签到应允许")
 	}
 	again()
+}
+
+// 模拟另一个包同时使用同一份虚构考勤身份。父进程一直持锁，避免靠调度时序碰撞。
+func TestCheckinPackageIsolation(t *testing.T) {
+	cfg := new(pauseEnv).config()
+	release, err := lockAttendance(cfg, reviewState(1, "", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if *checkinChildMarker != "" {
+		confirmCheckinChild(t)
+		return
+	}
+	runCheckinChild(t, isolatedLocks, cfg.Phone)
 }
 
 func TestManualRepeatStillAllowed(test *testing.T) {

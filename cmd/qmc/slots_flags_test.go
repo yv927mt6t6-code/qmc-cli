@@ -137,7 +137,9 @@ func TestRunSlotDiagnostics(t *testing.T) {
 		for _, args := range [][]string{{"att", "outing", "--field"}, {"att", "outing", "--field", "--json"}} {
 			var code int
 			out, diag := captureBoth(t, func() { code = run(args) })
-			if code != 1 || out != "" || strings.Contains(diag, "private") || !strings.Contains(diag, "示例鉴权日志") {
+			// 未登录提示包含配置路径，macOS 的临时目录可能位于 /private/tmp。
+			withoutPath := strings.ReplaceAll(diag, os.Getenv("QMC_ENV_FILE"), "")
+			if code != 1 || out != "" || strings.Contains(withoutPath, "private") || !strings.Contains(diag, "示例鉴权日志") {
 				t.Fatalf("%v code=%d stdout=%q stderr=%q", args, code, out, diag)
 			}
 			for _, want := range tc.want {
