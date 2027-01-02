@@ -144,6 +144,32 @@ func TestSetConfigsRejectsBadValue(t *testing.T) {
 	}
 }
 
+func TestSetConfigsRejectsMalformedItem(t *testing.T) {
+	tmpDir := t.TempDir()
+	envFile := filepath.Join(tmpDir, ".env")
+	const original = "QMC_PHONE=13800000000\n"
+	if err := os.WriteFile(envFile, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFrom(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	captureStdout(t, func() {
+		if code := setConfigs(cfg, []string{"QMC_PHONE"}); code != 2 {
+			t.Errorf("缺少等号该返回 2，实际 %d", code)
+		}
+	})
+	data, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != original {
+		t.Fatalf("setConfigs() changed .env from %q to %q", original, string(data))
+	}
+}
+
 // .env 里写了但不在清单里的键，要单独列出来（多半是历史残留）。
 func TestExtraKeysFindsUnregisteredKeys(t *testing.T) {
 	envFile := filepath.Join(t.TempDir(), ".env")

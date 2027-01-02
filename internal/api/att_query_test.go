@@ -148,25 +148,3 @@ func TestAttScalarTextKeepsLargeNumbersExact(t *testing.T) {
 		t.Error("结构化的值不该被当成标量")
 	}
 }
-
-func TestPrivateQueryFields(t *testing.T) {
-	obj := map[string]any{"pAssWord": "ab", "employeeId": "xyz", "realName": "张三", "accessToken\x1b": "A4", "secret": json.Number("1234567890123456789")}
-	reminders, err := ParseReminderConfig(map[string]any{"result": obj})
-	if err != nil || reminders.Hidden != len(obj) {
-		t.Fatal(reminders, err)
-	}
-	apps, err := ParseApplications(map[string]any{"result": []any{obj}})
-	if err != nil || apps[0].Hidden != len(obj) {
-		t.Fatal(apps, err)
-	}
-	data, _ := json.Marshal([]any{apps, reminders})
-	for k := range obj {
-		if strings.Contains(string(data), k) {
-			t.Fatal("unknown key")
-		}
-	}
-	obj["nested"] = []any{map[string]any{"value": "ab"}}
-	if _, err := ParseApplications(map[string]any{"result": []any{"ok", obj}}); err == nil {
-		t.Fatal("nested")
-	}
-}

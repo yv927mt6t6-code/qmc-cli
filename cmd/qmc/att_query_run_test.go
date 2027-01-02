@@ -70,6 +70,9 @@ func TestRunAttQueryCommands(t *testing.T) {
 			t.Fatalf("applications code = %d", code)
 		}
 	})
+	if stderr != "" {
+		t.Errorf("applications 不应输出到 stderr：%q", stderr)
+	}
 	if reader.day != "2026-12-30" {
 		t.Errorf("--date 应透传到业务层，实际 %q", reader.day)
 	}
