@@ -139,7 +139,7 @@ func Checkin(ctx context.Context, cfg *config.Config, token string, state map[st
 		clockNow = func() time.Time { return options.Now }
 	}
 	version := CheckinVersion(cfg, state, now, target.Name)
-	beforePost := func(at time.Time) error {
+	beforePost := func(time.Time) error {
 		if err := cfg.CheckCurrent(); err != nil {
 			return err
 		}
@@ -147,7 +147,8 @@ func Checkin(ctx context.Context, cfg *config.Config, token string, state map[st
 		if err != nil {
 			return errors.New("提交前复查失败")
 		}
-		at = clockNow()
+		// 复查可能跨过场次边界，沿用查询完成后的时刻。
+		at := clockNow()
 		if err := cfg.CheckCurrent(); err != nil {
 			return err
 		}

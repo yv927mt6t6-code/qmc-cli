@@ -30,7 +30,6 @@ type pauseEnv struct {
 	now      time.Time
 	rule     *runstore.PauseRule
 	storeErr error
-	onWait   func(*runstore.Store)
 	sent     []notify.Message
 	client   *changingStateClient
 	store    *runstore.Store

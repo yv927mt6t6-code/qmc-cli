@@ -69,7 +69,7 @@ func TestContactsDirectory(test *testing.T) {
 			Departments []node
 		}
 	}
-	if err := json.Unmarshal([]byte(response.Body.String()), &result); err != nil {
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		test.Fatal(err)
 	}
 	if result.Counts["contacts"] != 1 || result.Counts["departments"] != 2 || result.Counts["members"] != 2 {

@@ -26,9 +26,7 @@ func RenderTelegram(message Message) string {
 	for _, line := range message.Lines {
 		parts = append(parts, fmt.Sprintf("%s %s", line.Label, escapeHTML(line.Value)))
 	}
-	for _, note := range message.Notes {
-		parts = append(parts, note)
-	}
+	parts = append(parts, message.Notes...)
 	return strings.Join(parts, "\n")
 }
 
@@ -38,8 +36,6 @@ func RenderPlain(message Message) string {
 	for _, line := range message.Lines {
 		parts = append(parts, fmt.Sprintf("%s %s", line.Label, line.Value))
 	}
-	for _, note := range message.Notes {
-		parts = append(parts, note)
-	}
+	parts = append(parts, message.Notes...)
 	return strings.Join(parts, "\n")
 }

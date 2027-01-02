@@ -78,17 +78,7 @@ func TestCalendarRenderSample(t *testing.T) {
 // 每一格宽度必须一致：日期两位 + 标记显示宽度 + 补位，中英文与 ASCII 标记混排不错位。
 func TestCalendarColumnWidthMixedMarkers(t *testing.T) {
 	now := time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC) // 周日开头
-	days := []api.HistoryDay{}
 	statuses := []Status{StatusNormal, StatusLate, StatusEarly, StatusMissing, StatusUnverified, StatusNone, StatusFuture}
-	for day := 1; day <= 7; day++ {
-		date := fmt.Sprintf("2026-03-0%d", day)
-		cell := CalendarCell{Date: date, Status: statuses[day-1]}
-		if cell.Status != StatusFuture {
-			cell.Shifts = []ShiftCell{}
-		}
-		days = append(days, api.HistoryDay{Date: date})
-		_ = cell
-	}
 	// 直接构造逐状态格子，避免依赖当日记录。
 	calendar := Calendar{Month: "2026-03", AsOf: now.Format(time.DateOnly)}
 	for day := 1; day <= 7; day++ {

@@ -15,10 +15,7 @@ import (
 // godotenv 会把 regexp 拖进二进制，白白多占约 250 KB。
 // dotenv_test.go 会拿 godotenv 当基准逐条比对，保证行为不会跑偏。
 
-// envSpace 是 .env 里当作空白处理的字符（与 godotenv 一致，不含换行）。
-const envSpace = "\t\v\f\r \u0085\u00a0"
-
-// isEnvSpace 判断一个字符是否属于 envSpace。
+// isEnvSpace 判断 .env 中的空白字符（与 godotenv 一致，不含换行）。
 func isEnvSpace(char rune) bool {
 	switch char {
 	case '\t', '\v', '\f', '\r', ' ', 0x85, 0xA0:
