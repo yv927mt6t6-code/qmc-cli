@@ -85,10 +85,6 @@ func RequiredHistoryMonths(days int, now time.Time) []string {
 	return []string{previous.Format("2006-01"), current.Format("2006-01")}
 }
 
-func daysInMonth(month time.Time) int {
-	return month.AddDate(0, 1, -1).Day()
-}
-
 func historyCalendar(groups []any, month string, now time.Time) ([]HistoryDay, bool) {
 	complete, days := censusHistoryCalendar(groups, month, now)
 	if !complete {

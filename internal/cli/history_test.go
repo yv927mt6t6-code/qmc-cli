@@ -10,15 +10,6 @@ import (
 	"qmc-attendance/internal/config"
 )
 
-func historyFixture(now time.Time) []any {
-	previous := now.AddDate(0, -1, 0).Format("2006-01")
-	current := now.Format("2006-01")
-	return []any{
-		historyMonthFixture(current, now.Day(), now.Day(), now),
-		historyMonthFixture(previous, 1, 1, now),
-	}
-}
-
 func historyMonthFixture(month string, start, end int, now time.Time) []any {
 	var days []any
 	for day := start; day <= end; day++ {

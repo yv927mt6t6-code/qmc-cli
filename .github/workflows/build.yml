@@ -73,15 +73,43 @@ jobs:
       - name: 校验生成的 systemd 单元
         run: QMC_VERIFY_SYSTEMD=1 go test -count=1 -run '^TestVerifySystemdUnits$' ./internal/schedule
 
-      - name: 补充静态检查
+  audit:
+    name: Staticcheck / gosec
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+          # 工具版本跟随工作流更新，单独缓存下载的模块和编译结果。
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/build.yml
+
+      # 固定版本，避免上游新增规则或更改 Go 版本要求时影响同一提交的检查结果。
+      - name: 安装 Staticcheck 和 gosec
+        id: install
+        shell: bash
         run: |
-          for tool in staticcheck gosec; do
-            if command -v "$tool" >/dev/null; then
-              "$tool" ./...
-            else
-              echo "::notice::$tool 未预装，本次跳过该检查"
-            fi
-          done
+          export GOBIN="$RUNNER_TEMP/audit-bin"
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2 || {
+            echo "::error::Staticcheck 安装失败"
+            exit 1
+          }
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0 || {
+            echo "::error::gosec 安装失败"
+            exit 1
+          }
+          echo "$GOBIN" >> "$GITHUB_PATH"
+
+      - name: Staticcheck
+        run: staticcheck ./...
+
+      - name: gosec 新增告警检查
+        # 即使 Staticcheck 报错，也要收集 gosec 的结果。
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python3 .github/audit/gosec-baseline.py
 
   platform-test:
     name: 原生任务调度与文件锁 (windows-latest)

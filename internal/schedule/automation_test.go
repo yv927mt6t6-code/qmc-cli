@@ -141,10 +141,6 @@ func TestScheduleHistoryDefaultsAndFilters(t *testing.T) {
 	}
 
 	// 账号隔离：另一个账号看不到这些记录。
-	other := *fixture.cfg
-	other.Phone = "13900000000"
-	code, output = fixture.run("history", Options{})
-	_ = other
 	fixture.cfg.Phone = "13900000000"
 	code, output = fixture.run("history", Options{})
 	if code != 0 || !strings.Contains(output, "没有符合条件") || strings.Contains(output, "#1") {

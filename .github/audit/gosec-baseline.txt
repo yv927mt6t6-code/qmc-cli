@@ -1,0 +1,68 @@
+G101	HIGH	internal/api/protocol.go	Potential hardcoded credentials	202194b065bb6d75	命中 OAuthTokenPath 的接口路径常量，无凭据值
+G103	LOW	internal/cli/term_{darwin,linux}.go	Use of unsafe calls should be audited	9a30da738a736fed	终端回显控制通过 ioctl 传递 termios 指针
+G104	LOW	internal/cli/action.go	Errors unhandled	28d036c229ca099a	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/action.go	Errors unhandled	3da0250fc190acc0	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/action.go	Errors unhandled	79df6fc5ff8c1f53	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/action.go	Errors unhandled	89569edcf38ca875	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/action.go	Errors unhandled	c89e168ba2917347	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/action.go	Errors unhandled	ddde8ddafec9f6d6	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/action.go	Errors unhandled	f5c13f10ea23218b	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/attendance.go	Errors unhandled	50fff0a5f517014d	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/configs.go	Errors unhandled	68963d5005ffc196	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/contacts.go	Errors unhandled	1f61d58df9bd74cc	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/contacts.go	Errors unhandled	1f61d58df9bd74cc	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/contacts.go	Errors unhandled	1f61d58df9bd74cc	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/contacts.go	Errors unhandled	1f61d58df9bd74cc	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/contacts.go	Errors unhandled	1f61d58df9bd74cc	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/contacts.go	Errors unhandled	1f61d58df9bd74cc	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/contacts_meta.go	Errors unhandled	0e8f05657fc942a9	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/contacts_meta.go	Errors unhandled	2066f75b15dca590	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/contacts_meta.go	Errors unhandled	7a269fab2a694c7e	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/contacts_meta.go	Errors unhandled	92388ec70c5a29f8	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/history.go	Errors unhandled	50fff0a5f517014d	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/list.go	Errors unhandled	79df6fc5ff8c1f53	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/list.go	Errors unhandled	ae6f729dd7b8e368	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/reapply.go	Errors unhandled	50fff0a5f517014d	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/reapply.go	Errors unhandled	969fd94c62e9c81f	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/cli/reapply_month.go	Errors unhandled	50fff0a5f517014d	printJSON 已向标准错误报告写出失败，调用方未按写出结果调整退出码
+G104	LOW	internal/contacts/cache.go	Errors unhandled	3f38226b64035c0d	扫描失败后释放查询结果，仅返回原始错误
+G104	LOW	internal/contacts/sqlite.go	Errors unhandled	5ba8b09aff34f95e	迁移失败后关闭数据库，仅返回迁移错误
+G104	LOW	internal/contacts/sync.go	Errors unhandled	dce47e5be542241a	同步登记后释放缓存锁，未检查关闭结果
+G104	LOW	internal/contacts/syncmeta.go	Errors unhandled	3f38226b64035c0d	释放同步轮次查询结果，未单独处理关闭错误
+G104	LOW	internal/contacts/syncmeta.go	Errors unhandled	3f38226b64035c0d	释放同步轮次查询结果，未单独处理关闭错误
+G104	LOW	internal/flow/guard.go	Errors unhandled	6283cc49b8108cf7	签到结束时释放文件锁，未检查关闭结果
+G104	LOW	internal/localguard/lock.go	Errors unhandled	42a5c998e35136ee	加锁失败后关闭文件，仅返回加锁错误
+G104	LOW	internal/log/log.go	Errors unhandled	42a5c998e35136ee	设置权限失败后关闭文件并停止写日志，未检查关闭结果
+G115	HIGH	internal/api/protocol.go	integer overflow conversion int -> byte	0d913c7a7dcc41d9	PKCS#7 填充长度转为单字节，当前调用使用 AES 分组大小
+G115	HIGH	internal/api/protocol.go	integer overflow conversion int -> byte	f5b572302fde9240	固定字母表长度转为单字节，长度为 26
+G115	HIGH	internal/api/seal.go	integer overflow conversion int -> byte	5b95e308f51707ba	DER 整数采用单字节长度，待核对长输入边界
+G115	HIGH	internal/api/seal.go	integer overflow conversion int -> byte	6f4309abae9ed1fb	DER 字节串采用单字节长度，待核对长输入边界
+G115	HIGH	internal/api/seal.go	integer overflow conversion int -> byte	d815950393e98b4e	DER 序列采用单字节长度，待核对长输入边界
+G202	MEDIUM	internal/contacts/cache.go	SQL string concatenation	9044b810ab7872d5	清理缓存时拼接的表名来自代码内固定列表
+G204	MEDIUM	internal/schedule/command.go	Subprocess launched with variable	2435982a84da93a3	调度后端固定命令名并逐项传参，依赖本机 PATH
+G301	MEDIUM	internal/schedule/launchd.go	Expect directory permissions to be 0750 or less	4976860555716398	创建 LaunchAgents 目录使用 0755，其他用户可读目录项
+G301	MEDIUM	internal/schedule/systemd.go	Expect directory permissions to be 0750 or less	9e78d8cfa2aaae70	创建用户单元目录使用 0755，其他用户可读目录项
+G303	MEDIUM	internal/schedule/schtasks.go	File creation in shared tmp directory without using ioutil.Tempfile	c668d2c107cc757e	Windows 任务 XML 在临时目录使用固定文件名，存在碰撞风险，待整改
+G304	MEDIUM	internal/cli/reapply.go	Potential file inclusion via variable	dbfffc239169cd90	读取命令行指定的本地表单或审批节点文件，路径由调用者选择
+G304	MEDIUM	internal/cli/reapply.go	Potential file inclusion via variable	dbfffc239169cd90	读取命令行指定的本地表单或审批节点文件，路径由调用者选择
+G304	MEDIUM	internal/config/config.go	Potential file inclusion via variable	dbfffc239169cd90	更新前重新读取配置文件，路径可由环境变量覆盖
+G304	MEDIUM	internal/config/dotenv.go	Potential file inclusion via variable	dbfffc239169cd90	读取用户配置文件，路径可由环境变量覆盖
+G304	MEDIUM	internal/localguard/lock.go	Potential file inclusion via variable	9bee4ef15843cc68	按调用方给出的路径打开本地锁文件，创建权限 0600
+G304	MEDIUM	internal/log/log.go	Potential file inclusion via variable	340e047feaea191a	追加固定文件 sign.log，目录可由 QMC_LOG_DIR 覆盖
+G304	MEDIUM	internal/schedule/fingerprint.go	Potential file inclusion via variable	dbfffc239169cd90	读取任务指向的二进制以计算指纹，路径来自本机任务配置
+G304	MEDIUM	internal/schedule/inspection.go	Potential file inclusion via variable	e002b30f196c9a4d	读取用户 LaunchAgents 下的生效配置以展示触发时刻
+G304	MEDIUM	internal/schedule/launchd.go	Potential file inclusion via variable	dbfffc239169cd90	读取已装 plist 或运行目录副本以检查任务
+G304	MEDIUM	internal/schedule/launchd.go	Potential file inclusion via variable	dbfffc239169cd90	读取已装 plist 或运行目录副本以检查任务
+G304	MEDIUM	internal/schedule/legacy.go	Potential file inclusion via variable	dbfffc239169cd90	读取本机旧任务候选 plist 以核对归属
+G304	MEDIUM	internal/schedule/systemd.go	Potential file inclusion via variable	dbfffc239169cd90	从用户单元目录读取定时器触发时刻
+G306	MEDIUM	internal/schedule/launchd.go	Expect WriteFile permissions to be 0600 or less	3804f7af142bdee0	运行目录中的 plist 副本使用 0644，可暴露本地路径和触发时刻
+G306	MEDIUM	internal/schedule/launchd.go	Expect WriteFile permissions to be 0600 or less	f491dc77fd7cd04a	生效的 LaunchAgents plist 使用 0644，可暴露本地路径和触发时刻
+G306	MEDIUM	internal/schedule/systemd.go	Expect WriteFile permissions to be 0600 or less	2372af5aac29f55a	systemd 服务配置使用 0644，可暴露本地路径
+G306	MEDIUM	internal/schedule/systemd.go	Expect WriteFile permissions to be 0600 or less	fbd6f6334b4322de	systemd 定时器配置使用 0644，可暴露触发时刻
+G401	MEDIUM	internal/api/protocol.go	Use of weak cryptographic primitive	5de459ed6ca1f8ec	网关签名沿用 MD5，迁移需与服务端协调
+G401	MEDIUM	internal/auth/guomi.go	Use of weak cryptographic primitive	fd0a176f869d203b	登录协议沿用 MD5 摘要，迁移需与服务端协调
+G407	HIGH	internal/api/protocol.go	Use of hardcoded IV/nonce for encryption by passing converted string by passing hardcoded constant	478ae26289a1e030	请求加密沿用协议固定 IV，待与服务端协调迁移
+G501	MEDIUM	internal/api/protocol.go	Blocklisted import crypto/md5: weak cryptographic primitive	dc06783b95e9180d	网关签名依赖旧协议的 MD5 包
+G501	MEDIUM	internal/auth/guomi.go	Blocklisted import crypto/md5: weak cryptographic primitive	dc06783b95e9180d	登录摘要依赖旧协议的 MD5 包
+G703	HIGH	internal/log/log.go	Path traversal via taint analysis: os.MkdirAll	b65fa7d7d8f8259c	QMC_LOG_DIR 可影响本地目录创建位置，路径边界待复核
+G703	HIGH	internal/log/log.go	Path traversal via taint analysis: os.OpenFile	340e047feaea191a	QMC_LOG_DIR 可影响日志文件写入位置，路径边界待复核

@@ -534,8 +534,7 @@ func TestReapplyRequestSummaryHidesSecrets(t *testing.T) {
 		}
 	}
 
-	// 请求本身的字段全都不导出：直接序列化它只会得到空对象，
-	// 谁也不能把认证、密钥、请求头顺手打印出去。
+	//lint:ignore SA9005 故意序列化无导出字段的请求，验证认证信息、密钥和请求头都不会泄露。
 	raw, err := json.Marshal(request)
 	if err != nil {
 		t.Fatalf("序列化请求失败: %v", err)

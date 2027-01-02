@@ -37,7 +37,7 @@ func TestLoginKeepsTokenWhenContactSyncFails(t *testing.T) {
 		ContactSynced    bool   `json:"contactSynced"`
 		ContactSyncError string `json:"contactSyncError"`
 	}
-	if err := json.Unmarshal([]byte(response.Body.String()), &payload); err != nil {
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := config.LoadFrom(server.cfg.Load().EnvFile)

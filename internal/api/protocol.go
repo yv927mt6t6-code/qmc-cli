@@ -327,6 +327,7 @@ func rsaEncrypt(plaintext string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("内置公钥不是 RSA 公钥")
 	}
+	//lint:ignore SA1019 服务端协议要求 RSA PKCS#1 v1.5 填充，单改客户端会导致密文无法解密。
 	encrypted, err := rsa.EncryptPKCS1v15(rand.Reader, rsaKey, []byte(plaintext))
 	if err != nil {
 		return "", fmt.Errorf("RSA 加密失败: %w", err)

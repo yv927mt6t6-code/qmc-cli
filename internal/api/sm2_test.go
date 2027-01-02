@@ -13,16 +13,19 @@ func TestSm2ScalarMultMatchesLibrary(t *testing.T) {
 	curve := sm2ec.P256()
 	pubX := new(big.Int).SetBytes(hexBytes(SealSM2PubKeyX))
 	pubY := new(big.Int).SetBytes(hexBytes(SealSM2PubKeyY))
+	//lint:ignore SA1019 用 gmsm 的 SM2 曲线独立检查公钥坐标，crypto/ecdh 不支持该曲线。
 	if !curve.IsOnCurve(pubX, pubY) {
 		t.Fatal("内置的服务端公钥不在曲线上")
 	}
 	for _, scalar := range []int64{1, 2, 3, 7, 65537, 1234567890123} {
 		k := big.NewInt(scalar)
+		//lint:ignore SA1019 对拍 SM2 基点乘法需要 gmsm 返回完整的横纵坐标。
 		wantX, wantY := curve.ScalarBaseMult(k.Bytes())
 		gotX, gotY := sm2ScalarBaseMult(k)
 		if gotX.Cmp(wantX) != 0 || gotY.Cmp(wantY) != 0 {
 			t.Fatalf("[%d]G 与库不一致：\n实际 (%x, %x)\n期望 (%x, %x)", scalar, gotX, gotY, wantX, wantY)
 		}
+		//lint:ignore SA1019 对拍 SM2 任意点乘法需要 gmsm 返回完整的横纵坐标。
 		wantX, wantY = curve.ScalarMult(pubX, pubY, k.Bytes())
 		gotX, gotY = sm2ScalarMult(pubX, pubY, k)
 		if gotX.Cmp(wantX) != 0 || gotY.Cmp(wantY) != 0 {

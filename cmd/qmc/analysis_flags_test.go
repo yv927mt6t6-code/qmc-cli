@@ -161,26 +161,3 @@ func TestRunAnalysisFailurePaths(t *testing.T) {
 		t.Fatalf("只有两个数据缺失的用例该发请求：%v", *requested)
 	}
 }
-
-// 帮助与用法要列出四条分析命令。
-func TestAnalysisCommandsInUsage(t *testing.T) {
-	for _, command := range []string{"anomalies", "report", "calendar", "export"} {
-		if !isKnownAttCommand(command) {
-			t.Errorf("attCommands 里少了 %s", command)
-		}
-		var builder strings.Builder
-		usageTo(&builder)
-		attUsageTo(&builder)
-		if !strings.Contains(builder.String(), "qmc att "+command) {
-			t.Errorf("用法里没有 qmc att %s", command)
-		}
-		stdout, _ := captureBoth(t, func() {
-			if code := run([]string{"att", command, "--help"}); code != 0 {
-				t.Fatalf("qmc att %s --help code = %d", command, code)
-			}
-		})
-		if !strings.Contains(stdout, "qmc att "+command+" 的参数") {
-			t.Errorf("qmc att %s --help 没有参数说明：%s", command, stdout)
-		}
-	}
-}

@@ -1,3 +1,5 @@
+//go:build darwin || linux || windows
+
 package schedule
 
 import (
@@ -18,19 +20,4 @@ func execCommand(name string, prefix []string, args []string) (int, string) {
 		return exitErr.ExitCode(), strings.TrimSpace(string(output))
 	}
 	return 1, strings.TrimSpace(string(output))
-}
-
-// runLaunchctl 执行 launchctl 命令，返回退出码和输出。
-func runLaunchctl(args ...string) (int, string) {
-	return execCommand("launchctl", nil, args)
-}
-
-// runSystemctl 执行 systemctl --user 命令，返回退出码和输出。
-func runSystemctl(args ...string) (int, string) {
-	return execCommand("systemctl", []string{"--user"}, args)
-}
-
-// runSchtasks 执行 schtasks 命令，返回退出码和输出。
-func runSchtasks(args ...string) (int, string) {
-	return execCommand("schtasks", nil, args)
 }
